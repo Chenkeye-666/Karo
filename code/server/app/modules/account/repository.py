@@ -69,13 +69,27 @@ def upsert_device(user_id, device_id, platform, now):
         device.revoked_at = None
     return device
 
+ME_UPDATABLE_FIELDS = ("nickname", "avatar_url", "grade", "major", "goal")
+
+
 def get_user_by_id(user_id):
     """查 user_account 主键；必须按 user_id 过滤，禁止查他人。（ACC-03）"""
-    raise NotImplementedError("account.get_user_by_id 待实现（ACC-03）")
+    return db.session.execute(db.select(UserAccount).where(UserAccount.id == user_id)).scalar_one_or_none()
 
-def update_user(user_id, payload):
+
+def update_user(user_id, payload, now=None):
     """更新 user_account 白名单字段；必须带 user_id 条件。（ACC-03）"""
-    raise NotImplementedError("account.update_user 待实现（ACC-03）")
+    user = get_user_by_id(user_id)
+    if user is None:
+        return None
+    changed = False
+    for field in ME_UPDATABLE_FIELDS:
+        if field in payload:
+            setattr(user, field, payload[field])
+            changed = True
+    if changed and now is not None:
+        user.updated_at = now
+    return user
 
 def get_profile_by_user(user_id):
     """查 user_profile.user_id（唯一）；必须按 user_id 过滤。（ACC-06）"""

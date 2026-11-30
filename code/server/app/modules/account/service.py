@@ -84,25 +84,26 @@ def login(payload):
     repository.delete_otp_code(phone)
     return {"access_token": create_token(user.id), "is_new": is_new, "user": user.to_dict()}
 
-def get_me(user_id):
-    """ACC-03：我的账号资料。
+def _get_active_user(user_id):
+    user = repository.get_user_by_id(user_id)
+    if user is None:
+        raise ApiError("NOT_FOUND", "用户不存在", 404)
+    if user.status != "active":
+        raise ApiError("UNAUTHORIZED", "账号状态异常", 401)
+    return user
 
-    实现步骤：
-    1. 从 g.user_id 取当前用户，不信任任何入参。
-    2. 查 user_account，status 非 active 返回 401。
-    3. 返回 id/phone/nickname/avatar_url/grade/major/goal/status/时间字段。
-    """
-    raise NotImplementedError("account.get_me 待实现（ACC-03）")
+
+def get_me(user_id):
+    """ACC-03：我的账号资料（仅从 JWT 的 g.user_id 读取）。"""
+    return _get_active_user(user_id).to_dict()
+
 
 def update_me(user_id, payload):
-    """ACC-03：修改资料。
-
-    实现步骤：
-    1. 按 g.user_id 查 user_account，不存在返回 404。
-    2. 只更新白名单字段（昵称 ≤20、头像 ≤255、年级 ≤16、专业 ≤32、目标 ≤128）。
-    3. commit 后返回更新后的 user。
-    """
-    raise NotImplementedError("account.update_me 待实现（ACC-03）")
+    """ACC-03：修改白名单资料字段并返回最新 user。"""
+    _get_active_user(user_id)
+    user = repository.update_user(user_id, payload, now=utcnow_naive())
+    db.session.commit()
+    return user.to_dict()
 
 def get_profile(user_id):
     """ACC-06：画像标签 + 隐私开关。

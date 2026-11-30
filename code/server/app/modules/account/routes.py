@@ -1,11 +1,11 @@
-"""account 路由：ACC-01 已实现，其余接口待后续 PR 实现。"""
+"""account 路由：ACC-01 / ACC-03 已实现，其余接口待后续 PR 实现。"""
 
-from flask import Blueprint, request
+from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
 from app.common.response import failure, success
 from app.modules.account import service
-from app.modules.account.schemas import LoginSchema, OtpSendSchema
+from app.modules.account.schemas import LoginSchema, MeUpdateSchema, OtpSendSchema
 
 bp = Blueprint("account", __name__, url_prefix="/api/v1/account")
 
@@ -29,12 +29,14 @@ def login():
 @bp.get("/me")
 @auth_required
 def get_me():
-    return _todo("GET /me", "ACC-03", "B", "W1", "§1 ACC-03")
+    return success(service.get_me(g.user_id))
+
 
 @bp.patch("/me")
 @auth_required
 def update_me():
-    return _todo("PATCH /me", "ACC-03", "B", "W1", "§1 ACC-03")
+    payload = MeUpdateSchema().load(request.get_json(silent=True) or {})
+    return success(service.update_me(g.user_id, payload))
 
 @bp.get("/profile")
 @auth_required

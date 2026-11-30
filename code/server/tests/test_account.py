@@ -1,10 +1,11 @@
 import jwt
 import pytest
 
+from app.common.auth import create_token
 from app.extensions import db
 from app.modules.account import repository, service
 from app.modules.account.models import UserAccount, UserDevice, UserProfile
-from conftest import TZ_HEADER
+from conftest import TZ_HEADER, auth
 
 
 @pytest.fixture(autouse=True)
@@ -109,3 +110,64 @@ def test_login_wrong_code_expired_locked_and_422(app, client, monkeypatch):
 
     bad = _login(client, phone, "123")
     assert bad.status_code == 422 and bad.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def _login_user(client, phone):
+    code = _send(client, phone).get_json()["data"]["dev_code"]
+    return _login(client, phone, code).get_json()["data"]
+
+
+def test_me_requires_auth_and_handles_missing_or_locked(app, client):
+    assert client.get("/api/v1/account/me", headers=TZ_HEADER).status_code == 401
+    assert client.patch("/api/v1/account/me", json={"nickname": "小王"}, headers=TZ_HEADER).status_code == 401
+
+    with app.app_context():
+        ghost_token = create_token(99999)
+    assert client.get("/api/v1/account/me", headers=auth(ghost_token)).status_code == 404
+    assert client.patch("/api/v1/account/me", json={"nickname": "小王"}, headers=auth(ghost_token)).status_code == 404
+
+    login_data = _login_user(client, "13500135000")
+    with app.app_context():
+        db.session.get(UserAccount, login_data["user"]["id"]).status = "locked"
+        db.session.commit()
+    assert client.get("/api/v1/account/me", headers=auth(login_data["access_token"])).status_code == 401
+    assert client.patch("/api/v1/account/me", json={"nickname": "小王"}, headers=auth(login_data["access_token"])).status_code == 401
+
+
+def test_me_read_update_whitelist_validation_and_isolation(client):
+    u1 = _login_user(client, "13500135001")
+    u2 = _login_user(client, "13500135002")
+    h1, h2 = auth(u1["access_token"]), auth(u2["access_token"])
+
+    # 仅允许白名单 5 字段更新，非法/越权字段（phone/status/id）被忽略
+    patch = {
+        "nickname": "考研冲刺人",
+        "avatar_url": "https://cdn.example.com/a.png",
+        "grade": "大三",
+        "major": "计算机科学",
+        "goal": "2027 一战上岸",
+        "phone": "19999999999",
+        "status": "deleted",
+        "id": u2["user"]["id"],
+    }
+    upd = client.patch("/api/v1/account/me", json=patch, headers=h1)
+    assert upd.status_code == 200
+    updated = upd.get_json()["data"]
+    assert updated["nickname"] == "考研冲刺人"
+    assert updated["avatar_url"] == "https://cdn.example.com/a.png"
+    assert updated["grade"] == "大三"
+    assert updated["major"] == "计算机科学"
+    assert updated["goal"] == "2027 一战上岸"
+    assert updated["phone"] == "13500135001"
+    assert updated["status"] == "active"
+
+    # 写后回读一致，且不影响其他用户
+    me1 = client.get("/api/v1/account/me", headers=h1).get_json()["data"]
+    me2 = client.get("/api/v1/account/me", headers=h2).get_json()["data"]
+    assert me1 == updated
+    assert me2["id"] == u2["user"]["id"] and me2["nickname"] == "备考同学5002"
+
+    # 25 字昵称触发 422 且不落库
+    too_long = client.patch("/api/v1/account/me", json={"nickname": "一" * 25}, headers=h1)
+    assert too_long.status_code == 422 and too_long.get_json()["error"]["code"] == "VALIDATION_ERROR"
+    assert client.get("/api/v1/account/me", headers=h1).get_json()["data"]["nickname"] == "考研冲刺人"
