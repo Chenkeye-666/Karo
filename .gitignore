@@ -23,6 +23,3 @@ miniprogram/node_modules/
 
 # 导出物
 *.log
-
-# 本地 CTO 代码审查台（仅本机使用，勿上传）
-/review-console/
