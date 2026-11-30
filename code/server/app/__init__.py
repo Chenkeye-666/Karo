@@ -36,7 +36,7 @@ def create_app(config_object=Config):
             raise ApiError("TIMEZONE_INVALID", "X-Client-Timezone 不是合法 IANA 时区", 400) from None
         g.client_tz_name = tz_name
 
-    # 建表由团队完成：models.py 写好 Model 后再启用下面两行（框架阶段不建任何表）
-    # with app.app_context():
-    #     db.create_all()
+    # 建表：本地开发用 create_all；上线前改为迁移（Alembic）并执行 schema.sql
+    with app.app_context():
+        db.create_all()
     return app

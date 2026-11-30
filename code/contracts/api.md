@@ -72,4 +72,18 @@
 - PLS-07 PATCH /palace/room — 主题切换（Sprint 后续 / 规格书 后续版本）
 
 ## 错误码
-400 TIMEZONE_REQUIRED/TIMEZONE_INVALID · 401 UNAUTHORIZED · 404 NOT_FOUND · 409 CONFLICT · 422 VALIDATION_ERROR · 429 TOO_MANY_REQUESTS · 500 INTERNAL_ERROR · 501 NOT_IMPLEMENTED
+
+| HTTP | code | 产生层 | 说明 |
+|---|---|---|---|
+| 400 | TIMEZONE_REQUIRED / TIMEZONE_INVALID | 框架 | 时区头缺失 / 非法 |
+| 400 | OTP_INVALID | 业务 | 验证码错误或过期 |
+| 401 | UNAUTHORIZED | 框架 | 未登录或 token 无效 |
+| 404 | NOT_FOUND | 业务 | 资源不存在或不属于本人 |
+| 409 | SESSION_ACTIVE / SESSION_STATE_INVALID | 业务 | 计时状态冲突 |
+| 422 | VALIDATION_ERROR | 框架 | 入参校验失败 |
+| 429 | OTP_TOO_FREQUENT | 业务 | 60 秒内重复发送验证码 |
+| 429 | TOO_MANY_REQUESTS | 网关 | 全局限流（业务代码不用） |
+| 500 | INTERNAL_ERROR | 框架 | 未捕获异常 |
+| 501 | NOT_IMPLEMENTED | 框架 | 接口未实现 |
+
+规则：一个 code 只有一种含义；业务码统一 `领域_原因`（OTP_/SESSION_/…）；新增错误码先登记本表再写代码。
