@@ -1,16 +1,73 @@
-"""account 数据访问层声明：函数签名 + 查询目标，业务待团队实现。
+"""account 数据访问层：每个查询必须带 user_id 过滤（登录查手机号例外）；禁止跨模块查表；事务在 service 层提交。"""
 
-约定：每个查询都必须带 user_id 过滤；禁止跨模块查表；事务在 service 层提交。
-"""
+from app.extensions import db
+from app.modules.account.models import UserAccount, UserDevice, UserProfile
+
+# V0.1 暂不落库：进程内内存保存验证码（后续替换为短信通道 + Redis）
+_OTP_STORE = {}
 
 
-def save_otp_code(payload):
-    """暂不落库：后续接短信通道/缓存；禁止跨模块查表。（ACC-01）"""
-    raise NotImplementedError("account.save_otp_code 待实现（ACC-01）")
+def clear_otp_store():
+    _OTP_STORE.clear()
 
-def get_user_by_phone(payload):
+
+def get_otp_record(phone):
+    return _OTP_STORE.get(phone)
+
+
+def save_otp_code(phone, code, sent_at, expires_at):
+    """保存 6 位验证码及时间戳（暂不落库）。（ACC-01）"""
+    _OTP_STORE[phone] = {"code": code, "sent_at": sent_at, "expires_at": expires_at, "attempts": 0}
+
+
+def increment_otp_attempts(phone):
+    record = _OTP_STORE.get(phone)
+    if record is None:
+        return 0
+    record["attempts"] += 1
+    return record["attempts"]
+
+
+def delete_otp_code(phone):
+    _OTP_STORE.pop(phone, None)
+
+
+def get_user_by_phone(phone):
     """查 user_account.phone（唯一索引）；登录入口，无需 user_id 过滤。（ACC-01）"""
-    raise NotImplementedError("account.get_user_by_phone 待实现（ACC-01）")
+    return db.session.execute(db.select(UserAccount).where(UserAccount.phone == phone)).scalar_one_or_none()
+
+
+def create_user_with_profile(phone, nickname, now):
+    """首次登录自动建档：创建 user_account 与初始空 user_profile。（ACC-01）"""
+    user = UserAccount(phone=phone, nickname=nickname, status="active", last_login_at=now)
+    db.session.add(user)
+    db.session.flush()
+    profile = UserProfile(
+        user_id=user.id,
+        personality=[],
+        habits=[],
+        aesthetic=[],
+        weakness=[],
+        emotion_tendency=[],
+        questionnaire_version="v0",
+    )
+    db.session.add(profile)
+    return user
+
+
+def upsert_device(user_id, device_id, platform, now):
+    """登录时 upsert 当前设备；必须带 user_id 过滤。（ACC-01 / ACC-07）"""
+    stmt = db.select(UserDevice).where(UserDevice.user_id == user_id, UserDevice.device_id == device_id)
+    device = db.session.execute(stmt).scalar_one_or_none()
+    if device is None:
+        device = UserDevice(user_id=user_id, device_id=device_id, platform=platform, last_active_at=now)
+        db.session.add(device)
+    else:
+        if platform:
+            device.platform = platform
+        device.last_active_at = now
+        device.revoked_at = None
+    return device
 
 def get_user_by_id(user_id):
     """查 user_account 主键；必须按 user_id 过滤，禁止查他人。（ACC-03）"""

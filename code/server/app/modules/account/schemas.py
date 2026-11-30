@@ -8,14 +8,21 @@ class BaseSchema(Schema):
         unknown = EXCLUDE
 
 
+PHONE_REGEX = r"^1[3-9]\d{9}$"
+OTP_CODE_REGEX = r"^\d{6}$"
+
+
 class OtpSendSchema(BaseSchema):
     """POST /account/otp/send（ACC-01）：phone 必填，11 位手机号。"""
-    phone = fields.String(required=True, validate=validate.Length(equal=11))
+    phone = fields.String(required=True, validate=validate.Regexp(PHONE_REGEX, error="手机号格式不正确"))
+
 
 class LoginSchema(BaseSchema):
-    """POST /account/login（ACC-01）：phone + 6 位 code。"""
-    phone = fields.String(required=True, validate=validate.Length(equal=11))
-    code = fields.String(required=True, validate=validate.Length(equal=6))
+    """POST /account/login（ACC-01）：phone + 6 位 code，可选设备信息。"""
+    phone = fields.String(required=True, validate=validate.Regexp(PHONE_REGEX, error="手机号格式不正确"))
+    code = fields.String(required=True, validate=validate.Regexp(OTP_CODE_REGEX, error="验证码须为 6 位数字"))
+    device_id = fields.String(load_default=None, validate=validate.Length(min=1, max=64))
+    platform = fields.String(load_default="", validate=validate.Length(max=16))
 
 class MeQuerySchema(BaseSchema):
     """GET /account/me（ACC-03）：无入参，userId 只从 JWT 取。"""
