@@ -106,24 +106,22 @@ def update_me(user_id, payload):
     return user.to_dict()
 
 def get_profile(user_id):
-    """ACC-06：画像标签 + 隐私开关。
+    """ACC-06：读取本人画像标签与隐私开关。"""
+    _get_active_user(user_id)
+    profile = repository.get_profile_by_user(user_id)
+    if profile is None:
+        profile = repository.create_default_profile(user_id)
+        db.session.commit()
+    return profile.to_dict()
 
-    实现步骤：
-    1. 按 g.user_id 查 user_profile（与 user_account 1:1）。
-    2. 把画像 JSON 标签与隐私开关合并为 data。
-    3. 未完成问卷时标签返回空数组，并带 questionnaire_version/completed_at。
-    """
-    raise NotImplementedError("account.get_profile 待实现（ACC-06）")
 
 def update_privacy(user_id, payload):
-    """ACC-06：更新隐私偏好。
+    """ACC-06：按字段更新隐私开关并只返回隐私块。"""
+    _get_active_user(user_id)
+    profile = repository.update_privacy(user_id, payload, now=utcnow_naive())
+    db.session.commit()
+    return profile.privacy_dict()
 
-    实现步骤：
-    1. 至少传一个开关，否则 422。
-    2. 按 g.user_id 更新 user_profile 的三个布尔列（隐私表按 4 表约束并入 user_profile）。
-    3. 返回生效后的 privacy 对象。
-    """
-    raise NotImplementedError("account.update_privacy 待实现（ACC-06）")
 
 def submit_questionnaire(user_id, payload):
     """ACC-04：提交 / 重测 25 题问卷。
@@ -135,11 +133,9 @@ def submit_questionnaire(user_id, payload):
     """
     raise NotImplementedError("account.submit_questionnaire 待实现（ACC-04）")
 
-def list_devices(user_id):
-    """ACC-07：登录设备列表。
 
-    实现步骤：
-    1. 按 g.user_id 查登录设备/会话记录（V0.1 可先只返回当前设备）。
-    2. 返回 items；后续支持踢下线。
-    """
-    raise NotImplementedError("account.list_devices 待实现（ACC-07）")
+def list_devices(user_id):
+    """ACC-07：本人登录设备列表（按最近活跃倒序）。"""
+    _get_active_user(user_id)
+    devices = repository.list_devices(user_id)
+    return {"items": [device.to_dict() for device in devices]}

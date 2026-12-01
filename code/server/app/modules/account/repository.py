@@ -91,18 +91,55 @@ def update_user(user_id, payload, now=None):
         user.updated_at = now
     return user
 
+PRIVACY_FIELDS = ("show_online", "personalized_rec", "push_enabled")
+
+
 def get_profile_by_user(user_id):
     """查 user_profile.user_id（唯一）；必须按 user_id 过滤。（ACC-06）"""
-    raise NotImplementedError("account.get_profile_by_user 待实现（ACC-06）")
+    return db.session.execute(db.select(UserProfile).where(UserProfile.user_id == user_id)).scalar_one_or_none()
 
-def update_privacy(user_id, payload):
+
+def create_default_profile(user_id):
+    """为缺少画像记录的老用户补建默认空画像。（ACC-06）"""
+    profile = UserProfile(
+        user_id=user_id,
+        personality=[],
+        habits=[],
+        aesthetic=[],
+        weakness=[],
+        emotion_tendency=[],
+        questionnaire_version="v0",
+    )
+    db.session.add(profile)
+    db.session.flush()
+    return profile
+
+
+def update_privacy(user_id, payload, now=None):
     """更新 user_profile 隐私字段；必须带 user_id。（ACC-06）"""
-    raise NotImplementedError("account.update_privacy 待实现（ACC-06）")
+    profile = get_profile_by_user(user_id)
+    if profile is None:
+        profile = create_default_profile(user_id)
+    changed = False
+    for field in PRIVACY_FIELDS:
+        if field in payload:
+            setattr(profile, field, bool(payload[field]))
+            changed = True
+    if changed and now is not None:
+        profile.updated_at = now
+    return profile
+
 
 def save_questionnaire(user_id, payload):
     """更新 user_profile 画像 JSON 字段；必须带 user_id，保留历史版本。（ACC-04）"""
     raise NotImplementedError("account.save_questionnaire 待实现（ACC-04）")
 
+
 def list_devices(user_id):
-    """查登录设备记录（本期可只返回当前设备）；必须按 user_id 过滤。（ACC-07）"""
-    raise NotImplementedError("account.list_devices 待实现（ACC-07）")
+    """查本人未下线的登录设备，按最近活跃时间倒序；必须按 user_id 过滤。（ACC-07）"""
+    stmt = (
+        db.select(UserDevice)
+        .where(UserDevice.user_id == user_id, UserDevice.revoked_at.is_(None))
+        .order_by(UserDevice.last_active_at.desc(), UserDevice.id.desc())
+    )
+    return list(db.session.execute(stmt).scalars().all())

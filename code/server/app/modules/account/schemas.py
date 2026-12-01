@@ -1,6 +1,6 @@
 """account 请求 Schema 声明（团队实现端点时在 routes 中 Schema().load() 使用）。"""
 
-from marshmallow import EXCLUDE, Schema, fields, validate
+from marshmallow import EXCLUDE, Schema, ValidationError, fields, validate, validates_schema
 
 
 class BaseSchema(Schema):
@@ -43,6 +43,11 @@ class PrivacySchema(BaseSchema):
     show_online = fields.Boolean()
     personalized_rec = fields.Boolean()
     push_enabled = fields.Boolean()
+
+    @validates_schema
+    def require_at_least_one(self, data, **kwargs):
+        if not data:
+            raise ValidationError("至少传一个隐私开关")
 
 class QuestionnaireSchema(BaseSchema):
     """POST /account/questionnaire（ACC-04）：25 题答案必填。"""

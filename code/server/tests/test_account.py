@@ -1,10 +1,12 @@
+from datetime import timedelta
+
 import jwt
 import pytest
 
 from app.common.auth import create_token
 from app.extensions import db
 from app.modules.account import repository, service
-from app.modules.account.models import UserAccount, UserDevice, UserProfile
+from app.modules.account.models import UserAccount, UserDevice, UserProfile, utcnow_naive
 from conftest import TZ_HEADER, auth
 
 
@@ -171,3 +173,76 @@ def test_me_read_update_whitelist_validation_and_isolation(client):
     too_long = client.patch("/api/v1/account/me", json={"nickname": "一" * 25}, headers=h1)
     assert too_long.status_code == 422 and too_long.get_json()["error"]["code"] == "VALIDATION_ERROR"
     assert client.get("/api/v1/account/me", headers=h1).get_json()["data"]["nickname"] == "考研冲刺人"
+
+
+def test_profile_and_privacy_read_update_and_validation(client):
+    assert client.get("/api/v1/account/profile", headers=TZ_HEADER).status_code == 401
+    assert client.put("/api/v1/account/privacy", json={"show_online": False}, headers=TZ_HEADER).status_code == 401
+
+    u1 = _login_user(client, "13400134001")
+    u2 = _login_user(client, "13400134002")
+    h1, h2 = auth(u1["access_token"]), auth(u2["access_token"])
+
+    # 默认画像：五类标签空数组 + 嵌套 privacy 默认全 True
+    prof = client.get("/api/v1/account/profile", headers=h1)
+    assert prof.status_code == 200
+    assert prof.get_json()["data"] == {
+        "personality": [],
+        "habits": [],
+        "aesthetic": [],
+        "weakness": [],
+        "emotion_tendency": [],
+        "questionnaire_version": "v0",
+        "completed_at": None,
+        "privacy": {"show_online": True, "personalized_rec": True, "push_enabled": True},
+    }
+
+    # 空 patch / 仅未知字段 / 非布尔类型 均返回 422
+    for bad_body in [{}, {"unknown_key": True}, {"show_online": "not-a-bool"}]:
+        r = client.put("/api/v1/account/privacy", json=bad_body, headers=h1)
+        assert r.status_code == 422 and r.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+    # 按字段局部更新，只返回隐私块且回读一致、不影响其他用户
+    upd = client.put("/api/v1/account/privacy", json={"show_online": False, "push_enabled": False}, headers=h1)
+    assert upd.status_code == 200
+    assert upd.get_json()["data"] == {"show_online": False, "personalized_rec": True, "push_enabled": False}
+    assert client.get("/api/v1/account/profile", headers=h1).get_json()["data"]["privacy"] == upd.get_json()["data"]
+    assert client.get("/api/v1/account/profile", headers=h2).get_json()["data"]["privacy"]["show_online"] is True
+
+
+def test_devices_list_order_revoked_and_isolation(app, client):
+    assert client.get("/api/v1/account/devices", headers=TZ_HEADER).status_code == 401
+
+    phone1, phone2 = "13300133001", "13300133002"
+    c1 = _send(client, phone1).get_json()["data"]["dev_code"]
+    u1 = _login(client, phone1, c1, device_id="dev-old", platform="ios").get_json()["data"]
+    h1 = auth(u1["access_token"])
+
+    # 同一用户换第二个设备登录，应返回 2 条且按最近活跃倒序
+    repository.clear_otp_store()
+    c2 = _send(client, phone1).get_json()["data"]["dev_code"]
+    _login(client, phone1, c2, device_id="dev-new", platform="android")
+
+    # 另一用户登录不串数据
+    c3 = _send(client, phone2).get_json()["data"]["dev_code"]
+    _login(client, phone2, c3, device_id="dev-other", platform="miniprogram")
+
+    # 明确拉大活跃时间差以验证倒序排列
+    with app.app_context():
+        old_dev = db.session.query(UserDevice).filter_by(user_id=u1["user"]["id"], device_id="dev-old").one()
+        old_dev.last_active_at = utcnow_naive() - timedelta(hours=1)
+        db.session.commit()
+
+    resp = client.get("/api/v1/account/devices", headers=h1)
+    assert resp.status_code == 200
+    items = resp.get_json()["data"]["items"]
+    assert [d["device_id"] for d in items] == ["dev-new", "dev-old"]
+    assert items[0]["platform"] == "android" and items[0]["last_active_at"].endswith("Z")
+
+    # 已下线（revoked_at 非空）的设备不再返回
+    with app.app_context():
+        old_dev = db.session.query(UserDevice).filter_by(user_id=u1["user"]["id"], device_id="dev-old").one()
+        old_dev.revoked_at = utcnow_naive()
+        db.session.commit()
+    after_revoke = client.get("/api/v1/account/devices", headers=h1).get_json()["data"]["items"]
+    assert [d["device_id"] for d in after_revoke] == ["dev-new"]
