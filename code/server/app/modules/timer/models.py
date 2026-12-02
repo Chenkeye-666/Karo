@@ -6,12 +6,33 @@
 import enum
 from datetime import datetime, timezone
 
+from sqlalchemy import DateTime, TypeDecorator
+
 from app.extensions import db
 
 
 def _utcnow() -> datetime:
     """返回 UTC timezone-aware 当前时间。"""
     return datetime.now(timezone.utc)
+
+
+class UTCDateTime(TypeDecorator):
+    """UTC 感知 DateTime：SQLite 不存时区，读出时补 UTC 时区。"""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    def process_result_value(self, value, dialect):
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
 
 
 class TimerMode(str, enum.Enum):
@@ -38,8 +59,8 @@ class TimerSession(db.Model):
 
     __tablename__ = "timer_session"
 
-    id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
-    user_id = db.Column(db.BigInteger, index=True, nullable=False)
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    user_id = db.Column(db.Integer, index=True, nullable=False)
 
     mode = db.Column(
         db.Enum(TimerMode, values_callable=lambda e: [m.value for m in e], name="timer_session_mode"),
@@ -52,14 +73,14 @@ class TimerSession(db.Model):
         nullable=False,
     )
 
-    start_at = db.Column(db.DateTime(timezone=True), nullable=False)
-    end_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    target_end_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    paused_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    start_at = db.Column(UTCDateTime(), nullable=False)
+    end_at = db.Column(UTCDateTime(), nullable=True)
+    target_end_at = db.Column(UTCDateTime(), nullable=True)
+    paused_at = db.Column(UTCDateTime(), nullable=True)
     paused_sec = db.Column(db.Integer, nullable=False, default=0)
     duration_sec = db.Column(db.Integer, nullable=True)
     interrupted = db.Column(db.Boolean, nullable=False, default=False)
     interrupt_count = db.Column(db.Integer, nullable=False, default=0)
 
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow)
-    updated_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow)
+    created_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow)
+    updated_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow, onupdate=_utcnow)
