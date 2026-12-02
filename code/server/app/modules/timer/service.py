@@ -1,48 +1,130 @@
-"""timer 服务层声明：函数签名 + 实现步骤要点，业务待团队实现（规格书 §2）。
+"""timer 服务层：TMR-01 会话生命周期 + TMR-07 完成结算。
 
-当前所有函数体只有 raise NotImplementedError（路由暂未调用），
-由 app/common/errors.py 的 NotImplementedError handler 统一转 501。
+create_session / update_session / complete_session / abort_session 已实现；
+active_session / list_sessions / get_stats / report_interrupt / get_month_stats 沿用 stub，待后续迭代实现。
 """
 
+from datetime import datetime
 
-def create_session(user_id, payload):
-    """TMR-01：开始专注。
+from app.common.errors import ApiError
+from app.extensions import db
+from app.modules.timer.models import TimerMode, TimerSession, TimerStatus, _utcnow
 
-    实现步骤：
-    1. 校验 mode 属于三种模式；已存在进行中会话返回 409 SESSION_ACTIVE。
-    2. 写 timer_session（status=ongoing、start_at=服务端 UTC 时间）。
-    3. 返回 session（含 id/start_at/elapsed_sec=0）。
-    """
-    raise NotImplementedError("timer.create_session 待实现（TMR-01）")
 
-def update_session(user_id, session_id, payload):
-    """TMR-01：暂停 / 继续 / 心跳。
+def create_session(user_id: int, payload: dict) -> TimerSession:
+    """TMR-01：开始专注（返回裸 session，路由层直接 OutSchema.dump）。"""
+    existing = TimerSession.query.filter_by(user_id=user_id, status=TimerStatus.ONGOING).first()
+    if existing is not None:
+        raise ApiError("SESSION_ACTIVE", "已有进行中的计时会话", 409)
 
-    实现步骤：
-    1. 按 user_id + id 查会话，越权/不存在统一 404。
-    2. pause 置 status=paused/paused_at；resume 累计 paused_sec 并回 ongoing；heartbeat 只刷新 updated_at。
-    3. 状态非法返回 409 SESSION_STATE_INVALID；返回 session + server_time。
-    """
-    raise NotImplementedError("timer.update_session 待实现（TMR-01）")
+    mode = TimerMode(payload["mode"])
+    subject_tag = payload.get("subject_tag") or "未分类"
+    target_end_at = payload.get("target_end_at")
 
-def complete_session(user_id, session_id, payload):
-    """TMR-07：完成专注（结算 + 连签，幂等）。
+    session = TimerSession(
+        user_id=user_id,
+        mode=mode,
+        subject_tag=subject_tag,
+        status=TimerStatus.ONGOING,
+        start_at=_utcnow(),
+        target_end_at=target_end_at,
+        paused_at=None,
+        paused_sec=0,
+        duration_sec=None,
+        interrupted=False,
+        interrupt_count=0,
+    )
+    db.session.add(session)
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    return session
 
-    实现步骤：
-    1. 按 user_id + id 查会话；已 completed 直接回放结果（幂等）。
-    2. 服务端结算 duration_sec = end - start - paused_sec，status=completed。
-    3. 按 X-Client-Timezone 自然日写 timer_checkin（有效时长 ≥60s）并累加 streak。
-    """
-    raise NotImplementedError("timer.complete_session 待实现（TMR-07）")
 
-def abort_session(user_id, session_id, payload):
-    """TMR-01：放弃本次专注。
+def update_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSession, datetime]:
+    """TMR-01：暂停 / 继续 / 心跳（仅处理 action = pause/resume/heartbeat）。"""
+    session = TimerSession.query.filter_by(id=session_id, user_id=user_id).first()
+    if session is None:
+        raise ApiError("SESSION_NOT_FOUND", "会话不存在或不属于当前用户", 404)
 
-    实现步骤：
-    1. 按 user_id + id 查会话，非进行中返回 409。
-    2. 结算实际时长后置 status=aborted（不记签到）。
-    """
-    raise NotImplementedError("timer.abort_session 待实现（TMR-01）")
+    action = payload["action"]
+    now = _utcnow()
+
+    if action == "pause":
+        if session.status != TimerStatus.ONGOING:
+            raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
+        session.status = TimerStatus.PAUSED
+        session.paused_at = now
+    elif action == "resume":
+        if session.status != TimerStatus.PAUSED:
+            raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
+        session.paused_sec += int((now - session.paused_at).total_seconds())
+        session.paused_at = None
+        session.status = TimerStatus.ONGOING
+    elif action == "heartbeat":
+        # 手动赋值使 updated_at 变脏以触发 UPDATE（模型 onupdate 会覆盖为最新 UTC，语义一致）
+        session.updated_at = now
+        # 状态非法判定本期放宽，后续迭代再补
+
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    return session, now
+
+
+def complete_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSession, datetime]:
+    """TMR-07：完成专注（结算 + 幂等；payload 保留但本期不读取）。"""
+    session = TimerSession.query.filter_by(id=session_id, user_id=user_id).first()
+    if session is None:
+        raise ApiError("SESSION_NOT_FOUND", "会话不存在或不属于当前用户", 404)
+
+    if session.status == TimerStatus.COMPLETED:
+        return session, _utcnow()
+
+    if session.status not in (TimerStatus.ONGOING, TimerStatus.PAUSED):
+        raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
+
+    now = _utcnow()
+    session.end_at = now
+    session.duration_sec = int((now - session.start_at).total_seconds()) - session.paused_sec
+    session.status = TimerStatus.COMPLETED
+    session.paused_at = None
+    # timer_checkin 暂缓：连签 / 签到逻辑待 timer_checkin 上线后补充
+
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    return session, now
+
+
+def abort_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSession, datetime]:
+    """TMR-01：放弃本次专注（payload 保留但本期不读取）。"""
+    session = TimerSession.query.filter_by(id=session_id, user_id=user_id).first()
+    if session is None:
+        raise ApiError("SESSION_NOT_FOUND", "会话不存在或不属于当前用户", 404)
+
+    if session.status not in (TimerStatus.ONGOING, TimerStatus.PAUSED):
+        raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
+
+    now = _utcnow()
+    session.end_at = now
+    session.interrupted = True
+    # 不修改 interrupt_count（计数由独立 interrupt 上报接口累加）
+    session.status = TimerStatus.ABORTED
+    session.paused_at = None
+
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    return session, now
 
 def active_session(user_id):
     """TMR-08：进行中会话（重启恢复）。
