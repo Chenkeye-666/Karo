@@ -4,3 +4,4 @@ SQLAlchemy==2.0.36
 PyJWT==2.9.0
 marshmallow==3.22.0
 pytest==8.3.3
+tzdata

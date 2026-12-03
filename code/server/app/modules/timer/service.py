@@ -13,7 +13,10 @@ from app.modules.timer.models import TimerMode, TimerSession, TimerStatus, _utcn
 
 def create_session(user_id: int, payload: dict) -> TimerSession:
     """TMR-01：开始专注（返回裸 session，路由层直接 OutSchema.dump）。"""
-    existing = TimerSession.query.filter_by(user_id=user_id, status=TimerStatus.ONGOING).first()
+    existing = TimerSession.query.filter(
+        TimerSession.user_id == user_id,
+        TimerSession.status.in_([TimerStatus.ONGOING, TimerStatus.PAUSED]),
+    ).first()
     if existing is not None:
         raise ApiError("SESSION_ACTIVE", "已有进行中的计时会话", 409)
 
@@ -89,6 +92,8 @@ def complete_session(user_id: int, session_id: int, payload: dict) -> tuple[Time
         raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
 
     now = _utcnow()
+    if session.status == TimerStatus.PAUSED and session.paused_at is not None:
+        session.paused_sec += int((now - session.paused_at).total_seconds())
     session.end_at = now
     session.duration_sec = int((now - session.start_at).total_seconds()) - session.paused_sec
     session.status = TimerStatus.COMPLETED
@@ -113,7 +118,10 @@ def abort_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSe
         raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
 
     now = _utcnow()
+    if session.status == TimerStatus.PAUSED and session.paused_at is not None:
+        session.paused_sec += int((now - session.paused_at).total_seconds())
     session.end_at = now
+    session.duration_sec = int((now - session.start_at).total_seconds()) - session.paused_sec
     session.interrupted = True
     # 不修改 interrupt_count（计数由独立 interrupt 上报接口累加）
     session.status = TimerStatus.ABORTED

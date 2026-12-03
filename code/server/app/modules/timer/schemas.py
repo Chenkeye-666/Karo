@@ -1,5 +1,7 @@
 """timer 请求 Schema 声明（团队实现端点时在 routes 中 Schema().load() 使用）。"""
 
+from datetime import datetime, timedelta, timezone
+
 from marshmallow import EXCLUDE, Schema, ValidationError, fields, validate, validates_schema
 
 from app.modules.timer.models import TimerMode
@@ -40,27 +42,31 @@ class SessionCreateSchema(BaseSchema):
 
     @validates_schema
     def validate_mode_combination(self, data, **kwargs):
-        """模式与字段搭配校验；相对时间校验归 service 层。"""
+        """模式与字段搭配校验 + countdown 相对时间校验（晚于当前 UTC、跨度 ≤12h）。"""
         mode = data.get("mode")
 
         if mode == TimerMode.POMODORO.value:
             planned_sec = data.get("planned_sec")
             if planned_sec is None:
                 raise ValidationError("pomodoro 模式必须传 planned_sec", "planned_sec")
-            if "target_end_at" in data:
+            if data.get("target_end_at") is not None:
                 raise ValidationError("pomodoro 模式不得传 target_end_at", "target_end_at")
             if not (300 <= planned_sec <= 7200):
                 raise ValidationError("planned_sec 必须在 300~7200 之间", "planned_sec")
         elif mode == TimerMode.COUNTDOWN.value:
-            if "target_end_at" not in data:
+            target_end_at = data.get("target_end_at")
+            if target_end_at is None:
                 raise ValidationError("countdown 模式必须传 target_end_at", "target_end_at")
-            if "planned_sec" in data:
+            if data.get("planned_sec") is not None:
                 raise ValidationError("countdown 模式不得传 planned_sec", "planned_sec")
+            now = datetime.now(timezone.utc)
+            if target_end_at <= now:
+                raise ValidationError("target_end_at 必须晚于当前时间", "target_end_at")
+            if target_end_at - now > timedelta(hours=12):
+                raise ValidationError("target_end_at 跨度不得超过 12 小时", "target_end_at")
         elif mode == TimerMode.FOCUS.value:
-            if "planned_sec" in data or "target_end_at" in data:
+            if data.get("planned_sec") is not None or data.get("target_end_at") is not None:
                 raise ValidationError("focus 模式不得传 planned_sec 或 target_end_at", "planned_sec")
-
-        # 相对时间校验（target_end_at 晚于当前 UTC、跨度 ≤12h）归 service 层，待 service 复核
 
 class SessionUpdateSchema(BaseSchema):
     """PATCH /timer/sessions/{id}（TMR-01）：动作驱动，只接收 action，状态变更由 service 层处理。"""

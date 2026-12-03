@@ -1,9 +1,11 @@
-"""timer 路由声明：只声明接口与契约，业务待团队按 功能实现规格书.md 实现（当前统一 501）。"""
+"""timer 路由：本期实现 4 个会话端点（创建/暂停恢复心跳/完成/放弃），其余 5 个占位返回 501。"""
 
-from flask import Blueprint
+from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
-from app.common.response import failure
+from app.common.response import failure, success
+from app.modules.timer.schemas import SessionCreateSchema, SessionUpdateSchema, SessionOutSchema
+from app.modules.timer import service as timer_service
 
 bp = Blueprint("timer", __name__, url_prefix="/api/v1/timer")
 
@@ -15,22 +17,28 @@ def _todo(path, func, owner, sprint, spec):
 @bp.post("/sessions")
 @auth_required
 def create_session():
-    return _todo("POST /sessions", "TMR-01", "C", "W1", "§2 TMR-01")
+    payload = SessionCreateSchema().load(request.get_json(silent=True) or {})
+    session = timer_service.create_session(g.user_id, payload)
+    return success(SessionOutSchema().dump(session), status=201)
 
 @bp.patch("/sessions/<int:session_id>")
 @auth_required
 def update_session(session_id):
-    return _todo("PATCH /sessions/{id}", "TMR-01", "C", "W1", "§2 TMR-01")
+    payload = SessionUpdateSchema().load(request.get_json(silent=True) or {})
+    session, _ = timer_service.update_session(g.user_id, session_id, payload)
+    return success(SessionOutSchema().dump(session), status=200)
 
 @bp.post("/sessions/<int:session_id>/complete")
 @auth_required
 def complete_session(session_id):
-    return _todo("POST /sessions/{id}/complete", "TMR-07", "C", "W1", "§2 TMR-07")
+    session, _ = timer_service.complete_session(g.user_id, session_id, {})
+    return success(SessionOutSchema().dump(session), status=200)
 
 @bp.post("/sessions/<int:session_id>/abort")
 @auth_required
 def abort_session(session_id):
-    return _todo("POST /sessions/{id}/abort", "TMR-02", "C", "W1", "§2 TMR-01")
+    session, _ = timer_service.abort_session(g.user_id, session_id, {})
+    return success(SessionOutSchema().dump(session), status=200)
 
 @bp.get("/sessions/active")
 @auth_required
