@@ -83,8 +83,9 @@ class ActiveSessionQuerySchema(BaseSchema):
     """GET /timer/sessions/active（TMR-08）：无入参。"""
 
 class SessionListQuerySchema(BaseSchema):
-    """GET /timer/sessions（TMR-08）：limit 可选。"""
+    """GET /timer/sessions（TMR-08）：limit、subject_tag 可选。"""
     limit = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
+    subject_tag = fields.String(allow_none=True)
 
 class StatsQuerySchema(BaseSchema):
     """GET /timer/stats（TMR-08）：range=today|week。"""

@@ -4,7 +4,7 @@ from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
 from app.common.response import failure, success
-from app.modules.timer.schemas import SessionCreateSchema, SessionUpdateSchema, SessionOutSchema
+from app.modules.timer.schemas import SessionCreateSchema, SessionUpdateSchema, SessionOutSchema, SessionListQuerySchema
 from app.modules.timer import service as timer_service
 
 bp = Blueprint("timer", __name__, url_prefix="/api/v1/timer")
@@ -43,12 +43,15 @@ def abort_session(session_id):
 @bp.get("/sessions/active")
 @auth_required
 def active_session():
-    return _todo("GET /sessions/active", "TMR-08", "C", "W1", "§2 TMR-08")
+    session = timer_service.active_session(g.user_id)
+    return success({"session": SessionOutSchema().dump(session) if session is not None else None})
 
 @bp.get("/sessions")
 @auth_required
 def list_sessions():
-    return _todo("GET /sessions", "TMR-08", "C", "W1", "§2 TMR-08")
+    params = SessionListQuerySchema().load(request.args)
+    items, total = timer_service.list_sessions(g.user_id, params["limit"], params.get("subject_tag"))
+    return success({"items": SessionOutSchema(many=True).dump(items), "total": total})
 
 @bp.get("/stats")
 @auth_required
