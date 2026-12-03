@@ -7,6 +7,17 @@ from marshmallow import EXCLUDE, Schema, ValidationError, fields, validate, vali
 from app.modules.timer.models import TimerMode
 
 
+class UTCDateTimeField(fields.AwareDateTime):
+    """时间字段：dump 输出 ISO8601 Z 格式，与 meta.server_time 统一。"""
+
+    def _serialize(self, value, attr, obj, **kwargs):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
 class BaseSchema(Schema):
     class Meta:
         unknown = EXCLUDE
@@ -20,16 +31,16 @@ class SessionOutSchema(BaseSchema):
     mode = fields.Function(lambda obj: obj.mode.value, dump_only=True)
     subject_tag = fields.String(dump_only=True, allow_none=True)
     status = fields.Function(lambda obj: obj.status.value, dump_only=True)
-    start_at = fields.AwareDateTime(dump_only=True)
-    end_at = fields.AwareDateTime(dump_only=True, allow_none=True)
-    target_end_at = fields.AwareDateTime(dump_only=True, allow_none=True)
-    paused_at = fields.AwareDateTime(dump_only=True, allow_none=True)
+    start_at = UTCDateTimeField(dump_only=True)
+    end_at = UTCDateTimeField(dump_only=True, allow_none=True)
+    target_end_at = UTCDateTimeField(dump_only=True, allow_none=True)
+    paused_at = UTCDateTimeField(dump_only=True, allow_none=True)
     paused_sec = fields.Integer(dump_only=True)
     duration_sec = fields.Integer(dump_only=True, allow_none=True)
     interrupted = fields.Boolean(dump_only=True)
     interrupt_count = fields.Integer(dump_only=True)
-    created_at = fields.AwareDateTime(dump_only=True)
-    updated_at = fields.AwareDateTime(dump_only=True)
+    created_at = UTCDateTimeField(dump_only=True)
+    updated_at = UTCDateTimeField(dump_only=True)
 
 
 class SessionCreateSchema(BaseSchema):
