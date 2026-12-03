@@ -146,20 +146,28 @@ def abort_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSe
 def active_session(user_id):
     """TMR-08：进行中会话（重启恢复）。
 
-    实现步骤：
-    1. 按 user_id 查 status ∈ {ongoing, paused} 的最新会话。
-    2. 没有则返回 session=null（客户端据此回到未开始态）。
+    按 user_id 查 status ∈ {ongoing, paused} 的最新会话，没有则返回 None。
     """
-    raise NotImplementedError("timer.active_session 待实现（TMR-08）")
+    return (
+        TimerSession.query.filter(
+            TimerSession.user_id == user_id,
+            TimerSession.status.in_([TimerStatus.ONGOING, TimerStatus.PAUSED]),
+        )
+        .order_by(TimerSession.id.desc())
+        .first()
+    )
 
-def list_sessions(user_id, params):
-    """TMR-08：专注历史。
-
-    实现步骤：
-    1. 按 user_id 取最近 N 条（默认 20，V0.1 不分页）。
-    2. 按 start_at/id 倒序返回 items。
-    """
-    raise NotImplementedError("timer.list_sessions 待实现（TMR-08）")
+def list_sessions(user_id, limit, subject_tag):
+    """TMR-08：专注历史（completed/aborted，按 id 倒序，limit 限制条数）。"""
+    query = TimerSession.query.filter(
+        TimerSession.user_id == user_id,
+        TimerSession.status.in_([TimerStatus.COMPLETED, TimerStatus.ABORTED]),
+    )
+    if subject_tag is not None:
+        query = query.filter(TimerSession.subject_tag == subject_tag)
+    total = query.count()
+    items = query.order_by(TimerSession.id.desc()).limit(limit).all()
+    return items, total
 
 def get_stats(user_id, params):
     """TMR-08：今日 / 本周统计。
