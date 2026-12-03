@@ -8,7 +8,14 @@ from datetime import datetime
 
 from app.common.errors import ApiError
 from app.extensions import db
-from app.modules.timer.models import TimerMode, TimerSession, TimerStatus, _utcnow
+from app.modules.timer.models import (
+    Subject,
+    TimerMode,
+    TimerSession,
+    TimerStatus,
+    DEFAULT_SUBJECT_TAG,
+    _utcnow,
+)
 
 
 def create_session(user_id: int, payload: dict) -> TimerSession:
@@ -21,7 +28,9 @@ def create_session(user_id: int, payload: dict) -> TimerSession:
         raise ApiError("SESSION_ACTIVE", "已有进行中的计时会话", 409)
 
     mode = TimerMode(payload["mode"])
-    subject_tag = payload.get("subject_tag") or "未分类"
+    raw_subject = payload.get("subject_tag")
+    valid_subjects = {s.value for s in Subject}
+    subject_tag = raw_subject if raw_subject in valid_subjects else DEFAULT_SUBJECT_TAG
     target_end_at = payload.get("target_end_at")
 
     session = TimerSession(

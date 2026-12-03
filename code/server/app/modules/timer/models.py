@@ -54,6 +54,18 @@ class TimerStatus(str, enum.Enum):
     ABORTED = "aborted"
 
 
+class Subject(str, enum.Enum):
+    """timer 会话科目标签（TMR-04；数据库存中文字符串值）。"""
+
+    MATH = "高数"
+    ENGLISH = "英语"
+    CODE = "编程"
+    OTHER = "其他"
+
+
+DEFAULT_SUBJECT_TAG = "未分类"
+
+
 class TimerSession(db.Model):
     """timer_session 单表。"""
 
