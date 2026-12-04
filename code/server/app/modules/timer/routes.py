@@ -1,10 +1,10 @@
-"""timer 路由：本期实现 4 个会话端点（创建/暂停恢复心跳/完成/放弃），其余 5 个占位返回 501。"""
+"""timer 路由：已实现创建/更新/完成/放弃/进行中/历史/统计 7 个端点，其余 2 个占位返回 501。"""
 
 from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
 from app.common.response import failure, success
-from app.modules.timer.schemas import SessionCreateSchema, SessionUpdateSchema, SessionOutSchema, SessionListQuerySchema
+from app.modules.timer.schemas import SessionCreateSchema, SessionUpdateSchema, SessionOutSchema, SessionListQuerySchema, StatsQuerySchema
 from app.modules.timer import service as timer_service
 
 bp = Blueprint("timer", __name__, url_prefix="/api/v1/timer")
@@ -56,7 +56,9 @@ def list_sessions():
 @bp.get("/stats")
 @auth_required
 def get_stats():
-    return _todo("GET /stats", "TMR-08", "C", "W1", "§2 TMR-08")
+    params = StatsQuerySchema().load(request.args)
+    data = timer_service.get_stats(g.user_id, params, g.client_tz)
+    return success(data)
 
 @bp.post("/sessions/<int:session_id>/interrupt")
 @auth_required

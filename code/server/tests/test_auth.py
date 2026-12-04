@@ -15,7 +15,7 @@ def test_forged_token_401(client):
     assert resp.get_json()["error"]["code"] == "UNAUTHORIZED"
 
 
-def test_valid_token_passes_auth_to_501(client, token):
+def test_valid_token_passes_auth(client, token):
     resp = client.get(PROTECTED, headers=auth(token))
-    assert resp.status_code == 501
-    assert resp.get_json()["error"]["code"] == "NOT_IMPLEMENTED"
+    assert resp.status_code == 200
+    assert "data" in resp.get_json()
