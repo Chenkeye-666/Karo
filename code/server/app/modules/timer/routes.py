@@ -31,7 +31,7 @@ def update_session(session_id):
 @bp.post("/sessions/<int:session_id>/complete")
 @auth_required
 def complete_session(session_id):
-    session, _ = timer_service.complete_session(g.user_id, session_id, {})
+    session, _ = timer_service.complete_session(g.user_id, session_id, {}, g.client_tz)
     return success(SessionOutSchema().dump(session), status=200)
 
 @bp.post("/sessions/<int:session_id>/abort")

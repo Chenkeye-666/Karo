@@ -4,12 +4,13 @@ create_session / update_session / complete_session / abort_session 已实现；
 active_session / list_sessions / get_stats / report_interrupt / get_month_stats 沿用 stub，待后续迭代实现。
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.common.errors import ApiError
 from app.extensions import db
 from app.modules.timer.models import (
     Subject,
+    TimerCheckin,
     TimerMode,
     TimerSession,
     TimerStatus,
@@ -88,8 +89,8 @@ def update_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerS
     return session, now
 
 
-def complete_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSession, datetime]:
-    """TMR-07：完成专注（结算 + 幂等；payload 保留但本期不读取）。"""
+def complete_session(user_id: int, session_id: int, payload: dict, client_tz) -> tuple[TimerSession, datetime]:
+    """TMR-07：完成专注（结算 + 签到；payload 保留但本期不读取）。"""
     session = TimerSession.query.filter_by(id=session_id, user_id=user_id).first()
     if session is None:
         raise ApiError("SESSION_NOT_FOUND", "会话不存在或不属于当前用户", 404)
@@ -107,7 +108,23 @@ def complete_session(user_id: int, session_id: int, payload: dict) -> tuple[Time
     session.duration_sec = int((now - session.start_at).total_seconds()) - session.paused_sec
     session.status = TimerStatus.COMPLETED
     session.paused_at = None
-    # timer_checkin 暂缓：连签 / 签到逻辑待 timer_checkin 上线后补充
+
+    # 签到：仅本次刚结算为 completed 且有效时长 >= 60 秒
+    if session.duration_sec >= 60:
+        checkin_date = session.end_at.astimezone(client_tz).date()
+        existing = TimerCheckin.query.filter_by(user_id=user_id, checkin_date=checkin_date).first()
+        if existing is None:
+            prev = TimerCheckin.query.filter_by(
+                user_id=user_id, checkin_date=checkin_date - timedelta(days=1)
+            ).first()
+            streak = prev.streak + 1 if prev else 1
+            total_days = TimerCheckin.query.filter_by(user_id=user_id).count() + 1
+            db.session.add(TimerCheckin(
+                user_id=user_id,
+                checkin_date=checkin_date,
+                streak=streak,
+                total_days=total_days,
+            ))
 
     try:
         db.session.commit()
