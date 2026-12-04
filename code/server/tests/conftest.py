@@ -30,7 +30,7 @@ ENDPOINTS = [
     ("timer", "GET", "/api/v1/timer/sessions", "TMR-08", "C", "W1", "§2 TMR-08", False, "done"),
     ("timer", "GET", "/api/v1/timer/stats", "TMR-08", "C", "W1", "§2 TMR-08", False, "done"),
     ("timer", "POST", "/api/v1/timer/sessions/<int:session_id>/interrupt", "TMR-05", "C", "W2", "§2 TMR-05", False, "todo"),
-    ("timer", "GET", "/api/v1/timer/stats/month", "TMR-08", "C", "W2", "§2 TMR-08", False, "todo"),
+    ("timer", "GET", "/api/v1/timer/stats/month", "TMR-08", "C", "W2", "§2 TMR-08", False, "done"),
     ("twin", "POST", "/api/v1/twin/config", "TWN-02", "B", "W3", "§3 TWN-02", False, "todo"),
     ("twin", "GET", "/api/v1/twin/profile", "TWN-07", "B", "W3", "§3 TWN-07", False, "todo"),
     ("twin", "GET", "/api/v1/twin/messages", "TWN-08", "B", "W3", "§3 TWN-08", False, "todo"),
