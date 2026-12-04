@@ -20,6 +20,8 @@ from app.modules.timer.models import (
     _utcnow,
 )
 
+MAX_DURATION_SEC = 4 * 3600  # focus 模式结算阶段兜底上限（4 小时）
+
 
 def create_session(user_id: int, payload: dict) -> TimerSession:
     """TMR-01：开始专注（返回裸 session，路由层直接 OutSchema.dump）。"""
@@ -107,7 +109,14 @@ def complete_session(user_id: int, session_id: int, payload: dict, client_tz) ->
     if session.status == TimerStatus.PAUSED and session.paused_at is not None:
         session.paused_sec += int((now - session.paused_at).total_seconds())
     session.end_at = now
-    session.duration_sec = int((now - session.start_at).total_seconds()) - session.paused_sec
+    raw = int((now - session.start_at).total_seconds()) - session.paused_sec
+    # focus 模式结算阶段兜底截断（非创建期拦截）；countdown 上限 12h 不在此兜底范围
+    if session.mode == TimerMode.FOCUS and raw > MAX_DURATION_SEC:
+        session.duration_sec = MAX_DURATION_SEC
+        # TODO: 对照 PRD 与 TMR-05 中断口径，确认 complete 超时置 interrupted 的语义
+        session.interrupted = True
+    else:
+        session.duration_sec = raw
     session.status = TimerStatus.COMPLETED
     session.paused_at = None
 
@@ -149,8 +158,10 @@ def abort_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSe
     if session.status == TimerStatus.PAUSED and session.paused_at is not None:
         session.paused_sec += int((now - session.paused_at).total_seconds())
     session.end_at = now
-    session.duration_sec = int((now - session.start_at).total_seconds()) - session.paused_sec
-    session.interrupted = True
+    raw = int((now - session.start_at).total_seconds()) - session.paused_sec
+    # focus 模式结算阶段兜底截断（非创建期拦截）；countdown 上限 12h 不在此兜底范围
+    session.duration_sec = MAX_DURATION_SEC if session.mode == TimerMode.FOCUS and raw > MAX_DURATION_SEC else raw
+    session.interrupted = True  # 放弃语义，保持不变
     # 不修改 interrupt_count（计数由独立 interrupt 上报接口累加）
     session.status = TimerStatus.ABORTED
     session.paused_at = None
