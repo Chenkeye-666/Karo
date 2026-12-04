@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS timer_session (
   paused_sec      INT NOT NULL DEFAULT 0,
   duration_sec    INT NOT NULL DEFAULT 0,
   interrupted     TINYINT(1) NOT NULL DEFAULT 0,
+  cutoff_by_max_duration TINYINT(1) NOT NULL DEFAULT 0,
   interrupt_count INT NOT NULL DEFAULT 0,
   note            VARCHAR(100) NOT NULL DEFAULT '',
   created_at      DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),

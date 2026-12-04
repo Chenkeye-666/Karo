@@ -92,6 +92,7 @@ class TimerSession(db.Model):
     paused_sec = db.Column(db.Integer, nullable=False, default=0)
     duration_sec = db.Column(db.Integer, nullable=True)
     interrupted = db.Column(db.Boolean, nullable=False, default=False)
+    cutoff_by_max_duration = db.Column(db.Boolean, nullable=False, default=False)
     interrupt_count = db.Column(db.Integer, nullable=False, default=0)
 
     created_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow)

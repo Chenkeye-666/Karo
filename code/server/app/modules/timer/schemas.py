@@ -38,6 +38,7 @@ class SessionOutSchema(BaseSchema):
     paused_sec = fields.Integer(dump_only=True)
     duration_sec = fields.Integer(dump_only=True, allow_none=True)
     interrupted = fields.Boolean(dump_only=True)
+    cutoff_by_max_duration = fields.Boolean(dump_only=True)
     interrupt_count = fields.Integer(dump_only=True)
     created_at = UTCDateTimeField(dump_only=True)
     updated_at = UTCDateTimeField(dump_only=True)
