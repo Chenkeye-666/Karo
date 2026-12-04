@@ -1,7 +1,7 @@
 """timer 服务层：TMR-01 会话生命周期 + TMR-07 完成结算 + TMR-08 查询/统计。
 
-create_session / update_session / complete_session / abort_session / active_session / list_sessions / get_stats 已实现；
-report_interrupt / get_month_stats 沿用 stub，待后续迭代实现。
+create_session / update_session / complete_session / abort_session / active_session / list_sessions / get_stats / get_month_stats 已实现；
+report_interrupt 沿用 stub，待 TMR-05 迭代实现。
 """
 
 from datetime import datetime, timedelta, time
@@ -253,11 +253,41 @@ def report_interrupt(user_id, session_id, payload):
     """
     raise NotImplementedError("timer.report_interrupt 待实现（TMR-05）")
 
-def get_month_stats(user_id, params):
-    """TMR-08：月度统计。
+def get_month_stats(user_id, params, client_tz):
+    """TMR-08：月度统计（month=YYYY-MM 可选，缺省用当前客户端时区月）。"""
+    month = params.get("month")
+    if month:
+        parsed = datetime.strptime(month, "%Y-%m")
+        year, mon = parsed.year, parsed.month
+    else:
+        local_now = _utcnow().astimezone(client_tz)
+        year, mon = local_now.year, local_now.month
 
-    实现步骤：
-    1. 按月窗口换算 UTC 起止（时区取 X-Client-Timezone）。
-    2. 复用 stats 聚合口径返回本月时长/会话数/签到。
-    """
-    raise NotImplementedError("timer.get_month_stats 待实现（TMR-08）")
+    start = datetime(year, mon, 1, tzinfo=client_tz)
+    if mon == 12:
+        next_year, next_mon = year + 1, 1
+    else:
+        next_year, next_mon = year, mon + 1
+    end = datetime(next_year, next_mon, 1, tzinfo=client_tz)
+
+    query = TimerSession.query.filter(
+        TimerSession.user_id == user_id,
+        TimerSession.status == TimerStatus.COMPLETED,
+        TimerSession.end_at >= start,
+        TimerSession.end_at < end,
+    )
+    month_duration_sec = int(query.with_entities(func.coalesce(func.sum(TimerSession.duration_sec), 0)).scalar() or 0)
+    session_count = query.count()
+    valid_session_count = query.filter(TimerSession.duration_sec >= 60).count()
+    month_checkin_days = TimerCheckin.query.filter(
+        TimerCheckin.user_id == user_id,
+        TimerCheckin.checkin_date >= start.date(),
+        TimerCheckin.checkin_date < end.date(),
+    ).count()
+
+    return {
+        "month_duration_sec": month_duration_sec,
+        "session_count": session_count,
+        "valid_session_count": valid_session_count,
+        "month_checkin_days": month_checkin_days,
+    }

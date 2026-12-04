@@ -4,7 +4,7 @@ from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
 from app.common.response import failure, success
-from app.modules.timer.schemas import SessionCreateSchema, SessionUpdateSchema, SessionOutSchema, SessionListQuerySchema, StatsQuerySchema
+from app.modules.timer.schemas import SessionCreateSchema, SessionUpdateSchema, SessionOutSchema, SessionListQuerySchema, StatsQuerySchema, MonthStatsQuerySchema
 from app.modules.timer import service as timer_service
 
 bp = Blueprint("timer", __name__, url_prefix="/api/v1/timer")
@@ -68,4 +68,9 @@ def report_interrupt(session_id):
 @bp.get("/stats/month")
 @auth_required
 def get_month_stats():
-    return _todo("GET /stats/month", "TMR-08", "C", "W2", "§2 TMR-08")
+    args = request.args.to_dict()
+    if not args.get("month"):
+        args.pop("month", None)
+    params = MonthStatsQuerySchema().load(args)
+    data = timer_service.get_month_stats(g.user_id, params, g.client_tz)
+    return success(data)

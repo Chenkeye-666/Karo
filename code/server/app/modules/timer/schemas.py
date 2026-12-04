@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 
-from marshmallow import EXCLUDE, Schema, ValidationError, fields, validate, validates_schema
+from marshmallow import EXCLUDE, Schema, ValidationError, fields, validate, validates, validates_schema
 
 from app.modules.timer.models import TimerMode
 
@@ -108,4 +108,14 @@ class InterruptSchema(BaseSchema):
 
 class MonthStatsQuerySchema(BaseSchema):
     """GET /timer/stats/month（TMR-08）：month=YYYY-MM 可选。"""
-    month = fields.String(validate=validate.Length(equal=7))
+    month = fields.String(load_default=None, allow_none=True, validate=validate.Length(equal=7))
+
+    @validates("month")
+    def validate_month(self, value):
+        if value is None:
+            return value
+        try:
+            datetime.strptime(value, "%Y-%m")
+        except ValueError:
+            raise ValidationError("month 格式应为 YYYY-MM", "month")
+        return value
