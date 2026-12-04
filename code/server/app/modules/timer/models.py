@@ -1,6 +1,6 @@
 """timer 模块 ORM 模型。
 
-仅实现 timer_session 单表,timer_checkin 暂缓。
+实现 timer_session 与 timer_checkin 两表。
 """
 
 import enum
@@ -94,5 +94,20 @@ class TimerSession(db.Model):
     interrupted = db.Column(db.Boolean, nullable=False, default=False)
     interrupt_count = db.Column(db.Integer, nullable=False, default=0)
 
+    created_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow)
+    updated_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+
+class TimerCheckin(db.Model):
+    """timer_checkin 签到表。"""
+
+    __tablename__ = "timer_checkin"
+    __table_args__ = (db.UniqueConstraint("user_id", "checkin_date", name="uk_checkin_user_date"),)
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    user_id = db.Column(db.Integer, index=True, nullable=False)
+    checkin_date = db.Column(db.Date, nullable=False)
+    streak = db.Column(db.Integer, nullable=False, default=1)
+    total_days = db.Column(db.Integer, nullable=False, default=1)
     created_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow)
     updated_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow, onupdate=_utcnow)
