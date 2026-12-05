@@ -14,10 +14,10 @@ TZ_HEADER = {"X-Client-Timezone": "Asia/Shanghai"}
 
 # 53 端点契约（唯一清单）：module / method / rule / 功能编号 / 负责人 / Sprint / 规格书章节 / 是否公开 / 状态（todo=未实现，done=已实现）
 ENDPOINTS = [
-    ("account", "POST", "/api/v1/account/otp/send", "ACC-01", "B", "W1", "§1 ACC-01", True, "todo"),
-    ("account", "POST", "/api/v1/account/login", "ACC-01", "B", "W1", "§1 ACC-01", True, "todo"),
-    ("account", "GET", "/api/v1/account/me", "ACC-03", "B", "W1", "§1 ACC-03", False, "todo"),
-    ("account", "PATCH", "/api/v1/account/me", "ACC-03", "B", "W1", "§1 ACC-03", False, "todo"),
+    ("account", "POST", "/api/v1/account/otp/send", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
+    ("account", "POST", "/api/v1/account/login", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
+    ("account", "GET", "/api/v1/account/me", "ACC-03", "B", "W1", "§1 ACC-03", False, "done"),
+    ("account", "PATCH", "/api/v1/account/me", "ACC-03", "B", "W1", "§1 ACC-03", False, "done"),
     ("account", "GET", "/api/v1/account/profile", "ACC-06", "B", "W2", "§1 ACC-06", False, "todo"),
     ("account", "PUT", "/api/v1/account/privacy", "ACC-06", "B", "W2", "§1 ACC-06", False, "todo"),
     ("account", "POST", "/api/v1/account/questionnaire", "ACC-04", "B", "W2", "§1 ACC-04", False, "todo"),
