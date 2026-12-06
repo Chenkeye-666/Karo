@@ -6,6 +6,8 @@ report_interrupt 沿用 stub，待 TMR-05 迭代实现。
 
 from datetime import datetime, timedelta, time
 
+from sqlalchemy.exc import IntegrityError
+
 from app.common.errors import ApiError
 from app.extensions import db
 from app.modules.timer import repository as repo
@@ -21,15 +23,15 @@ from app.modules.timer.models import (
 MAX_DURATION_SEC = 4 * 3600  # focus 模式单次专注 4 小时封顶上限
 
 
-def _apply_duration_cap(session, raw):
-    """focus 模式 4h 封顶：超时截断并打 cutoff 标记；raw < 0 时按 0 处理（时钟回拨防御）。"""
-    # 该函数是 duration_sec 的唯一写入口，钳制收在这里一处覆盖 complete 和 abort 两条路径
+def _apply_duration_cap(mode, raw):
+    """focus 模式 4h 封顶：返回 (duration_sec, cutoff)；raw < 0 按 0（时钟回拨防御）。
+
+    番茄刻意不设硬上限：超过 120 分钟只做「建议休息」提示，不截断、不拒绝签到，属产品有意决策。
+    """
     raw = max(int(raw), 0)
-    if session.mode == TimerMode.FOCUS and raw > MAX_DURATION_SEC:
-        session.duration_sec = MAX_DURATION_SEC
-        session.cutoff_by_max_duration = True
-    else:
-        session.duration_sec = raw
+    if mode == TimerMode.FOCUS and raw > MAX_DURATION_SEC:
+        return MAX_DURATION_SEC, True
+    return raw, False
 
 
 def elapsed_sec(session):
@@ -114,29 +116,28 @@ def update_session(user_id: int, session_id: int, payload: dict, client_tz) -> t
     return session, now
 
 
-def _finalize_session(session, end_at, client_tz):
-    """结算：补暂停段、按 end_at 算时长并封顶、置 completed；有效时长 >= 60 时签到，返回 checkin_info 或 None。"""
-    if session.status == TimerStatus.PAUSED and session.paused_at is not None:
-        session.paused_sec += int((end_at - session.paused_at).total_seconds())
-    session.end_at = end_at
-    raw = int((end_at - session.start_at).total_seconds()) - session.paused_sec
-    _apply_duration_cap(session, raw)
-    session.status = TimerStatus.COMPLETED
-    session.paused_at = None
-
-    if session.duration_sec >= 60:
-        checkin_date = session.end_at.astimezone(client_tz).date()
-        if repo.get_checkin(session.user_id, checkin_date) is None:
+def _maybe_checkin(session, end_at, client_tz):
+    """有效时长 >= 60 时签到（savepoint 隔离，唯一约束兜底），返回 checkin_info 或 None。"""
+    if session.duration_sec is None or session.duration_sec < 60:
+        return None
+    checkin_date = end_at.astimezone(client_tz).date()
+    try:
+        with db.session.begin_nested():
+            if repo.get_checkin(session.user_id, checkin_date) is not None:
+                return None
             prev = repo.get_prev_checkin(session.user_id, checkin_date - timedelta(days=1))
             streak = prev.streak + 1 if prev else 1
             total_days = repo.count_checkins(session.user_id) + 1
             repo.add_checkin(session.user_id, checkin_date, streak, total_days)
-            return {"checkin_date": checkin_date, "streak": streak, "total_days": total_days}
-    return None
+            db.session.flush()
+        return {"checkin_date": checkin_date, "streak": streak, "total_days": total_days}
+    except IntegrityError:
+        # 并发已签：唯一约束兜底，视为已签，不重复
+        return None
 
 
 def complete_session(user_id: int, session_id: int, payload: dict, client_tz) -> tuple[TimerSession, datetime, dict]:
-    """TMR-07：完成专注（结算 + 签到；返回 (session, server_time, checkin_info)）。"""
+    """TMR-07：完成专注（原子结算 + 签到；返回 (session, server_time, checkin_info)）。"""
     session = repo.get_timer_session(user_id, session_id)
     if session is None:
         raise ApiError("NOT_FOUND", "会话不存在或不属于当前用户", 404)
@@ -148,28 +149,61 @@ def complete_session(user_id: int, session_id: int, payload: dict, client_tz) ->
         raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
 
     now = _utcnow()
-    checkin_info = _finalize_session(session, now, client_tz)
-    try:
-        db.session.commit()
-    except Exception:
-        db.session.rollback()
-        raise
-    return session, now, checkin_info
+    paused_sec = session.paused_sec
+    if session.status == TimerStatus.PAUSED and session.paused_at is not None:
+        paused_sec += int((now - session.paused_at).total_seconds())
+    raw = int((now - session.start_at).total_seconds()) - paused_sec
+    duration_sec, cutoff = _apply_duration_cap(session.mode, raw)
+
+    rowcount = repo.finalize_session(
+        user_id, session_id, TimerStatus.COMPLETED, now, paused_sec, duration_sec, cutoff, now
+    )
+    if rowcount == 1:
+        db.session.refresh(session)
+        checkin_info = _maybe_checkin(session, now, client_tz)
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            raise
+        return session, now, checkin_info
+
+    db.session.rollback()
+    session = repo.get_timer_session(user_id, session_id)
+    if session is not None and session.status == TimerStatus.COMPLETED:
+        return session, now, None
+    raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
 
 
 def settle_expired(user_id, client_tz):
-    """countdown 到点懒结算：查一条已过点的 ongoing countdown，按 target_end_at 结算；无则 None。（TMR-03）"""
+    """countdown 到点懒结算：查一条已过点的 ongoing countdown，原子结算；无则 None。（TMR-03）"""
     now = _utcnow()
     session = repo.get_expired_countdown(user_id, now)
     if session is None:
         return None
-    _finalize_session(session, session.target_end_at, client_tz)
-    try:
-        db.session.commit()
-    except Exception:
-        db.session.rollback()
-        raise
-    return session
+
+    end_at = session.target_end_at
+    paused_sec = session.paused_sec
+    if session.status == TimerStatus.PAUSED and session.paused_at is not None:
+        paused_sec += int((end_at - session.paused_at).total_seconds())
+    raw = int((end_at - session.start_at).total_seconds()) - paused_sec
+    duration_sec, cutoff = _apply_duration_cap(session.mode, raw)
+
+    rowcount = repo.finalize_session(
+        user_id, session.id, TimerStatus.COMPLETED, end_at, paused_sec, duration_sec, cutoff, now
+    )
+    if rowcount == 1:
+        db.session.refresh(session)
+        _maybe_checkin(session, end_at, client_tz)
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            raise
+        return session
+
+    db.session.rollback()
+    return None
 
 
 def abort_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSession, datetime]:
@@ -182,22 +216,29 @@ def abort_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSe
         raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
 
     now = _utcnow()
+    paused_sec = session.paused_sec
     if session.status == TimerStatus.PAUSED and session.paused_at is not None:
-        session.paused_sec += int((now - session.paused_at).total_seconds())
-    session.end_at = now
-    raw = int((now - session.start_at).total_seconds()) - session.paused_sec
-    _apply_duration_cap(session, raw)
+        paused_sec += int((now - session.paused_at).total_seconds())
+    raw = int((now - session.start_at).total_seconds()) - paused_sec
+    duration_sec, cutoff = _apply_duration_cap(session.mode, raw)
     # interrupted 只留给 TMR-05 手动中断；放弃语义由 status=ABORTED 表达，此处不设置 interrupted
     # 不修改 interrupt_count（计数由独立 interrupt 上报接口累加）
-    session.status = TimerStatus.ABORTED
-    session.paused_at = None
 
-    try:
-        db.session.commit()
-    except Exception:
-        db.session.rollback()
-        raise
-    return session, now
+    rowcount = repo.finalize_session(
+        user_id, session_id, TimerStatus.ABORTED, now, paused_sec, duration_sec, cutoff, now
+    )
+    if rowcount == 1:
+        db.session.refresh(session)
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            raise
+        return session, now
+
+    db.session.rollback()
+    # rowcount==0：并发下已被 complete/abort，状态已不是 ongoing/paused，不能放弃已结束会话
+    raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
 
 
 def active_session(user_id):
