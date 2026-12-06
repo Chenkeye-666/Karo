@@ -65,7 +65,7 @@ def create_session(user_id: int, payload: dict) -> TimerSession:
     return session
 
 
-def update_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSession, datetime]:
+def update_session(user_id: int, session_id: int, payload: dict, client_tz) -> tuple[TimerSession, datetime]:
     """TMR-01：暂停 / 继续 / 心跳（仅处理 action = pause/resume/heartbeat）。"""
     session = repo.get_timer_session(user_id, session_id)
     if session is None:
@@ -103,7 +103,33 @@ def update_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerS
     except Exception:
         db.session.rollback()
         raise
+
+    # countdown 到点懒结算：resume 后若已过点立刻结算（顺序不能反）
+    if session.mode == TimerMode.COUNTDOWN and session.target_end_at is not None and session.target_end_at <= _utcnow():
+        settle_expired(user_id, client_tz)
+
     return session, now
+
+
+def _finalize_session(session, end_at, client_tz):
+    """结算：补暂停段、按 end_at 算时长并封顶、置 completed；有效时长 >= 60 时签到，返回 checkin_info 或 None。"""
+    if session.status == TimerStatus.PAUSED and session.paused_at is not None:
+        session.paused_sec += int((end_at - session.paused_at).total_seconds())
+    session.end_at = end_at
+    raw = int((end_at - session.start_at).total_seconds()) - session.paused_sec
+    _apply_duration_cap(session, raw)
+    session.status = TimerStatus.COMPLETED
+    session.paused_at = None
+
+    if session.duration_sec >= 60:
+        checkin_date = session.end_at.astimezone(client_tz).date()
+        if repo.get_checkin(session.user_id, checkin_date) is None:
+            prev = repo.get_prev_checkin(session.user_id, checkin_date - timedelta(days=1))
+            streak = prev.streak + 1 if prev else 1
+            total_days = repo.count_checkins(session.user_id) + 1
+            repo.add_checkin(session.user_id, checkin_date, streak, total_days)
+            return {"checkin_date": checkin_date, "streak": streak, "total_days": total_days}
+    return None
 
 
 def complete_session(user_id: int, session_id: int, payload: dict, client_tz) -> tuple[TimerSession, datetime, dict]:
@@ -119,31 +145,28 @@ def complete_session(user_id: int, session_id: int, payload: dict, client_tz) ->
         raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
 
     now = _utcnow()
-    if session.status == TimerStatus.PAUSED and session.paused_at is not None:
-        session.paused_sec += int((now - session.paused_at).total_seconds())
-    session.end_at = now
-    raw = int((now - session.start_at).total_seconds()) - session.paused_sec
-    _apply_duration_cap(session, raw)
-    session.status = TimerStatus.COMPLETED
-    session.paused_at = None
-
-    checkin_info = None
-    # 签到：仅本次刚结算为 completed 且有效时长 >= 60 秒
-    if session.duration_sec >= 60:
-        checkin_date = session.end_at.astimezone(client_tz).date()
-        if repo.get_checkin(user_id, checkin_date) is None:
-            prev = repo.get_prev_checkin(user_id, checkin_date - timedelta(days=1))
-            streak = prev.streak + 1 if prev else 1
-            total_days = repo.count_checkins(user_id) + 1
-            repo.add_checkin(user_id, checkin_date, streak, total_days)
-            checkin_info = {"checkin_date": checkin_date, "streak": streak, "total_days": total_days}
-
+    checkin_info = _finalize_session(session, now, client_tz)
     try:
         db.session.commit()
     except Exception:
         db.session.rollback()
         raise
     return session, now, checkin_info
+
+
+def settle_expired(user_id, client_tz):
+    """countdown 到点懒结算：查一条已过点的 ongoing countdown，按 target_end_at 结算；无则 None。（TMR-03）"""
+    now = _utcnow()
+    session = repo.get_expired_countdown(user_id, now)
+    if session is None:
+        return None
+    _finalize_session(session, session.target_end_at, client_tz)
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    return session
 
 
 def abort_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSession, datetime]:

@@ -10,7 +10,7 @@
 from sqlalchemy import func
 
 from app.extensions import db
-from app.modules.timer.models import TimerCheckin, TimerSession, TimerStatus
+from app.modules.timer.models import TimerCheckin, TimerMode, TimerSession, TimerStatus
 
 
 def create_timer_session(user_id, mode, subject_tag, start_at, target_end_at):
@@ -44,6 +44,20 @@ def get_active_timer_session(user_id):
         TimerSession.query.filter(
             TimerSession.user_id == user_id,
             TimerSession.status.in_([TimerStatus.ONGOING, TimerStatus.PAUSED]),
+        )
+        .order_by(TimerSession.id.desc())
+        .first()
+    )
+
+
+def get_expired_countdown(user_id, now):
+    """查 user_id + mode=countdown + status=ongoing + target_end_at <= now，按 id desc 取 1；无则 None。countdown 到点懒结算用（TMR-03）"""
+    return (
+        TimerSession.query.filter(
+            TimerSession.user_id == user_id,
+            TimerSession.mode == TimerMode.COUNTDOWN,
+            TimerSession.status == TimerStatus.ONGOING,
+            TimerSession.target_end_at <= now,
         )
         .order_by(TimerSession.id.desc())
         .first()
