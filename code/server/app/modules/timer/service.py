@@ -84,9 +84,11 @@ def update_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerS
         session.paused_at = None
         session.status = TimerStatus.ONGOING
     elif action == "heartbeat":
+        # heartbeat 与 pause/resume 同样只允许 ongoing/paused，避免同一非法状态两种返回
+        if session.status not in (TimerStatus.ONGOING, TimerStatus.PAUSED):
+            raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
         # 手动赋值使 updated_at 变脏以触发 UPDATE（模型 onupdate 会覆盖为最新 UTC，语义一致）
         session.updated_at = now
-        # 状态非法判定本期放宽，后续迭代再补
 
     try:
         db.session.commit()
