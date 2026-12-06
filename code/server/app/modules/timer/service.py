@@ -22,7 +22,9 @@ MAX_DURATION_SEC = 4 * 3600  # focus 模式单次专注 4 小时封顶上限
 
 
 def _apply_duration_cap(session, raw):
-    """focus 模式 4h 封顶：超时截断并打 cutoff 标记；其余模式原样。"""
+    """focus 模式 4h 封顶：超时截断并打 cutoff 标记；raw < 0 时按 0 处理（时钟回拨防御）。"""
+    # 该函数是 duration_sec 的唯一写入口，钳制收在这里一处覆盖 complete 和 abort 两条路径
+    raw = max(int(raw), 0)
     if session.mode == TimerMode.FOCUS and raw > MAX_DURATION_SEC:
         session.duration_sec = MAX_DURATION_SEC
         session.cutoff_by_max_duration = True
@@ -67,7 +69,7 @@ def update_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerS
     """TMR-01：暂停 / 继续 / 心跳（仅处理 action = pause/resume/heartbeat）。"""
     session = repo.get_timer_session(user_id, session_id)
     if session is None:
-        raise ApiError("SESSION_NOT_FOUND", "会话不存在或不属于当前用户", 404)
+        raise ApiError("NOT_FOUND", "会话不存在或不属于当前用户", 404)
 
     action = payload["action"]
     now = _utcnow()
@@ -102,7 +104,7 @@ def complete_session(user_id: int, session_id: int, payload: dict, client_tz) ->
     """TMR-07：完成专注（结算 + 签到；返回 (session, server_time, checkin_info)）。"""
     session = repo.get_timer_session(user_id, session_id)
     if session is None:
-        raise ApiError("SESSION_NOT_FOUND", "会话不存在或不属于当前用户", 404)
+        raise ApiError("NOT_FOUND", "会话不存在或不属于当前用户", 404)
 
     if session.status == TimerStatus.COMPLETED:
         return session, _utcnow(), None
@@ -142,7 +144,7 @@ def abort_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSe
     """TMR-01：放弃本次专注（payload 保留但本期不读取）。"""
     session = repo.get_timer_session(user_id, session_id)
     if session is None:
-        raise ApiError("SESSION_NOT_FOUND", "会话不存在或不属于当前用户", 404)
+        raise ApiError("NOT_FOUND", "会话不存在或不属于当前用户", 404)
 
     if session.status not in (TimerStatus.ONGOING, TimerStatus.PAUSED):
         raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)

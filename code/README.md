@@ -1,6 +1,6 @@
 # 接口框架
 
-> 53 个端点全部返回 501；只有接口声明与公共层，没有业务实现。开发依据：`../功能实现规格书.md`。
+> timer 模块 8 个端点已实现（TMR-05 仍返回 501），其余 45 个端点返回 501。开发依据：`../功能实现规格书.md`。
 
 ## 目录
 
@@ -12,7 +12,7 @@ code/
 │   ├── app/__init__.py     应用工厂 + X-Client-Timezone 校验
 │   ├── app/common/         信封 / 错误 / JWT / 501 兜底
 │   ├── app/modules/<m>/    routes(接口) schemas(入参) service(签名) repository(查询) models(表注释)
-│   └── tests/              框架测试 9 条（路由/501/401/400/信封）
+│   └── tests/              pytest 用例 80 条（路由/501/401/400/信封 + timer 业务与契约一致性）
 └── miniprogram/            小程序 7 页
 ```
 
