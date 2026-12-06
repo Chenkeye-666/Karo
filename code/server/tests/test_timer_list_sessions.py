@@ -68,7 +68,7 @@ def test_list_excludes_ongoing(client, token):
     assert data["items"] == []
 
 
-def test_list_is_user_scoped(client, token, app):
+def test_list_is_user_scoped(client, token, app, other_user):
     """只返回当前用户的会话，不越权返回他人历史。"""
     from app.common.auth import create_token
 
@@ -76,6 +76,8 @@ def test_list_is_user_scoped(client, token, app):
         other_token = create_token(2)
     s = _create(client, other_token, {"mode": "focus"})
     _complete(client, other_token, s.get_json()["data"]["session"]["id"])
+
+    assert _list(client, other_token).get_json()["data"]["total"] == 1  # 他人数据确实写进库
 
     resp = _list(client, token)
     data = resp.get_json()["data"]

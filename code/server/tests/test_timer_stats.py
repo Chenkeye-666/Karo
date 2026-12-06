@@ -83,7 +83,7 @@ def test_stats_short_session(client, token, app):
     assert data["streak"] == 0  # <60s 不签到
 
 
-def test_stats_is_user_scoped(client, token, app):
+def test_stats_is_user_scoped(client, token, app, other_user):
     """跨用户隔离：他人会话不进统计。"""
     from app.common.auth import create_token
 
@@ -92,6 +92,8 @@ def test_stats_is_user_scoped(client, token, app):
     sid = _create(client, other_token).get_json()["data"]["session"]["id"]
     _backdate_start_at(app, sid, 120)
     _complete(client, other_token, sid)
+
+    assert _stats(client, other_token).get_json()["data"]["session_count"] >= 1  # 他人数据确实写进库
 
     data = _stats(client, token).get_json()["data"]
     assert data["session_count"] == 0

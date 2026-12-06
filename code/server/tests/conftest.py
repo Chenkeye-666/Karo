@@ -107,6 +107,27 @@ def _clean_db(app):
         db.session.remove()
 
 
+@pytest.fixture()
+def other_user(app):
+    """确保 user_account 存在 id=2（MySQL 外键需要），结束时清理该用户及其会话。"""
+    db_url = app.config["SQLALCHEMY_DATABASE_URI"]
+    if not db_url.startswith("sqlite"):
+        with app.app_context():
+            db.session.execute(text(
+                "INSERT INTO user_account (id, phone) VALUES (2, '13800000002') "
+                "ON DUPLICATE KEY UPDATE id = id"
+            ))
+            db.session.commit()
+    yield
+    if not db_url.startswith("sqlite"):
+        with app.app_context():
+            db.session.execute(text("DELETE FROM timer_checkin WHERE user_id = 2"))
+            db.session.execute(text("DELETE FROM timer_session WHERE user_id = 2"))
+            db.session.execute(text("DELETE FROM user_account WHERE id = 2"))
+            db.session.commit()
+            db.session.remove()
+
+
 def auth(token):
     return {**TZ_HEADER, "Authorization": "Bearer " + token}
 
