@@ -3,7 +3,11 @@ name: CI
 on:
   push:
     branches:
-      - '**'
+      - main
+      - 'pr/**'
+      - 'fix/**'
+      - 'chore/**'
+      - 'ci/**'
   pull_request:
   workflow_dispatch:
 
