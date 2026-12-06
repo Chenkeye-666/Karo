@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS timer_session (
   id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id         BIGINT UNSIGNED NOT NULL,
   mode            VARCHAR(16) NOT NULL DEFAULT 'pomodoro' COMMENT 'pomodoro/focus/countdown',
+  planned_sec     INT           NULL,
   subject_tag     VARCHAR(32) NOT NULL DEFAULT '未分类',
   status          VARCHAR(16) NOT NULL DEFAULT 'ongoing' COMMENT 'ongoing/paused/completed/aborted',
   start_at        DATETIME(3) NOT NULL,

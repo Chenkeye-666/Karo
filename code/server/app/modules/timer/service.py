@@ -55,8 +55,11 @@ def create_session(user_id: int, payload: dict) -> TimerSession:
     valid_subjects = {s.value for s in Subject}
     subject_tag = raw_subject if raw_subject in valid_subjects else DEFAULT_SUBJECT_TAG
     target_end_at = payload.get("target_end_at")
+    planned_sec = payload.get("planned_sec")
 
-    session = repo.create_timer_session(user_id, mode, subject_tag, _utcnow(), target_end_at)
+    session = repo.create_timer_session(
+        user_id, mode, subject_tag, _utcnow(), target_end_at, planned_sec
+    )
     try:
         db.session.commit()
     except Exception:
@@ -208,8 +211,14 @@ def list_sessions(user_id, limit, subject_tag):
 
 
 def get_stats(user_id, params, client_tz):
-    """TMR-08：今日 / 本周统计（range 只校验；可选 subject_tag 精确筛选）。"""
+    """TMR-08：今日 / 本周统计。
+
+    range 只影响「计数」口径：range=today（默认）session_count/valid_session_count 按今日区间，
+    range=week 按本周区间；today_duration_sec 恒为今日、week_duration_sec 恒为本周；
+    streak/total_checkin_days 不受 range 影响。可选 subject_tag 精确筛选。
+    """
     subject = params.get("subject_tag")
+    range_ = params.get("range", "today")
     now = _utcnow()
     today_local = now.astimezone(client_tz).date()
     yesterday = today_local - timedelta(days=1)
@@ -222,9 +231,12 @@ def get_stats(user_id, params, client_tz):
     week_end = datetime.combine(monday + timedelta(days=7), time.min, tzinfo=client_tz)
 
     today_duration_sec = repo.sum_completed_duration(user_id, today_start, today_end, subject_tag=subject)
-    session_count = repo.count_completed(user_id, today_start, today_end, subject_tag=subject)
-    valid_session_count = repo.count_completed(user_id, today_start, today_end, min_duration=60, subject_tag=subject)
     week_duration_sec = repo.sum_completed_duration(user_id, week_start, week_end, subject_tag=subject)
+
+    # range 只切换计数区间（today 默认，week 按本周）
+    count_start, count_end = (week_start, week_end) if range_ == "week" else (today_start, today_end)
+    session_count = repo.count_completed(user_id, count_start, count_end, subject_tag=subject)
+    valid_session_count = repo.count_completed(user_id, count_start, count_end, min_duration=60, subject_tag=subject)
 
     latest = repo.get_latest_checkin(user_id)
     streak = latest.streak if latest is not None and latest.checkin_date in (today_local, yesterday) else 0

@@ -29,6 +29,7 @@ class SessionOutSchema(BaseSchema):
     id = fields.Integer(dump_only=True)
     user_id = fields.Integer(dump_only=True)
     mode = fields.Function(lambda obj: obj.mode.value, dump_only=True)
+    planned_sec = fields.Integer(dump_only=True, allow_none=True)
     subject_tag = fields.String(dump_only=True, allow_none=True)
     status = fields.Function(lambda obj: obj.status.value, dump_only=True)
     start_at = UTCDateTimeField(dump_only=True)

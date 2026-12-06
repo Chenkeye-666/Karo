@@ -7,17 +7,18 @@
 4. 不抛 ApiError；返回 ORM 对象或标量，禁止把 Query 对象返回出去。
 """
 
-from sqlalchemy import func
+from sqlalchemy import func, update
 
 from app.extensions import db
 from app.modules.timer.models import TimerCheckin, TimerMode, TimerSession, TimerStatus
 
 
-def create_timer_session(user_id, mode, subject_tag, start_at, target_end_at):
-    """构造 TimerSession 并 add（不 commit）；user_id 来自 JWT。（TMR-01）"""
+def create_timer_session(user_id, mode, subject_tag, start_at, target_end_at, planned_sec=None):
+    """构造 TimerSession 并 add（不 commit）；user_id 来自 JWT。planned_sec 仅番茄模式有值，focus / countdown 传 None。（TMR-01）"""
     session = TimerSession(
         user_id=user_id,
         mode=mode,
+        planned_sec=planned_sec,
         subject_tag=subject_tag,
         status=TimerStatus.ONGOING,
         start_at=start_at,

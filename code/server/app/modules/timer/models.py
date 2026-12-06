@@ -84,6 +84,7 @@ class TimerSession(db.Model):
         db.Enum(TimerMode, values_callable=lambda e: [m.value for m in e], name="timer_session_mode"),
         nullable=False,
     )
+    planned_sec = db.Column(db.Integer, nullable=True)
     subject_tag = db.Column(db.String(32), nullable=False, default=DEFAULT_SUBJECT_TAG)
 
     status = db.Column(
