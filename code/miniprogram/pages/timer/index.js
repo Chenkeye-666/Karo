@@ -101,9 +101,10 @@ Page({
     if (this.data.mode === 'pomodoro') {
       payload.mode = 'pomodoro'
       payload.planned_sec = this.data.plannedSec
-    } else {
+    } else if (this.data.mode === 'focus') {
       payload.mode = 'focus'
     }
+    // countdown 加回后需补 target_end_at 分支，避免静默落到 focus
     api.startSession(payload).then((res) => {
       this.setData({ loading: false })
       this.adopt(res.session)

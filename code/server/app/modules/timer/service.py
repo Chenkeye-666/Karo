@@ -37,6 +37,8 @@ def elapsed_sec(session):
     elif session.status == TimerStatus.ONGOING:
         result = int((_utcnow() - session.start_at).total_seconds()) - session.paused_sec
     else:  # PAUSED
+        if session.paused_at is None:
+            return 0
         result = int((session.paused_at - session.start_at).total_seconds()) - session.paused_sec
     return max(result, 0)
 
