@@ -56,7 +56,7 @@ def has_active_session(user_id):
         TimerSession.user_id == user_id,
         TimerSession.status.in_([TimerStatus.ONGOING, TimerStatus.PAUSED]),
     ).exists()
-    return db.session.query(exists).scalar()
+    return bool(db.session.query(exists).scalar())
 
 
 def list_timer_sessions(user_id, limit, subject_tag=None):

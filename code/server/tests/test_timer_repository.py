@@ -83,8 +83,19 @@ def test_has_active_session_only_completed_false(app):
 
 
 def test_service_has_no_data_access():
-    """结构守卫：service.py 不得出现数据访问代码。"""
-    text = SERVICE_PATH.read_text(encoding="utf-8")
-    forbidden = [".query", "db.session.add(", "db.session.delete(", "TimerSession(", "TimerCheckin("]
-    hits = [p for p in forbidden if p in text]
-    assert not hits, "service 层出现数据访问代码，请下沉到 repository: " + ", ".join(hits)
+    """结构守卫：service.py 不得出现数据访问代码（ast 解析，注释/字符串不误伤）。"""
+    import ast
+
+    source = SERVICE_PATH.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    violations = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "query":
+            violations.append(f".query (line {node.lineno})")
+        elif isinstance(node, ast.Call):
+            f = node.func
+            if isinstance(f, ast.Attribute) and f.attr in ("add", "delete") and isinstance(f.value, ast.Attribute) and f.value.attr == "session":
+                violations.append(f"db.session.{f.attr}( (line {node.lineno})")
+            elif isinstance(f, ast.Name) and f.id in ("TimerSession", "TimerCheckin"):
+                violations.append(f"{f.id}( (line {node.lineno})")
+    assert not violations, "service 层出现数据访问代码，请下沉到 repository: " + ", ".join(violations)
