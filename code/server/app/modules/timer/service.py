@@ -30,6 +30,17 @@ def _apply_duration_cap(session, raw):
         session.duration_sec = raw
 
 
+def elapsed_sec(session):
+    """纯计算会话已进行秒数（不查库），小于 0 返回 0。"""
+    if session.status in (TimerStatus.COMPLETED, TimerStatus.ABORTED):
+        result = session.duration_sec or 0
+    elif session.status == TimerStatus.ONGOING:
+        result = int((_utcnow() - session.start_at).total_seconds()) - session.paused_sec
+    else:  # PAUSED
+        result = int((session.paused_at - session.start_at).total_seconds()) - session.paused_sec
+    return max(result, 0)
+
+
 def create_session(user_id: int, payload: dict) -> TimerSession:
     """TMR-01：开始专注（返回裸 session，路由层直接 OutSchema.dump）。"""
     if repo.has_active_session(user_id):
@@ -83,14 +94,14 @@ def update_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerS
     return session, now
 
 
-def complete_session(user_id: int, session_id: int, payload: dict, client_tz) -> tuple[TimerSession, datetime]:
-    """TMR-07：完成专注（结算 + 签到；payload 保留但本期不读取）。"""
+def complete_session(user_id: int, session_id: int, payload: dict, client_tz) -> tuple[TimerSession, datetime, dict]:
+    """TMR-07：完成专注（结算 + 签到；返回 (session, server_time, checkin_info)）。"""
     session = repo.get_timer_session(user_id, session_id)
     if session is None:
         raise ApiError("SESSION_NOT_FOUND", "会话不存在或不属于当前用户", 404)
 
     if session.status == TimerStatus.COMPLETED:
-        return session, _utcnow()
+        return session, _utcnow(), None
 
     if session.status not in (TimerStatus.ONGOING, TimerStatus.PAUSED):
         raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
@@ -104,6 +115,7 @@ def complete_session(user_id: int, session_id: int, payload: dict, client_tz) ->
     session.status = TimerStatus.COMPLETED
     session.paused_at = None
 
+    checkin_info = None
     # 签到：仅本次刚结算为 completed 且有效时长 >= 60 秒
     if session.duration_sec >= 60:
         checkin_date = session.end_at.astimezone(client_tz).date()
@@ -112,13 +124,14 @@ def complete_session(user_id: int, session_id: int, payload: dict, client_tz) ->
             streak = prev.streak + 1 if prev else 1
             total_days = repo.count_checkins(user_id) + 1
             repo.add_checkin(user_id, checkin_date, streak, total_days)
+            checkin_info = {"checkin_date": checkin_date, "streak": streak, "total_days": total_days}
 
     try:
         db.session.commit()
     except Exception:
         db.session.rollback()
         raise
-    return session, now
+    return session, now, checkin_info
 
 
 def abort_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSession, datetime]:

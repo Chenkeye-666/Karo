@@ -38,7 +38,7 @@ def test_list_orders_by_id_desc(client, token):
     """多条历史按 id 倒序（最新在前），total 是符合条件总数。"""
     for _ in range(3):
         s = _create(client, token, {"mode": "focus"})
-        _complete(client, token, s.get_json()["data"]["id"])
+        _complete(client, token, s.get_json()["data"]["session"]["id"])
     resp = _list(client, token)
     data = resp.get_json()["data"]
     assert data["total"] == 3
@@ -49,9 +49,9 @@ def test_list_orders_by_id_desc(client, token):
 def test_list_filters_by_subject(client, token):
     """subject_tag 精确筛选。"""
     s1 = _create(client, token, {"mode": "focus", "subject_tag": "高数"})
-    _complete(client, token, s1.get_json()["data"]["id"])
+    _complete(client, token, s1.get_json()["data"]["session"]["id"])
     s2 = _create(client, token, {"mode": "focus", "subject_tag": "英语"})
-    _complete(client, token, s2.get_json()["data"]["id"])
+    _complete(client, token, s2.get_json()["data"]["session"]["id"])
 
     resp = _list(client, token, "?subject_tag=高数")
     data = resp.get_json()["data"]
@@ -75,7 +75,7 @@ def test_list_is_user_scoped(client, token, app):
     with app.app_context():
         other_token = create_token(2)
     s = _create(client, other_token, {"mode": "focus"})
-    _complete(client, other_token, s.get_json()["data"]["id"])
+    _complete(client, other_token, s.get_json()["data"]["session"]["id"])
 
     resp = _list(client, token)
     data = resp.get_json()["data"]

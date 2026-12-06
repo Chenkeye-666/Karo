@@ -56,7 +56,7 @@ def test_stats_empty_returns_zeros(client, token):
 
 def test_stats_valid_session(client, token, app):
     """今日一条 ≥60s completed：时长计入 today/week，计数与有效计数正确，且触发签到。"""
-    sid = _create(client, token).get_json()["data"]["id"]
+    sid = _create(client, token).get_json()["data"]["session"]["id"]
     _backdate_start_at(app, sid, 120)
     _complete(client, token, sid)
 
@@ -71,7 +71,7 @@ def test_stats_valid_session(client, token, app):
 
 def test_stats_short_session(client, token, app):
     """今日一条 <60s completed：计数 1、有效计数 0，时长仍计入。"""
-    sid = _create(client, token).get_json()["data"]["id"]
+    sid = _create(client, token).get_json()["data"]["session"]["id"]
     _backdate_start_at(app, sid, 30)
     _complete(client, token, sid)
 
@@ -89,7 +89,7 @@ def test_stats_is_user_scoped(client, token, app):
 
     with app.app_context():
         other_token = create_token(2)
-    sid = _create(client, other_token).get_json()["data"]["id"]
+    sid = _create(client, other_token).get_json()["data"]["session"]["id"]
     _backdate_start_at(app, sid, 120)
     _complete(client, other_token, sid)
 

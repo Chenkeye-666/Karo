@@ -48,72 +48,72 @@ def _abort(client, token, session_id):
 
 def test_focus_complete_truncated_at_4h(client, token, app):
     """focus 5h → 截断 14400、cutoff=True、interrupted=False。"""
-    sid = _create(client, token, "focus").get_json()["data"]["id"]
+    sid = _create(client, token, "focus").get_json()["data"]["session"]["id"]
     _backdate_start_at(app, sid, 5 * 3600)
     resp = _complete(client, token, sid)
     assert resp.status_code == 200
     data = resp.get_json()["data"]
-    assert data["duration_sec"] == 14400
-    assert data["cutoff_by_max_duration"] is True
-    assert data["interrupted"] is False
+    assert data["session"]["duration_sec"] == 14400
+    assert data["session"]["cutoff_by_max_duration"] is True
+    assert data["session"]["interrupted"] is False
 
 
 def test_focus_complete_under_cap(client, token, app):
     """focus 2h → 不截断，duration ≈ 7200，cutoff=False。"""
-    sid = _create(client, token, "focus").get_json()["data"]["id"]
+    sid = _create(client, token, "focus").get_json()["data"]["session"]["id"]
     _backdate_start_at(app, sid, 2 * 3600)
     resp = _complete(client, token, sid)
     assert resp.status_code == 200
     data = resp.get_json()["data"]
-    assert 7195 <= data["duration_sec"] <= 7205
-    assert data["cutoff_by_max_duration"] is False
-    assert data["interrupted"] is False
+    assert 7195 <= data["session"]["duration_sec"] <= 7205
+    assert data["session"]["cutoff_by_max_duration"] is False
+    assert data["session"]["interrupted"] is False
 
 
 def test_pomodoro_complete_no_cap(client, token, app):
     """pomodoro 6h → 不触发 4h 封顶，duration ≈ 21600。"""
-    sid = _create(client, token, "pomodoro", 1500).get_json()["data"]["id"]
+    sid = _create(client, token, "pomodoro", 1500).get_json()["data"]["session"]["id"]
     _backdate_start_at(app, sid, 6 * 3600)
     resp = _complete(client, token, sid)
     assert resp.status_code == 200
     data = resp.get_json()["data"]
-    assert 21595 <= data["duration_sec"] <= 21605
-    assert data["cutoff_by_max_duration"] is False
-    assert data["interrupted"] is False
+    assert 21595 <= data["session"]["duration_sec"] <= 21605
+    assert data["session"]["cutoff_by_max_duration"] is False
+    assert data["session"]["interrupted"] is False
 
 
 def test_focus_complete_at_exact_cap(client, token, app):
     """focus 恰好 14400s → 不截断（验证条件是 > 而非 >=）。"""
-    sid = _create(client, token, "focus").get_json()["data"]["id"]
+    sid = _create(client, token, "focus").get_json()["data"]["session"]["id"]
     _backdate_start_at(app, sid, 14400)
     resp = _complete(client, token, sid)
     assert resp.status_code == 200
     data = resp.get_json()["data"]
-    assert data["duration_sec"] == 14400
-    assert data["cutoff_by_max_duration"] is False
-    assert data["interrupted"] is False
+    assert data["session"]["duration_sec"] == 14400
+    assert data["session"]["cutoff_by_max_duration"] is False
+    assert data["session"]["interrupted"] is False
 
 
 def test_focus_abort_no_cap(client, token, app):
     """abort 未超时 focus → aborted、cutoff=False、interrupted=False。"""
-    sid = _create(client, token, "focus").get_json()["data"]["id"]
+    sid = _create(client, token, "focus").get_json()["data"]["session"]["id"]
     _backdate_start_at(app, sid, 2 * 3600)
     resp = _abort(client, token, sid)
     assert resp.status_code == 200
     data = resp.get_json()["data"]
-    assert data["status"] == "aborted"
-    assert data["cutoff_by_max_duration"] is False
-    assert data["interrupted"] is False
+    assert data["session"]["status"] == "aborted"
+    assert data["session"]["cutoff_by_max_duration"] is False
+    assert data["session"]["interrupted"] is False
 
 
 def test_focus_abort_truncated(client, token, app):
     """abort 超时 focus 5h → aborted、duration=14400、cutoff=True、interrupted=False。"""
-    sid = _create(client, token, "focus").get_json()["data"]["id"]
+    sid = _create(client, token, "focus").get_json()["data"]["session"]["id"]
     _backdate_start_at(app, sid, 5 * 3600)
     resp = _abort(client, token, sid)
     assert resp.status_code == 200
     data = resp.get_json()["data"]
-    assert data["status"] == "aborted"
-    assert data["duration_sec"] == 14400
-    assert data["cutoff_by_max_duration"] is True
-    assert data["interrupted"] is False
+    assert data["session"]["status"] == "aborted"
+    assert data["session"]["duration_sec"] == 14400
+    assert data["session"]["cutoff_by_max_duration"] is True
+    assert data["session"]["interrupted"] is False

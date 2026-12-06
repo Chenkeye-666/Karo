@@ -44,6 +44,14 @@ class SessionOutSchema(BaseSchema):
     updated_at = UTCDateTimeField(dump_only=True)
 
 
+class CheckinOutSchema(BaseSchema):
+    """签到输出 schema（仅 dump）。"""
+
+    checkin_date = fields.Date(dump_only=True)
+    streak = fields.Integer(dump_only=True)
+    total_days = fields.Integer(dump_only=True)
+
+
 class SessionCreateSchema(BaseSchema):
     """POST /timer/sessions（TMR-01）：创建会话。"""
 

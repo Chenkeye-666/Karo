@@ -38,7 +38,7 @@ def test_active_returns_ongoing_session(client, token):
 def test_active_returns_paused_session(client, token):
     """存在 paused 会话 → 也返回（active 口径含 paused）。"""
     created = _create(client, token, {"mode": "focus"})
-    session_id = created.get_json()["data"]["id"]
+    session_id = created.get_json()["data"]["session"]["id"]
     client.patch(
         f"/api/v1/timer/sessions/{session_id}",
         json={"action": "pause"},
@@ -54,7 +54,7 @@ def test_active_returns_paused_session(client, token):
 def test_active_excludes_completed(client, token):
     """completed 会话不算活跃，返回 null。"""
     created = _create(client, token, {"mode": "focus"})
-    session_id = created.get_json()["data"]["id"]
+    session_id = created.get_json()["data"]["session"]["id"]
     client.post(
         f"/api/v1/timer/sessions/{session_id}/complete",
         json={},

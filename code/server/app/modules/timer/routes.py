@@ -4,7 +4,15 @@ from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
 from app.common.response import failure, success
-from app.modules.timer.schemas import SessionCreateSchema, SessionUpdateSchema, SessionOutSchema, SessionListQuerySchema, StatsQuerySchema, MonthStatsQuerySchema
+from app.modules.timer.schemas import (
+    SessionCreateSchema,
+    SessionUpdateSchema,
+    SessionOutSchema,
+    SessionListQuerySchema,
+    StatsQuerySchema,
+    MonthStatsQuerySchema,
+    CheckinOutSchema,
+)
 from app.modules.timer import service as timer_service
 
 bp = Blueprint("timer", __name__, url_prefix="/api/v1/timer")
@@ -14,37 +22,45 @@ def _todo(path, func, owner, sprint, spec):
     message = f"timer {path}：负责人 {owner} / Sprint {sprint} / 功能 {func} / 规格书 {spec}"
     return failure("NOT_IMPLEMENTED", message, 501)
 
+
+def _dump(session):
+    data = SessionOutSchema().dump(session)
+    data["elapsed_sec"] = timer_service.elapsed_sec(session)
+    return data
+
+
 @bp.post("/sessions")
 @auth_required
 def create_session():
     payload = SessionCreateSchema().load(request.get_json(silent=True) or {})
     session = timer_service.create_session(g.user_id, payload)
-    return success(SessionOutSchema().dump(session), status=201)
+    return success({"session": _dump(session)}, status=201)
 
 @bp.patch("/sessions/<int:session_id>")
 @auth_required
 def update_session(session_id):
     payload = SessionUpdateSchema().load(request.get_json(silent=True) or {})
     session, _ = timer_service.update_session(g.user_id, session_id, payload)
-    return success(SessionOutSchema().dump(session), status=200)
+    return success({"session": _dump(session)}, status=200)
 
 @bp.post("/sessions/<int:session_id>/complete")
 @auth_required
 def complete_session(session_id):
-    session, _ = timer_service.complete_session(g.user_id, session_id, {}, g.client_tz)
-    return success(SessionOutSchema().dump(session), status=200)
+    session, _, checkin_info = timer_service.complete_session(g.user_id, session_id, {}, g.client_tz)
+    checkin_dict = CheckinOutSchema().dump(checkin_info) if checkin_info else None
+    return success({"session": _dump(session), "checkin": checkin_dict}, status=200)
 
 @bp.post("/sessions/<int:session_id>/abort")
 @auth_required
 def abort_session(session_id):
     session, _ = timer_service.abort_session(g.user_id, session_id, {})
-    return success(SessionOutSchema().dump(session), status=200)
+    return success({"session": _dump(session)}, status=200)
 
 @bp.get("/sessions/active")
 @auth_required
 def active_session():
     session = timer_service.active_session(g.user_id)
-    return success({"session": SessionOutSchema().dump(session) if session is not None else None})
+    return success({"session": _dump(session) if session else None})
 
 @bp.get("/sessions")
 @auth_required
