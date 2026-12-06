@@ -1,49 +1,109 @@
-"""account 服务层声明：函数签名 + 实现步骤要点，业务待团队实现（规格书 §1）。
+"""account 服务层：ACC-01 已实现，其余接口待后续 PR 实现（规格书 §1）。"""
 
-当前所有函数体只有 raise NotImplementedError（路由暂未调用），
-由 app/common/errors.py 的 NotImplementedError handler 统一转 501。
-"""
+import os
+import secrets
+import time
+
+from sqlalchemy.exc import IntegrityError
+
+from app.common.auth import create_token
+from app.common.errors import ApiError
+from app.extensions import db
+from app.modules.account import repository
+from app.modules.account.models import utcnow_naive
+
+OTP_COOLDOWN_SECONDS = 60
+OTP_TTL_SECONDS = 300
+OTP_MAX_ATTEMPTS = 5
+
+
+def _is_dev_mode():
+    return os.getenv("KARO_ENV", "dev").strip().lower() != "prod"
 
 
 def send_otp(payload):
-    """ACC-01：发送验证码。
+    """ACC-01：发送验证码（60 秒限频、6 位数字、TTL 300 秒、dev 回传 dev_code）。"""
+    phone = payload["phone"]
+    now_ts = time.time()
 
-    实现步骤：
-    1. 校验手机号格式（11 位、1[3-9] 开头），不合法返回 422。
-    2. 生成 6 位验证码并投递短信通道；dev 模式把 code 也回传为 dev_code。
-    3. 60 秒内重复发送返回 429 OTP_TOO_FREQUENT，正常返回 expires_in=300。
-    """
-    raise NotImplementedError("account.send_otp 待实现（ACC-01）")
+    existing = repository.get_otp_record(phone)
+    if existing is not None and (now_ts - existing["sent_at"]) < OTP_COOLDOWN_SECONDS:
+        raise ApiError("OTP_TOO_FREQUENT", "验证码发送过于频繁，请 60 秒后重试", 429)
+
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    repository.save_otp_code(phone, code, now_ts, now_ts + OTP_TTL_SECONDS)
+
+    result = {"expires_in": OTP_TTL_SECONDS}
+    if _is_dev_mode():
+        result["dev_code"] = code
+    return result
+
 
 def login(payload):
-    """ACC-01：登录 / 自动建档。
+    """ACC-01：验证码登录 / 首次自动建档并签发 JWT。"""
+    phone = payload["phone"]
+    code = payload["code"]
+    now_ts = time.time()
 
-    实现步骤：
-    1. 校验 phone/code 与验证码有效期，错误返回 400 OTP_INVALID。
-    2. 按 phone 查 user_account，不存在则自动建档并初始化 user_profile（is_new=true）。
-    3. 签发 JWT（sub=user_id，7 天），更新 last_login_at，返回 access_token/is_new/user。
-    """
-    raise NotImplementedError("account.login 待实现（ACC-01）")
+    record = repository.get_otp_record(phone)
+    if record is None or now_ts > record["expires_at"]:
+        if record is not None:
+            repository.delete_otp_code(phone)
+        raise ApiError("OTP_INVALID", "验证码错误或已过期", 400)
+
+    if not secrets.compare_digest(record["code"], code):
+        attempts = repository.increment_otp_attempts(phone)
+        if attempts >= OTP_MAX_ATTEMPTS:
+            repository.delete_otp_code(phone)
+        raise ApiError("OTP_INVALID", "验证码错误或已过期", 400)
+
+    now_dt = utcnow_naive()
+    user = repository.get_user_by_phone(phone)
+    is_new = False
+
+    if user is None:
+        default_nickname = f"备考同学{phone[-4:]}"
+        try:
+            user = repository.create_user_with_profile(phone, default_nickname, now_dt)
+            is_new = True
+        except IntegrityError:
+            db.session.rollback()
+            user = repository.get_user_by_phone(phone)
+            if user is None:
+                raise
+            is_new = False
+
+    if not is_new:
+        if user.status != "active":
+            repository.delete_otp_code(phone)
+            raise ApiError("UNAUTHORIZED", "账号状态异常，无法登录", 401)
+        user.last_login_at = now_dt
+
+    repository.upsert_device(user.id, payload.get("device_id") or "default", payload.get("platform") or "", now_dt)
+    db.session.commit()
+    repository.delete_otp_code(phone)
+    return {"access_token": create_token(user.id), "is_new": is_new, "user": user.to_dict()}
+
+def _get_active_user(user_id):
+    user = repository.get_user_by_id(user_id)
+    if user is None:
+        raise ApiError("NOT_FOUND", "用户不存在", 404)
+    if user.status != "active":
+        raise ApiError("UNAUTHORIZED", "账号状态异常", 401)
+    return user
+
 
 def get_me(user_id):
-    """ACC-03：我的账号资料。
+    """ACC-03：我的账号资料（仅从 JWT 的 g.user_id 读取）。"""
+    return _get_active_user(user_id).to_dict()
 
-    实现步骤：
-    1. 从 g.user_id 取当前用户，不信任任何入参。
-    2. 查 user_account，status 非 active 返回 401。
-    3. 返回 id/phone/nickname/avatar_url/grade/major/goal/status/时间字段。
-    """
-    raise NotImplementedError("account.get_me 待实现（ACC-03）")
 
 def update_me(user_id, payload):
-    """ACC-03：修改资料。
-
-    实现步骤：
-    1. 按 g.user_id 查 user_account，不存在返回 404。
-    2. 只更新白名单字段（昵称 ≤20、头像 ≤255、年级 ≤16、专业 ≤32、目标 ≤128）。
-    3. commit 后返回更新后的 user。
-    """
-    raise NotImplementedError("account.update_me 待实现（ACC-03）")
+    """ACC-03：修改白名单资料字段并返回最新 user。"""
+    _get_active_user(user_id)
+    user = repository.update_user(user_id, payload, now=utcnow_naive())
+    db.session.commit()
+    return user.to_dict()
 
 def get_profile(user_id):
     """ACC-06：画像标签 + 隐私开关。

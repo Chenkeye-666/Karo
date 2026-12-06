@@ -16,10 +16,10 @@ TZ_HEADER = {"X-Client-Timezone": "Asia/Shanghai"}
 
 # 53 端点契约（唯一清单）：module / method / rule / 功能编号 / 负责人 / Sprint / 规格书章节 / 是否公开 / 状态（todo=未实现，done=已实现）
 ENDPOINTS = [
-    ("account", "POST", "/api/v1/account/otp/send", "ACC-01", "B", "W1", "§1 ACC-01", True, "todo"),
-    ("account", "POST", "/api/v1/account/login", "ACC-01", "B", "W1", "§1 ACC-01", True, "todo"),
-    ("account", "GET", "/api/v1/account/me", "ACC-03", "B", "W1", "§1 ACC-03", False, "todo"),
-    ("account", "PATCH", "/api/v1/account/me", "ACC-03", "B", "W1", "§1 ACC-03", False, "todo"),
+    ("account", "POST", "/api/v1/account/otp/send", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
+    ("account", "POST", "/api/v1/account/login", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
+    ("account", "GET", "/api/v1/account/me", "ACC-03", "B", "W1", "§1 ACC-03", False, "done"),
+    ("account", "PATCH", "/api/v1/account/me", "ACC-03", "B", "W1", "§1 ACC-03", False, "done"),
     ("account", "GET", "/api/v1/account/profile", "ACC-06", "B", "W2", "§1 ACC-06", False, "todo"),
     ("account", "PUT", "/api/v1/account/privacy", "ACC-06", "B", "W2", "§1 ACC-06", False, "todo"),
     ("account", "POST", "/api/v1/account/questionnaire", "ACC-04", "B", "W2", "§1 ACC-04", False, "todo"),
@@ -88,19 +88,35 @@ def token(app):
         return create_token(1)
 
 
+# MySQL（CI 直连库）用例前需要清空的业务表；schema_migrations 不在其中，保持迁移状态。
+MYSQL_WIPE_TABLES = (
+    "brain_chunk", "brain_diary", "brain_file", "brain_note",
+    "palace_item", "palace_room", "palace_skin",
+    "solve_session", "timer_checkin", "timer_session",
+    "twin_message", "twin_profile",
+    "user_device", "user_profile", "user_account", "wrong_question",
+)
+
+
 @pytest.fixture(autouse=True)
-def _clean_db(app):
+def _clean_db(app, request):
     """用例前清库：sqlite 内存库每次 create_all 已隔离，直通；
-    MySQL（CI）由 schema.sql 建表且带外键，需清 timer 两表并保证 user 1 存在。"""
+    MySQL（CI）由 schema.sql 建表且带外键，需整库清空以保证用例可重复。
+    timer 用例的签名固定为 user 1，且 timer 表对 user_account 有外键，
+    故仅 timer 模块补种 user 1；account 用例会统计全表用户数，不为它造行。"""
     db_url = app.config["SQLALCHEMY_DATABASE_URI"]
     if not db_url.startswith("sqlite"):
+        module = getattr(request.node, "module", None)
+        module_name = getattr(module, "__name__", "")
         with app.app_context():
-            db.session.execute(text("DELETE FROM timer_checkin"))
-            db.session.execute(text("DELETE FROM timer_session"))
-            db.session.execute(text(
-                "INSERT INTO user_account (id, phone) VALUES (1, '13800000000') "
-                "ON DUPLICATE KEY UPDATE id = id"
-            ))
+            db.session.execute(text("SET FOREIGN_KEY_CHECKS=0"))
+            for table in MYSQL_WIPE_TABLES:
+                db.session.execute(text(f"DELETE FROM {table}"))
+            db.session.execute(text("SET FOREIGN_KEY_CHECKS=1"))
+            if "timer" in module_name:
+                db.session.execute(text(
+                    "INSERT INTO user_account (id, phone) VALUES (1, '13800000000')"
+                ))
             db.session.commit()
     yield
     with app.app_context():

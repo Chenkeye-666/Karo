@@ -1,9 +1,11 @@
-"""account 路由声明：只声明接口与契约，业务待团队按 功能实现规格书.md 实现（当前统一 501）。"""
+"""account 路由：ACC-01 / ACC-03 已实现，其余接口待后续 PR 实现。"""
 
-from flask import Blueprint
+from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
-from app.common.response import failure
+from app.common.response import failure, success
+from app.modules.account import service
+from app.modules.account.schemas import LoginSchema, MeUpdateSchema, OtpSendSchema
 
 bp = Blueprint("account", __name__, url_prefix="/api/v1/account")
 
@@ -12,23 +14,29 @@ def _todo(path, func, owner, sprint, spec):
     message = f"account {path}：负责人 {owner} / Sprint {sprint} / 功能 {func} / 规格书 {spec}"
     return failure("NOT_IMPLEMENTED", message, 501)
 
+
 @bp.post("/otp/send")
 def send_otp():
-    return _todo("POST /otp/send", "ACC-01", "B", "W1", "§1 ACC-01")
+    payload = OtpSendSchema().load(request.get_json(silent=True) or {})
+    return success(service.send_otp(payload))
+
 
 @bp.post("/login")
 def login():
-    return _todo("POST /login", "ACC-01", "B", "W1", "§1 ACC-01")
+    payload = LoginSchema().load(request.get_json(silent=True) or {})
+    return success(service.login(payload))
 
 @bp.get("/me")
 @auth_required
 def get_me():
-    return _todo("GET /me", "ACC-03", "B", "W1", "§1 ACC-03")
+    return success(service.get_me(g.user_id))
+
 
 @bp.patch("/me")
 @auth_required
 def update_me():
-    return _todo("PATCH /me", "ACC-03", "B", "W1", "§1 ACC-03")
+    payload = MeUpdateSchema().load(request.get_json(silent=True) or {})
+    return success(service.update_me(g.user_id, payload))
 
 @bp.get("/profile")
 @auth_required
