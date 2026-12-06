@@ -1,6 +1,6 @@
 # Karo
 
-![CI](https://github.com/zMaliu/Karo/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/Chenkeye-666/Karo/actions/workflows/ci.yml/badge.svg)
 
 备考学生的 AI 学习 OS：微信小程序（原生）+ Flask + MySQL。当前为初版框架，业务按规格书实现。
 
