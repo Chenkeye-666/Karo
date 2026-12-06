@@ -104,8 +104,8 @@ def add_checkin(user_id, checkin_date, streak, total_days):
     return checkin
 
 
-def count_completed(user_id, start, end, min_duration=None):
-    """统计 completed 会话数：user_id + status=completed + end_at ∈ [start, end)，可选 duration >= min_duration。（TMR-08）"""
+def count_completed(user_id, start, end, min_duration=None, subject_tag=None):
+    """统计 completed 会话数：user_id + status=completed + end_at ∈ [start, end)，可选 duration >= min_duration、subject_tag 精确匹配。（TMR-08）"""
     query = TimerSession.query.filter(
         TimerSession.user_id == user_id,
         TimerSession.status == TimerStatus.COMPLETED,
@@ -114,24 +114,24 @@ def count_completed(user_id, start, end, min_duration=None):
     )
     if min_duration is not None:
         query = query.filter(TimerSession.duration_sec >= min_duration)
+    if subject_tag is not None:
+        query = query.filter(TimerSession.subject_tag == subject_tag)
     return query.count()
 
 
-def sum_completed_duration(user_id, start, end):
-    """统计 completed 会话的 duration_sec 总和，空结果返回 0（非 None）。（TMR-08）"""
-    return int(
-        TimerSession.query.with_entities(
-            func.coalesce(func.sum(TimerSession.duration_sec), 0)
-        )
-        .filter(
-            TimerSession.user_id == user_id,
-            TimerSession.status == TimerStatus.COMPLETED,
-            TimerSession.end_at >= start,
-            TimerSession.end_at < end,
-        )
-        .scalar()
-        or 0
+def sum_completed_duration(user_id, start, end, subject_tag=None):
+    """统计 completed 会话的 duration_sec 总和，空结果返回 0（非 None）；可选 subject_tag 精确匹配。（TMR-08）"""
+    query = TimerSession.query.with_entities(
+        func.coalesce(func.sum(TimerSession.duration_sec), 0)
+    ).filter(
+        TimerSession.user_id == user_id,
+        TimerSession.status == TimerStatus.COMPLETED,
+        TimerSession.end_at >= start,
+        TimerSession.end_at < end,
     )
+    if subject_tag is not None:
+        query = query.filter(TimerSession.subject_tag == subject_tag)
+    return int(query.scalar() or 0)
 
 
 def count_checkins_between(user_id, start_date, end_date):

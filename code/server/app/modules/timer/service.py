@@ -82,7 +82,13 @@ def update_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerS
     elif action == "resume":
         if session.status != TimerStatus.PAUSED:
             raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
-        session.paused_sec += int((now - session.paused_at).total_seconds())
+        if session.paused_at is None:
+            raise ApiError("SESSION_STATE_INVALID", "会话状态异常，请重新开始", 409)
+        paused_end = now
+        if session.mode == TimerMode.COUNTDOWN and session.target_end_at is not None and now > session.target_end_at:
+            # 会话在 target 就该结束，target 之后的暂停不计入"未学习时长"
+            paused_end = max(session.paused_at, session.target_end_at)
+        session.paused_sec += int((paused_end - session.paused_at).total_seconds())
         session.paused_at = None
         session.status = TimerStatus.ONGOING
     elif action == "heartbeat":
@@ -179,7 +185,8 @@ def list_sessions(user_id, limit, subject_tag):
 
 
 def get_stats(user_id, params, client_tz):
-    """TMR-08：今日 / 本周统计（range 只校验，固定同时返回今日与本周）。"""
+    """TMR-08：今日 / 本周统计（range 只校验；可选 subject_tag 精确筛选）。"""
+    subject = params.get("subject_tag")
     now = _utcnow()
     today_local = now.astimezone(client_tz).date()
     yesterday = today_local - timedelta(days=1)
@@ -191,10 +198,10 @@ def get_stats(user_id, params, client_tz):
     week_start = datetime.combine(monday, time.min, tzinfo=client_tz)
     week_end = datetime.combine(monday + timedelta(days=7), time.min, tzinfo=client_tz)
 
-    today_duration_sec = repo.sum_completed_duration(user_id, today_start, today_end)
-    session_count = repo.count_completed(user_id, today_start, today_end)
-    valid_session_count = repo.count_completed(user_id, today_start, today_end, 60)
-    week_duration_sec = repo.sum_completed_duration(user_id, week_start, week_end)
+    today_duration_sec = repo.sum_completed_duration(user_id, today_start, today_end, subject_tag=subject)
+    session_count = repo.count_completed(user_id, today_start, today_end, subject_tag=subject)
+    valid_session_count = repo.count_completed(user_id, today_start, today_end, min_duration=60, subject_tag=subject)
+    week_duration_sec = repo.sum_completed_duration(user_id, week_start, week_end, subject_tag=subject)
 
     latest = repo.get_latest_checkin(user_id)
     streak = latest.streak if latest is not None and latest.checkin_date in (today_local, yesterday) else 0
@@ -221,8 +228,9 @@ def report_interrupt(user_id, session_id, payload):
 
 
 def get_month_stats(user_id, params, client_tz):
-    """TMR-08：月度统计（month=YYYY-MM 可选，缺省用当前客户端时区月）。"""
+    """TMR-08：月度统计（month=YYYY-MM 可选，缺省用当前客户端时区月；可选 subject_tag 精确筛选）。"""
     month = params.get("month")
+    subject = params.get("subject_tag")
     if month:
         parsed = datetime.strptime(month, "%Y-%m")
         year, mon = parsed.year, parsed.month
@@ -237,9 +245,9 @@ def get_month_stats(user_id, params, client_tz):
         next_year, next_mon = year, mon + 1
     end = datetime(next_year, next_mon, 1, tzinfo=client_tz)
 
-    month_duration_sec = repo.sum_completed_duration(user_id, start, end)
-    session_count = repo.count_completed(user_id, start, end)
-    valid_session_count = repo.count_completed(user_id, start, end, 60)
+    month_duration_sec = repo.sum_completed_duration(user_id, start, end, subject_tag=subject)
+    session_count = repo.count_completed(user_id, start, end, subject_tag=subject)
+    valid_session_count = repo.count_completed(user_id, start, end, min_duration=60, subject_tag=subject)
     month_checkin_days = repo.count_checkins_between(user_id, start.date(), end.date())
 
     return {

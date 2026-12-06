@@ -108,16 +108,18 @@ class SessionListQuerySchema(BaseSchema):
     subject_tag = fields.String(allow_none=True)
 
 class StatsQuerySchema(BaseSchema):
-    """GET /timer/stats（TMR-08）：range=today|week。"""
+    """GET /timer/stats（TMR-08）：range=today|week、subject_tag 可选。"""
     range = fields.String(load_default="today", validate=validate.OneOf(["today", "week"]))
+    subject_tag = fields.String(allow_none=True, validate=validate.Length(max=32))
 
 class InterruptSchema(BaseSchema):
     """POST /timer/sessions/{id}/interrupt（TMR-05）：count 可选。"""
     count = fields.Integer(load_default=1, validate=validate.Range(min=1, max=99))
 
 class MonthStatsQuerySchema(BaseSchema):
-    """GET /timer/stats/month（TMR-08）：month=YYYY-MM 可选。"""
+    """GET /timer/stats/month（TMR-08）：month=YYYY-MM 可选、subject_tag 可选精确筛选。"""
     month = fields.String(load_default=None, allow_none=True, validate=validate.Length(equal=7))
+    subject_tag = fields.String(allow_none=True, validate=validate.Length(max=32))
 
     @validates("month")
     def validate_month(self, value):
