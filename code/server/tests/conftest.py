@@ -9,6 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import create_app  # noqa: E402
 from app.common.auth import create_token  # noqa: E402
 from app.config import TestingConfig  # noqa: E402
+from app.extensions import db  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 
 TZ_HEADER = {"X-Client-Timezone": "Asia/Shanghai"}
 
@@ -84,6 +86,25 @@ def client(app):
 def token(app):
     with app.app_context():
         return create_token(1)
+
+
+@pytest.fixture(autouse=True)
+def _clean_db(app):
+    """用例前清库：sqlite 内存库每次 create_all 已隔离，直通；
+    MySQL（CI）由 schema.sql 建表且带外键，需清 timer 两表并保证 user 1 存在。"""
+    db_url = app.config["SQLALCHEMY_DATABASE_URI"]
+    if not db_url.startswith("sqlite"):
+        with app.app_context():
+            db.session.execute(text("DELETE FROM timer_checkin"))
+            db.session.execute(text("DELETE FROM timer_session"))
+            db.session.execute(text(
+                "INSERT INTO user_account (id, phone) VALUES (1, '13800000000') "
+                "ON DUPLICATE KEY UPDATE id = id"
+            ))
+            db.session.commit()
+    yield
+    with app.app_context():
+        db.session.remove()
 
 
 def auth(token):

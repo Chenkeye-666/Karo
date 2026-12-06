@@ -21,3 +21,7 @@
 - 番茄时长选择器 5–120 分钟：后端 `planned_sec` 接受 300~7200 秒，页面现固定 1500，超出范围会 422
 - 连续专注 ≥2 小时的休息提示：后端不设时长上限，`duration_sec` 如实返回，推荐前端跨阈值时只 setData 一次
 - 本周专注展示未格式化：`stats.week_duration_sec` 是秒，建议统一用 `utils/format.js` 的 `formatDuration`
+
+## 部署 / 迁移
+
+- `planned_sec` 新增列的老库迁移：执行 `code/server/scripts/migrate.py`，规则见 `code/server/migrations/README.md`（新库无需迁移）。

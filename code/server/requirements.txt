@@ -5,3 +5,5 @@ PyJWT==2.9.0
 marshmallow==3.22.0
 pytest==8.3.3
 tzdata
+PyMySQL==1.1.1
+cryptography==44.0.0
