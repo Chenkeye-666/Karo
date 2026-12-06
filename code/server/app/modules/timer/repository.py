@@ -1,41 +1,148 @@
-"""timer 数据访问层声明：函数签名 + 查询目标，业务待团队实现。
+"""timer 数据访问层：查询、构造并 add ORM 对象。
 
-约定：每个查询都必须带 user_id 过滤；禁止跨模块查表；事务在 service 层提交。
+约定：
+1. 只做数据访问，不写业务；状态机、时长结算、60 秒门槛、streak/连签规则一律在 service。
+2. 事务在 service：本层禁止 commit / rollback。
+3. 每个查询必须带 user_id 过滤，禁止跨模块查表。
+4. 不抛 ApiError；返回 ORM 对象或标量，禁止把 Query 对象返回出去。
 """
 
+from sqlalchemy import func
 
-def create_timer_session(user_id, payload):
-    """插入 timer_session；user_id 来自 JWT。（TMR-01）"""
-    raise NotImplementedError("timer.create_timer_session 待实现（TMR-01）")
+from app.extensions import db
+from app.modules.timer.models import TimerCheckin, TimerSession, TimerStatus
 
-def get_timer_session(user_id, session_id, payload):
-    """按 id + user_id 查 timer_session（越权 404）。（TMR-01）"""
-    raise NotImplementedError("timer.get_timer_session 待实现（TMR-01）")
 
-def save_timer_settlement(user_id, session_id, payload):
-    """更新 timer_session 结算字段 + upsert timer_checkin；必须带 user_id，按自然日聚合。（TMR-07）"""
-    raise NotImplementedError("timer.save_timer_settlement 待实现（TMR-07）")
+def create_timer_session(user_id, mode, subject_tag, start_at, target_end_at):
+    """构造 TimerSession 并 add（不 commit）；user_id 来自 JWT。（TMR-01）"""
+    session = TimerSession(
+        user_id=user_id,
+        mode=mode,
+        subject_tag=subject_tag,
+        status=TimerStatus.ONGOING,
+        start_at=start_at,
+        target_end_at=target_end_at,
+        paused_at=None,
+        paused_sec=0,
+        duration_sec=None,
+        interrupted=False,
+        cutoff_by_max_duration=False,
+        interrupt_count=0,
+    )
+    db.session.add(session)
+    return session
 
-def abort_timer_session(user_id, session_id, payload):
-    """更新 timer_session.status=aborted；必须带 user_id。（TMR-01）"""
-    raise NotImplementedError("timer.abort_timer_session 待实现（TMR-01）")
+
+def get_timer_session(user_id, session_id):
+    """按 id + user_id 查 timer_session；无则 None。（TMR-01）"""
+    return TimerSession.query.filter_by(id=session_id, user_id=user_id).first()
+
 
 def get_active_timer_session(user_id):
-    """查 timer_session（user_id + status in ongoing/paused），按 id desc 取 1 条。（TMR-08）"""
-    raise NotImplementedError("timer.get_active_timer_session 待实现（TMR-08）")
+    """查 user_id + status in (ongoing, paused)，按 id desc 取 1 条。（TMR-08）"""
+    return (
+        TimerSession.query.filter(
+            TimerSession.user_id == user_id,
+            TimerSession.status.in_([TimerStatus.ONGOING, TimerStatus.PAUSED]),
+        )
+        .order_by(TimerSession.id.desc())
+        .first()
+    )
 
-def list_timer_sessions(user_id, params):
-    """查 timer_session 最近 N 条；必须带 user_id + 排序。（TMR-08）"""
-    raise NotImplementedError("timer.list_timer_sessions 待实现（TMR-08）")
 
-def aggregate_timer_stats(user_id, params):
-    """聚合 timer_session（user_id + 时间窗口）与 timer_checkin；只读聚合且必须带 user_id。（TMR-08）"""
-    raise NotImplementedError("timer.aggregate_timer_stats 待实现（TMR-08）")
+def has_active_session(user_id):
+    """判断 user_id 是否存在 ongoing/paused 会话（建会话守卫）。（TMR-01）"""
+    exists = TimerSession.query.filter(
+        TimerSession.user_id == user_id,
+        TimerSession.status.in_([TimerStatus.ONGOING, TimerStatus.PAUSED]),
+    ).exists()
+    return db.session.query(exists).scalar()
+
+
+def list_timer_sessions(user_id, limit, subject_tag=None):
+    """查 completed/aborted 历史：subject_tag 可选精确匹配，按 id desc 限 limit。（TMR-08）"""
+    query = TimerSession.query.filter(
+        TimerSession.user_id == user_id,
+        TimerSession.status.in_([TimerStatus.COMPLETED, TimerStatus.ABORTED]),
+    )
+    if subject_tag is not None:
+        query = query.filter(TimerSession.subject_tag == subject_tag)
+    total = query.count()
+    items = query.order_by(TimerSession.id.desc()).limit(limit).all()
+    return items, total
+
+
+def get_checkin(user_id, checkin_date):
+    """按 user_id + checkin_date 查签到记录；无则 None。（TMR-07）"""
+    return TimerCheckin.query.filter_by(user_id=user_id, checkin_date=checkin_date).first()
+
+
+def get_prev_checkin(user_id, before_date):
+    """查 user_id 在 before_date 当天的签到（日期由 service 算好传入）。（TMR-07）"""
+    return TimerCheckin.query.filter_by(user_id=user_id, checkin_date=before_date).first()
+
+
+def count_checkins(user_id):
+    """统计 user_id 的签到总条数。（TMR-07）"""
+    return TimerCheckin.query.filter_by(user_id=user_id).count()
+
+
+def get_latest_checkin(user_id):
+    """查 user_id 最近一条签到（checkin_date desc）。（TMR-08）"""
+    return TimerCheckin.query.filter_by(user_id=user_id).order_by(TimerCheckin.checkin_date.desc()).first()
+
+
+def add_checkin(user_id, checkin_date, streak, total_days):
+    """插入一条签到记录（streak/total_days 由 service 算好传入，不做 update）。（TMR-07）"""
+    checkin = TimerCheckin(
+        user_id=user_id,
+        checkin_date=checkin_date,
+        streak=streak,
+        total_days=total_days,
+    )
+    db.session.add(checkin)
+    return checkin
+
+
+def count_completed(user_id, start, end, min_duration=None):
+    """统计 completed 会话数：user_id + status=completed + end_at ∈ [start, end)，可选 duration >= min_duration。（TMR-08）"""
+    query = TimerSession.query.filter(
+        TimerSession.user_id == user_id,
+        TimerSession.status == TimerStatus.COMPLETED,
+        TimerSession.end_at >= start,
+        TimerSession.end_at < end,
+    )
+    if min_duration is not None:
+        query = query.filter(TimerSession.duration_sec >= min_duration)
+    return query.count()
+
+
+def sum_completed_duration(user_id, start, end):
+    """统计 completed 会话的 duration_sec 总和，空结果返回 0（非 None）。（TMR-08）"""
+    return int(
+        TimerSession.query.with_entities(
+            func.coalesce(func.sum(TimerSession.duration_sec), 0)
+        )
+        .filter(
+            TimerSession.user_id == user_id,
+            TimerSession.status == TimerStatus.COMPLETED,
+            TimerSession.end_at >= start,
+            TimerSession.end_at < end,
+        )
+        .scalar()
+        or 0
+    )
+
+
+def count_checkins_between(user_id, start_date, end_date):
+    """统计 checkin_date ∈ [start_date, end_date) 的签到天数。（TMR-08）"""
+    return TimerCheckin.query.filter(
+        TimerCheckin.user_id == user_id,
+        TimerCheckin.checkin_date >= start_date,
+        TimerCheckin.checkin_date < end_date,
+    ).count()
+
 
 def increment_interrupt(user_id, session_id, payload):
-    """更新 timer_session.interrupt_count/interrupted；必须带 user_id。（TMR-05）"""
+    """更新 timer_session.interrupt_count/interrupted；必须带 user_id。（TMR-05，占位）"""
     raise NotImplementedError("timer.increment_interrupt 待实现（TMR-05）")
-
-def aggregate_month_stats(user_id, params):
-    """聚合 timer_session 月窗口；必须带 user_id。（TMR-08）"""
-    raise NotImplementedError("timer.aggregate_month_stats 待实现（TMR-08）")

@@ -6,13 +6,11 @@ report_interrupt 沿用 stub，待 TMR-05 迭代实现。
 
 from datetime import datetime, timedelta, time
 
-from sqlalchemy import func
-
 from app.common.errors import ApiError
 from app.extensions import db
+from app.modules.timer import repository as repo
 from app.modules.timer.models import (
     Subject,
-    TimerCheckin,
     TimerMode,
     TimerSession,
     TimerStatus,
@@ -34,11 +32,7 @@ def _apply_duration_cap(session, raw):
 
 def create_session(user_id: int, payload: dict) -> TimerSession:
     """TMR-01：开始专注（返回裸 session，路由层直接 OutSchema.dump）。"""
-    existing = TimerSession.query.filter(
-        TimerSession.user_id == user_id,
-        TimerSession.status.in_([TimerStatus.ONGOING, TimerStatus.PAUSED]),
-    ).first()
-    if existing is not None:
+    if repo.has_active_session(user_id):
         raise ApiError("SESSION_ACTIVE", "已有进行中的计时会话", 409)
 
     mode = TimerMode(payload["mode"])
@@ -47,20 +41,7 @@ def create_session(user_id: int, payload: dict) -> TimerSession:
     subject_tag = raw_subject if raw_subject in valid_subjects else DEFAULT_SUBJECT_TAG
     target_end_at = payload.get("target_end_at")
 
-    session = TimerSession(
-        user_id=user_id,
-        mode=mode,
-        subject_tag=subject_tag,
-        status=TimerStatus.ONGOING,
-        start_at=_utcnow(),
-        target_end_at=target_end_at,
-        paused_at=None,
-        paused_sec=0,
-        duration_sec=None,
-        interrupted=False,
-        interrupt_count=0,
-    )
-    db.session.add(session)
+    session = repo.create_timer_session(user_id, mode, subject_tag, _utcnow(), target_end_at)
     try:
         db.session.commit()
     except Exception:
@@ -71,7 +52,7 @@ def create_session(user_id: int, payload: dict) -> TimerSession:
 
 def update_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSession, datetime]:
     """TMR-01：暂停 / 继续 / 心跳（仅处理 action = pause/resume/heartbeat）。"""
-    session = TimerSession.query.filter_by(id=session_id, user_id=user_id).first()
+    session = repo.get_timer_session(user_id, session_id)
     if session is None:
         raise ApiError("SESSION_NOT_FOUND", "会话不存在或不属于当前用户", 404)
 
@@ -104,7 +85,7 @@ def update_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerS
 
 def complete_session(user_id: int, session_id: int, payload: dict, client_tz) -> tuple[TimerSession, datetime]:
     """TMR-07：完成专注（结算 + 签到；payload 保留但本期不读取）。"""
-    session = TimerSession.query.filter_by(id=session_id, user_id=user_id).first()
+    session = repo.get_timer_session(user_id, session_id)
     if session is None:
         raise ApiError("SESSION_NOT_FOUND", "会话不存在或不属于当前用户", 404)
 
@@ -126,19 +107,11 @@ def complete_session(user_id: int, session_id: int, payload: dict, client_tz) ->
     # 签到：仅本次刚结算为 completed 且有效时长 >= 60 秒
     if session.duration_sec >= 60:
         checkin_date = session.end_at.astimezone(client_tz).date()
-        existing = TimerCheckin.query.filter_by(user_id=user_id, checkin_date=checkin_date).first()
-        if existing is None:
-            prev = TimerCheckin.query.filter_by(
-                user_id=user_id, checkin_date=checkin_date - timedelta(days=1)
-            ).first()
+        if repo.get_checkin(user_id, checkin_date) is None:
+            prev = repo.get_prev_checkin(user_id, checkin_date - timedelta(days=1))
             streak = prev.streak + 1 if prev else 1
-            total_days = TimerCheckin.query.filter_by(user_id=user_id).count() + 1
-            db.session.add(TimerCheckin(
-                user_id=user_id,
-                checkin_date=checkin_date,
-                streak=streak,
-                total_days=total_days,
-            ))
+            total_days = repo.count_checkins(user_id) + 1
+            repo.add_checkin(user_id, checkin_date, streak, total_days)
 
     try:
         db.session.commit()
@@ -150,7 +123,7 @@ def complete_session(user_id: int, session_id: int, payload: dict, client_tz) ->
 
 def abort_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSession, datetime]:
     """TMR-01：放弃本次专注（payload 保留但本期不读取）。"""
-    session = TimerSession.query.filter_by(id=session_id, user_id=user_id).first()
+    session = repo.get_timer_session(user_id, session_id)
     if session is None:
         raise ApiError("SESSION_NOT_FOUND", "会话不存在或不属于当前用户", 404)
 
@@ -175,31 +148,16 @@ def abort_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSe
         raise
     return session, now
 
-def active_session(user_id):
-    """TMR-08：进行中会话（重启恢复）。
 
-    按 user_id 查 status ∈ {ongoing, paused} 的最新会话，没有则返回 None。
-    """
-    return (
-        TimerSession.query.filter(
-            TimerSession.user_id == user_id,
-            TimerSession.status.in_([TimerStatus.ONGOING, TimerStatus.PAUSED]),
-        )
-        .order_by(TimerSession.id.desc())
-        .first()
-    )
+def active_session(user_id):
+    """TMR-08：进行中会话（重启恢复）。"""
+    return repo.get_active_timer_session(user_id)
+
 
 def list_sessions(user_id, limit, subject_tag):
     """TMR-08：专注历史（completed/aborted，按 id 倒序，limit 限制条数）。"""
-    query = TimerSession.query.filter(
-        TimerSession.user_id == user_id,
-        TimerSession.status.in_([TimerStatus.COMPLETED, TimerStatus.ABORTED]),
-    )
-    if subject_tag is not None:
-        query = query.filter(TimerSession.subject_tag == subject_tag)
-    total = query.count()
-    items = query.order_by(TimerSession.id.desc()).limit(limit).all()
-    return items, total
+    return repo.list_timer_sessions(user_id, limit, subject_tag)
+
 
 def get_stats(user_id, params, client_tz):
     """TMR-08：今日 / 本周统计（range 只校验，固定同时返回今日与本周）。"""
@@ -214,37 +172,24 @@ def get_stats(user_id, params, client_tz):
     week_start = datetime.combine(monday, time.min, tzinfo=client_tz)
     week_end = datetime.combine(monday + timedelta(days=7), time.min, tzinfo=client_tz)
 
-    def _completed_in(start, end):
-        return TimerSession.query.filter(
-            TimerSession.user_id == user_id,
-            TimerSession.status == TimerStatus.COMPLETED,
-            TimerSession.end_at >= start,
-            TimerSession.end_at < end,
-        )
+    today_duration_sec = repo.sum_completed_duration(user_id, today_start, today_end)
+    session_count = repo.count_completed(user_id, today_start, today_end)
+    valid_session_count = repo.count_completed(user_id, today_start, today_end, 60)
+    week_duration_sec = repo.sum_completed_duration(user_id, week_start, week_end)
 
-    today_duration_sec = _completed_in(today_start, today_end).with_entities(
-        func.coalesce(func.sum(TimerSession.duration_sec), 0)
-    ).scalar() or 0
-    session_count = _completed_in(today_start, today_end).count()
-    valid_session_count = _completed_in(today_start, today_end).filter(
-        TimerSession.duration_sec >= 60
-    ).count()
-    week_duration_sec = _completed_in(week_start, week_end).with_entities(
-        func.coalesce(func.sum(TimerSession.duration_sec), 0)
-    ).scalar() or 0
-
-    latest = TimerCheckin.query.filter_by(user_id=user_id).order_by(TimerCheckin.checkin_date.desc()).first()
+    latest = repo.get_latest_checkin(user_id)
     streak = latest.streak if latest is not None and latest.checkin_date in (today_local, yesterday) else 0
     total_checkin_days = latest.total_days if latest is not None else 0
 
     return {
-        "today_duration_sec": int(today_duration_sec),
+        "today_duration_sec": today_duration_sec,
         "session_count": session_count,
         "valid_session_count": valid_session_count,
-        "week_duration_sec": int(week_duration_sec),
+        "week_duration_sec": week_duration_sec,
         "streak": streak,
         "total_checkin_days": total_checkin_days,
     }
+
 
 def report_interrupt(user_id, session_id, payload):
     """TMR-05：中断上报。
@@ -254,6 +199,7 @@ def report_interrupt(user_id, session_id, payload):
     2. 累加 interrupt_count 并置 interrupted=true；同秒重复上报去抖。
     """
     raise NotImplementedError("timer.report_interrupt 待实现（TMR-05）")
+
 
 def get_month_stats(user_id, params, client_tz):
     """TMR-08：月度统计（month=YYYY-MM 可选，缺省用当前客户端时区月）。"""
@@ -272,20 +218,10 @@ def get_month_stats(user_id, params, client_tz):
         next_year, next_mon = year, mon + 1
     end = datetime(next_year, next_mon, 1, tzinfo=client_tz)
 
-    query = TimerSession.query.filter(
-        TimerSession.user_id == user_id,
-        TimerSession.status == TimerStatus.COMPLETED,
-        TimerSession.end_at >= start,
-        TimerSession.end_at < end,
-    )
-    month_duration_sec = int(query.with_entities(func.coalesce(func.sum(TimerSession.duration_sec), 0)).scalar() or 0)
-    session_count = query.count()
-    valid_session_count = query.filter(TimerSession.duration_sec >= 60).count()
-    month_checkin_days = TimerCheckin.query.filter(
-        TimerCheckin.user_id == user_id,
-        TimerCheckin.checkin_date >= start.date(),
-        TimerCheckin.checkin_date < end.date(),
-    ).count()
+    month_duration_sec = repo.sum_completed_duration(user_id, start, end)
+    session_count = repo.count_completed(user_id, start, end)
+    valid_session_count = repo.count_completed(user_id, start, end, 60)
+    month_checkin_days = repo.count_checkins_between(user_id, start.date(), end.date())
 
     return {
         "month_duration_sec": month_duration_sec,
