@@ -71,10 +71,14 @@ class TimerSession(db.Model):
     """timer_session 单表。"""
 
     __tablename__ = "timer_session"
+    __table_args__ = (
+        db.Index("idx_session_user_status", "user_id", "status"),
+        db.Index("idx_session_user_start", "user_id", "start_at"),
+    )
 
     # id/user_id：MySQL 下编译出 BIGINT UNSIGNED 与 schema 一致；SQLite 下退化为 INTEGER，保留 INTEGER PRIMARY KEY 的 rowid 自增
     id = db.Column(mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite"), primary_key=True, autoincrement=True)
-    user_id = db.Column(mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite"), index=True, nullable=False)
+    user_id = db.Column(mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite"), nullable=False)
 
     mode = db.Column(
         db.Enum(TimerMode, values_callable=lambda e: [m.value for m in e], name="timer_session_mode"),
@@ -109,7 +113,7 @@ class TimerCheckin(db.Model):
 
     # id/user_id：MySQL 下编译出 BIGINT UNSIGNED 与 schema 一致；SQLite 下退化为 INTEGER，保留 INTEGER PRIMARY KEY 的 rowid 自增
     id = db.Column(mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite"), primary_key=True, autoincrement=True)
-    user_id = db.Column(mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite"), index=True, nullable=False)
+    user_id = db.Column(mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite"), nullable=False)
     checkin_date = db.Column(db.Date, nullable=False)
     streak = db.Column(db.Integer, nullable=False, default=1)
     total_days = db.Column(db.Integer, nullable=False, default=1)

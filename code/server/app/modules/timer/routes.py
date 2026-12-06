@@ -67,7 +67,7 @@ def active_session():
 def list_sessions():
     params = SessionListQuerySchema().load(request.args)
     items, total = timer_service.list_sessions(g.user_id, params["limit"], params.get("subject_tag"))
-    return success({"items": SessionOutSchema(many=True).dump(items), "total": total})
+    return success({"items": [_dump(item) for item in items], "total": total})
 
 @bp.get("/stats")
 @auth_required

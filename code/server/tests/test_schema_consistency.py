@@ -17,6 +17,9 @@ SKIPPED_TABLES = [
     "palace_room", "palace_item", "palace_skin",
 ]
 
+# 外键豁免：schema.sql 的 fk_session_user / fk_checkin_user 引用 user_account(id)，
+# 但 user_account 无 ORM 模型（account 模块 models.py 是占位注释），模型侧声明 ForeignKey
+# 会导致 create_all 报 NoReferencedTableError。故外键以 schema.sql 为准，模型侧不声明，本测试不比较外键。
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "schema.sql"
 
 _CONSTRAINT_WORDS = {"PRIMARY", "UNIQUE", "KEY", "CONSTRAINT", "FOREIGN", "CREATE"}

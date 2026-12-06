@@ -23,7 +23,7 @@ const PATHS = {
     list: { method: 'GET', path: '/timer/sessions', status: '待实现' },
     stats: { method: 'GET', path: '/timer/stats', status: '待实现' },
     interrupt: { method: 'POST', path: '/timer/sessions/{id}/interrupt', status: '后续' },
-    statsMonth: { method: 'GET', path: '/timer/stats/month', status: '后续' }
+    statsMonth: { method: 'GET', path: '/timer/stats/month', status: '待实现' }
   },
   twin: {
     config: { method: 'POST', path: '/twin/config', status: '待实现' },
@@ -118,5 +118,9 @@ module.exports = {
   },
   getStats(range) {
     return request(PATHS.timer.stats.method, PATHS.timer.stats.path + '?range=' + (range || 'today'))
+  },
+  getMonthStats(month) {
+    const q = month ? '?month=' + month : ''
+    return request(PATHS.timer.statsMonth.method, PATHS.timer.statsMonth.path + q)
   }
 }
