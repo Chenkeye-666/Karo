@@ -11,6 +11,7 @@ from app.common.errors import ApiError
 from app.extensions import db
 from app.modules.account import repository
 from app.modules.account.models import utcnow_naive
+from app.modules.account.questionnaire import aggregate_answers, next_questionnaire_version
 
 OTP_COOLDOWN_SECONDS = 60
 OTP_TTL_SECONDS = 300
@@ -124,14 +125,27 @@ def update_privacy(user_id, payload):
 
 
 def submit_questionnaire(user_id, payload):
-    """ACC-04：提交 / 重测 25 题问卷。
+    """ACC-04 / ACC-05：提交或重测 25 题画像问卷，聚合五类标签并递增版本号。"""
+    _get_active_user(user_id)
+    aggregated = aggregate_answers(payload["answers"])
+    existing = repository.get_profile_by_user(user_id)
+    current_version = existing.questionnaire_version if existing is not None else "v0"
+    new_version = next_questionnaire_version(current_version, payload.get("questionnaire_version"))
 
-    实现步骤：
-    1. 校验 answers 恰好 25 题且选项合法。
-    2. 按题号映射到 personality/habits/aesthetic/weakness/emotion_tendency 标签。
-    3. 写 user_profile 并更新 questionnaire_version/completed_at；重测保留旧版本。
-    """
-    raise NotImplementedError("account.submit_questionnaire 待实现（ACC-04）")
+    now = utcnow_naive()
+    profile = repository.save_questionnaire(
+        user_id=user_id,
+        tags=aggregated["tags"],
+        version=new_version,
+        completed_at=now,
+        now=now,
+    )
+    db.session.commit()
+    return {
+        **profile.to_dict(),
+        "structured": aggregated["structured"],
+        "derived_tags": aggregated["derived_tags"],
+    }
 
 
 def list_devices(user_id):

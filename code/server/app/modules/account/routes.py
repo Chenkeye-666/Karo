@@ -1,18 +1,19 @@
-"""account 路由：ACC-01 / ACC-03 / ACC-06 / ACC-07 已实现，ACC-04 待实现。"""
+"""account 路由：全量 8 个接口（ACC-01/03/04/05/06/07）已实现。"""
 
 from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
-from app.common.response import failure, success
+from app.common.response import success
 from app.modules.account import service
-from app.modules.account.schemas import LoginSchema, MeUpdateSchema, OtpSendSchema, PrivacySchema
+from app.modules.account.schemas import (
+    LoginSchema,
+    MeUpdateSchema,
+    OtpSendSchema,
+    PrivacySchema,
+    QuestionnaireSchema,
+)
 
 bp = Blueprint("account", __name__, url_prefix="/api/v1/account")
-
-
-def _todo(path, func, owner, sprint, spec):
-    message = f"account {path}：负责人 {owner} / Sprint {sprint} / 功能 {func} / 规格书 {spec}"
-    return failure("NOT_IMPLEMENTED", message, 501)
 
 
 @bp.post("/otp/send")
@@ -54,7 +55,8 @@ def update_privacy():
 @bp.post("/questionnaire")
 @auth_required
 def submit_questionnaire():
-    return _todo("POST /questionnaire", "ACC-04", "B", "W2", "§1 ACC-04")
+    payload = QuestionnaireSchema().load(request.get_json(silent=True) or {})
+    return success(service.submit_questionnaire(g.user_id, payload))
 
 
 @bp.get("/devices")

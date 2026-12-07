@@ -130,9 +130,21 @@ def update_privacy(user_id, payload, now=None):
     return profile
 
 
-def save_questionnaire(user_id, payload):
-    """更新 user_profile 画像 JSON 字段；必须带 user_id，保留历史版本。（ACC-04）"""
-    raise NotImplementedError("account.save_questionnaire 待实现（ACC-04）")
+def save_questionnaire(user_id, tags, version, completed_at, now=None):
+    """更新 user_profile 五类画像标签、版本号与完成时间；必须带 user_id。（ACC-04 / ACC-05）"""
+    profile = get_profile_by_user(user_id)
+    if profile is None:
+        profile = create_default_profile(user_id)
+    profile.personality = list(tags["personality"])
+    profile.habits = list(tags["habits"])
+    profile.aesthetic = list(tags["aesthetic"])
+    profile.weakness = list(tags["weakness"])
+    profile.emotion_tendency = list(tags["emotion_tendency"])
+    profile.questionnaire_version = version
+    profile.completed_at = completed_at
+    if now is not None:
+        profile.updated_at = now
+    return profile
 
 
 def list_devices(user_id):
