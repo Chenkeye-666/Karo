@@ -1,8 +1,122 @@
-"""timer 计划数据表（框架不建表：本文件当前没有 Model 类，db.create_all() 也不会建表）。
+"""timer 模块 ORM 模型。
 
-团队实现时：按下面的字段要点写 db.Model，并启用 app/__init__.py 中被注释掉的建表代码。
+实现 timer_session 与 timer_checkin 两表。
 """
 
-# 计划表（规格书 §2 + PRD 数据模型）：
-# - timer_session：id、user_id(索引)、mode、subject_tag、status(ongoing/paused/completed/aborted)、start_at、end_at、paused_at、paused_sec、duration_sec、interrupted、interrupt_count、created_at/updated_at
-# - timer_checkin：id、user_id、checkin_date(唯一 user+date)、streak、total_days、created_at/updated_at
+import enum
+from datetime import datetime, timezone
+
+from sqlalchemy import DateTime, TypeDecorator
+from sqlalchemy.dialects import mysql
+
+from app.extensions import db
+
+
+def _utcnow() -> datetime:
+    """返回 UTC timezone-aware 当前时间。"""
+    return datetime.now(timezone.utc)
+
+
+class UTCDateTime(TypeDecorator):
+    """UTC 感知 DateTime：SQLite 不存时区，读出时补 UTC 时区。"""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    def process_result_value(self, value, dialect):
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
+
+
+class TimerMode(str, enum.Enum):
+    """timer 会话模式（数据库存小写字符串值）。"""
+
+    POMODORO = "pomodoro"
+    FOCUS = "focus"
+    COUNTDOWN = "countdown"
+    # SHORT_BREAK = "short_break"  # 待 api.md 契约确认后再启用
+    # LONG_BREAK = "long_break"    # 待 api.md 契约确认后再启用
+
+
+class TimerStatus(str, enum.Enum):
+    """timer 会话状态（数据库存小写字符串值）。"""
+
+    ONGOING = "ongoing"
+    PAUSED = "paused"
+    COMPLETED = "completed"
+    ABORTED = "aborted"
+
+
+class Subject(str, enum.Enum):
+    """timer 会话科目标签（TMR-04；数据库存中文字符串值）。"""
+
+    MATH = "高数"
+    ENGLISH = "英语"
+    CODE = "编程"
+    OTHER = "其他"
+
+
+DEFAULT_SUBJECT_TAG = "未分类"
+
+
+class TimerSession(db.Model):
+    """timer_session 单表。"""
+
+    __tablename__ = "timer_session"
+    __table_args__ = (
+        db.Index("idx_session_user_status", "user_id", "status"),
+        db.Index("idx_session_user_start", "user_id", "start_at"),
+    )
+
+    # id/user_id：MySQL 下编译出 BIGINT UNSIGNED 与 schema 一致；SQLite 下退化为 INTEGER，保留 INTEGER PRIMARY KEY 的 rowid 自增
+    id = db.Column(mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite"), primary_key=True, autoincrement=True)
+    user_id = db.Column(mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite"), nullable=False)
+
+    mode = db.Column(
+        db.Enum(TimerMode, values_callable=lambda e: [m.value for m in e], name="timer_session_mode"),
+        nullable=False,
+    )
+    planned_sec = db.Column(db.Integer, nullable=True)
+    subject_tag = db.Column(db.String(32), nullable=False, default=DEFAULT_SUBJECT_TAG)
+
+    status = db.Column(
+        db.Enum(TimerStatus, values_callable=lambda e: [m.value for m in e], name="timer_session_status"),
+        nullable=False,
+    )
+
+    start_at = db.Column(UTCDateTime(), nullable=False)
+    end_at = db.Column(UTCDateTime(), nullable=True)
+    target_end_at = db.Column(UTCDateTime(), nullable=True)
+    paused_at = db.Column(UTCDateTime(), nullable=True)
+    paused_sec = db.Column(db.Integer, nullable=False, default=0)
+    duration_sec = db.Column(db.Integer, nullable=True)
+    interrupted = db.Column(db.Boolean, nullable=False, default=False)
+    cutoff_by_max_duration = db.Column(db.Boolean, nullable=False, default=False)
+    interrupt_count = db.Column(db.Integer, nullable=False, default=0)
+
+    created_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow)
+    updated_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+
+class TimerCheckin(db.Model):
+    """timer_checkin 签到表。"""
+
+    __tablename__ = "timer_checkin"
+    __table_args__ = (db.UniqueConstraint("user_id", "checkin_date", name="uk_checkin_user_date"),)
+
+    # id/user_id：MySQL 下编译出 BIGINT UNSIGNED 与 schema 一致；SQLite 下退化为 INTEGER，保留 INTEGER PRIMARY KEY 的 rowid 自增
+    id = db.Column(mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite"), primary_key=True, autoincrement=True)
+    user_id = db.Column(mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite"), nullable=False)
+    checkin_date = db.Column(db.Date, nullable=False)
+    streak = db.Column(db.Integer, nullable=False, default=1)
+    total_days = db.Column(db.Integer, nullable=False, default=1)
+    created_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow)
+    updated_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow, onupdate=_utcnow)

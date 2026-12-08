@@ -1,7 +1,7 @@
 const { request } = require('./request')
 
 // ===== 全量端点点表（与 contracts/api.md 一一对应，共 53 个）=====
-// status: 待实现 = 后端接口已声明、业务待按 功能实现规格书.md 填充（当前统一 501）｜ 后续 = 后续版本
+// status: 已实现 = 后端端点可用（前端可对接，不代表有页面在用）｜ 待实现 = 后端已声明但返回 501 ｜ 后续 = 后续版本
 // 页面只从这里取 path，禁止手写 URL
 const PATHS = {
   account: {
@@ -15,15 +15,15 @@ const PATHS = {
     devices: { method: 'GET', path: '/account/devices', status: '后续' }
   },
   timer: {
-    sessions: { method: 'POST', path: '/timer/sessions', status: '待实现' },
-    sessionUpdate: { method: 'PATCH', path: '/timer/sessions/{id}', status: '待实现' },
-    complete: { method: 'POST', path: '/timer/sessions/{id}/complete', status: '待实现' },
-    abort: { method: 'POST', path: '/timer/sessions/{id}/abort', status: '待实现' },
-    active: { method: 'GET', path: '/timer/sessions/active', status: '待实现' },
-    list: { method: 'GET', path: '/timer/sessions', status: '待实现' },
-    stats: { method: 'GET', path: '/timer/stats', status: '待实现' },
-    interrupt: { method: 'POST', path: '/timer/sessions/{id}/interrupt', status: '后续' },
-    statsMonth: { method: 'GET', path: '/timer/stats/month', status: '后续' }
+    sessions: { method: 'POST', path: '/timer/sessions', status: '已实现' },
+    sessionUpdate: { method: 'PATCH', path: '/timer/sessions/{id}', status: '已实现' },
+    complete: { method: 'POST', path: '/timer/sessions/{id}/complete', status: '已实现' },
+    abort: { method: 'POST', path: '/timer/sessions/{id}/abort', status: '已实现' },
+    active: { method: 'GET', path: '/timer/sessions/active', status: '已实现' },
+    list: { method: 'GET', path: '/timer/sessions', status: '已实现' },
+    stats: { method: 'GET', path: '/timer/stats', status: '已实现' },
+    interrupt: { method: 'POST', path: '/timer/sessions/{id}/interrupt', status: '待实现' },
+    statsMonth: { method: 'GET', path: '/timer/stats/month', status: '已实现' }
   },
   twin: {
     config: { method: 'POST', path: '/twin/config', status: '待实现' },
@@ -118,5 +118,9 @@ module.exports = {
   },
   getStats(range) {
     return request(PATHS.timer.stats.method, PATHS.timer.stats.path + '?range=' + (range || 'today'))
+  },
+  getMonthStats(month) {
+    const q = month ? '?month=' + month : ''
+    return request(PATHS.timer.statsMonth.method, PATHS.timer.statsMonth.path + q)
   }
 }

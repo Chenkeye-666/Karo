@@ -3,8 +3,8 @@ const { formatClock, formatDuration } = require('../../utils/format')
 
 const MODES = [
   { key: 'pomodoro', label: '番茄' },
-  { key: 'focus', label: '自由专注' },
-  { key: 'countdown', label: '倒计时' }
+  { key: 'focus', label: '自由专注' }
+  // 页面本期没有目标时间选择器，countdown 传了必 422，等前端负责人补齐 UI 再加回
 ]
 const SUBJECTS = ['高数', '英语', '编程', '其他']
 
@@ -14,6 +14,7 @@ Page({
     subjects: SUBJECTS,
     mode: 'pomodoro',
     subject: '高数',
+    plannedSec: 1500,
     status: 'idle',
     clock: '00:00:00',
     todayText: '0 分钟',
@@ -96,9 +97,17 @@ Page({
 
   start() {
     this.setData({ loading: true })
-    api.startSession({ mode: this.data.mode, subject_tag: this.data.subject }).then((session) => {
+    const payload = { subject_tag: this.data.subject }
+    if (this.data.mode === 'pomodoro') {
+      payload.mode = 'pomodoro'
+      payload.planned_sec = this.data.plannedSec
+    } else if (this.data.mode === 'focus') {
+      payload.mode = 'focus'
+    }
+    // countdown 加回后需补 target_end_at 分支，避免静默落到 focus
+    api.startSession(payload).then((res) => {
       this.setData({ loading: false })
-      this.adopt(session)
+      this.adopt(res.session)
     }).catch((err) => {
       this.setData({ loading: false })
       this.toast(err)
@@ -107,7 +116,7 @@ Page({
 
   togglePause() {
     const action = this.data.status === 'paused' ? 'resume' : 'pause'
-    api.updateSession(this.data.session.id, action).then((session) => this.adopt(session)).catch((err) => this.toast(err))
+    api.updateSession(this.data.session.id, action).then((res) => this.adopt(res.session)).catch((err) => this.toast(err))
   },
 
   complete() {

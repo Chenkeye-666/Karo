@@ -9,6 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import create_app  # noqa: E402
 from app.common.auth import create_token  # noqa: E402
 from app.config import TestingConfig  # noqa: E402
+from app.extensions import db  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 
 TZ_HEADER = {"X-Client-Timezone": "Asia/Shanghai"}
 
@@ -22,15 +24,15 @@ ENDPOINTS = [
     ("account", "PUT", "/api/v1/account/privacy", "ACC-06", "B", "W2", "§1 ACC-06", False, "done"),
     ("account", "POST", "/api/v1/account/questionnaire", "ACC-04", "B", "W2", "§1 ACC-04", False, "done"),
     ("account", "GET", "/api/v1/account/devices", "ACC-07", "B", "W2", "§1 ACC-07", False, "done"),
-    ("timer", "POST", "/api/v1/timer/sessions", "TMR-01", "C", "W1", "§2 TMR-01", False, "todo"),
-    ("timer", "PATCH", "/api/v1/timer/sessions/<int:session_id>", "TMR-01", "C", "W1", "§2 TMR-01", False, "todo"),
-    ("timer", "POST", "/api/v1/timer/sessions/<int:session_id>/complete", "TMR-07", "C", "W1", "§2 TMR-07", False, "todo"),
-    ("timer", "POST", "/api/v1/timer/sessions/<int:session_id>/abort", "TMR-02", "C", "W1", "§2 TMR-01", False, "todo"),
-    ("timer", "GET", "/api/v1/timer/sessions/active", "TMR-08", "C", "W1", "§2 TMR-08", False, "todo"),
-    ("timer", "GET", "/api/v1/timer/sessions", "TMR-08", "C", "W1", "§2 TMR-08", False, "todo"),
-    ("timer", "GET", "/api/v1/timer/stats", "TMR-08", "C", "W1", "§2 TMR-08", False, "todo"),
+    ("timer", "POST", "/api/v1/timer/sessions", "TMR-01", "C", "W1", "§2 TMR-01", False, "done"),
+    ("timer", "PATCH", "/api/v1/timer/sessions/<int:session_id>", "TMR-01", "C", "W1", "§2 TMR-01", False, "done"),
+    ("timer", "POST", "/api/v1/timer/sessions/<int:session_id>/complete", "TMR-07", "C", "W1", "§2 TMR-07", False, "done"),
+    ("timer", "POST", "/api/v1/timer/sessions/<int:session_id>/abort", "TMR-02", "C", "W1", "§2 TMR-01", False, "done"),
+    ("timer", "GET", "/api/v1/timer/sessions/active", "TMR-08", "C", "W1", "§2 TMR-08", False, "done"),
+    ("timer", "GET", "/api/v1/timer/sessions", "TMR-08", "C", "W1", "§2 TMR-08", False, "done"),
+    ("timer", "GET", "/api/v1/timer/stats", "TMR-08", "C", "W1", "§2 TMR-08", False, "done"),
     ("timer", "POST", "/api/v1/timer/sessions/<int:session_id>/interrupt", "TMR-05", "C", "W2", "§2 TMR-05", False, "todo"),
-    ("timer", "GET", "/api/v1/timer/stats/month", "TMR-08", "C", "W2", "§2 TMR-08", False, "todo"),
+    ("timer", "GET", "/api/v1/timer/stats/month", "TMR-08", "C", "W2", "§2 TMR-08", False, "done"),
     ("twin", "POST", "/api/v1/twin/config", "TWN-02", "B", "W3", "§3 TWN-02", False, "todo"),
     ("twin", "GET", "/api/v1/twin/profile", "TWN-07", "B", "W3", "§3 TWN-07", False, "todo"),
     ("twin", "GET", "/api/v1/twin/messages", "TWN-08", "B", "W3", "§3 TWN-08", False, "todo"),
@@ -84,6 +86,62 @@ def client(app):
 def token(app):
     with app.app_context():
         return create_token(1)
+
+
+# MySQL（CI 直连库）用例前需要清空的业务表；schema_migrations 不在其中，保持迁移状态。
+MYSQL_WIPE_TABLES = (
+    "brain_chunk", "brain_diary", "brain_file", "brain_note",
+    "palace_item", "palace_room", "palace_skin",
+    "solve_session", "timer_checkin", "timer_session",
+    "twin_message", "twin_profile",
+    "user_device", "user_profile", "user_account", "wrong_question",
+)
+
+
+@pytest.fixture(autouse=True)
+def _clean_db(app, request):
+    """用例前清库：sqlite 内存库每次 create_all 已隔离，直通；
+    MySQL（CI）由 schema.sql 建表且带外键，需整库清空以保证用例可重复。
+    timer 用例的签名固定为 user 1，且 timer 表对 user_account 有外键，
+    故仅 timer 模块补种 user 1；account 用例会统计全表用户数，不为它造行。"""
+    db_url = app.config["SQLALCHEMY_DATABASE_URI"]
+    if not db_url.startswith("sqlite"):
+        module = getattr(request.node, "module", None)
+        module_name = getattr(module, "__name__", "")
+        with app.app_context():
+            db.session.execute(text("SET FOREIGN_KEY_CHECKS=0"))
+            for table in MYSQL_WIPE_TABLES:
+                db.session.execute(text(f"DELETE FROM {table}"))
+            db.session.execute(text("SET FOREIGN_KEY_CHECKS=1"))
+            if "timer" in module_name:
+                db.session.execute(text(
+                    "INSERT INTO user_account (id, phone) VALUES (1, '13800000000')"
+                ))
+            db.session.commit()
+    yield
+    with app.app_context():
+        db.session.remove()
+
+
+@pytest.fixture()
+def other_user(app):
+    """确保 user_account 存在 id=2（MySQL 外键需要），结束时清理该用户及其会话。"""
+    db_url = app.config["SQLALCHEMY_DATABASE_URI"]
+    if not db_url.startswith("sqlite"):
+        with app.app_context():
+            db.session.execute(text(
+                "INSERT INTO user_account (id, phone) VALUES (2, '13800000002') "
+                "ON DUPLICATE KEY UPDATE id = id"
+            ))
+            db.session.commit()
+    yield
+    if not db_url.startswith("sqlite"):
+        with app.app_context():
+            db.session.execute(text("DELETE FROM timer_checkin WHERE user_id = 2"))
+            db.session.execute(text("DELETE FROM timer_session WHERE user_id = 2"))
+            db.session.execute(text("DELETE FROM user_account WHERE id = 2"))
+            db.session.commit()
+            db.session.remove()
 
 
 def auth(token):
