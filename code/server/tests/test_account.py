@@ -25,7 +25,7 @@ def _login(client, phone, code, **extra):
     return client.post("/api/v1/account/login", json={"phone": phone, "code": code, **extra}, headers=TZ_HEADER)
 
 
-def test_send_otp_success_rate_limit_and_prod(client, monkeypatch):
+def test_send_otp_success_rate_limit_and_prod(app, client, monkeypatch):
     resp = _send(client, "13800138000")
     assert resp.status_code == 200
     body = resp.get_json()
@@ -36,9 +36,22 @@ def test_send_otp_success_rate_limit_and_prod(client, monkeypatch):
     again = _send(client, "13800138000")
     assert again.status_code == 429 and again.get_json()["error"]["code"] == "OTP_TOO_FREQUENT"
 
-    monkeypatch.setenv("KARO_ENV", "prod")
+    # 显式关闭 ALLOW_DEV_OTP 时不回传 dev_code
+    monkeypatch.setitem(app.config, "ALLOW_DEV_OTP", False)
     prod = _send(client, "13800138001")
     assert prod.status_code == 200 and prod.get_json()["data"] == {"expires_in": 300}
+
+    # 非 TESTING 态走显式开发白名单：production / prod / staging / 未知值均不回传，仅 development/dev/local 等回传
+    monkeypatch.setitem(app.config, "ALLOW_DEV_OTP", True)
+    monkeypatch.setitem(app.config, "TESTING", False)
+    for idx, env_val in enumerate(("production", "prod", "staging", "")):
+        monkeypatch.setitem(app.config, "ENV", env_val)
+        r = _send(client, f"1380013801{idx}")
+        assert r.status_code == 200 and r.get_json()["data"] == {"expires_in": 300}
+
+    monkeypatch.setitem(app.config, "ENV", "development")
+    dev_r = _send(client, "13800138020")
+    assert dev_r.status_code == 200 and len(dev_r.get_json()["data"]["dev_code"]) == 6
 
 
 @pytest.mark.parametrize("payload", [{}, {"phone": "12345"}, {"phone": "23800138000"}, {"phone": "1380013800a"}])
