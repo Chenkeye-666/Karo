@@ -1,3 +1,4 @@
+import os
 from zoneinfo import ZoneInfo
 
 from flask import Flask, g, request
@@ -11,6 +12,9 @@ def create_app(config_object=Config):
     app = Flask(__name__)
     app.config.from_object(config_object)
     db.init_app(app)
+
+    if app.config.get("ENV") == "production" and not os.getenv("SECRET_KEY"):
+        raise RuntimeError("生产环境必须通过环境变量提供 SECRET_KEY，禁止使用开发默认值")
 
     # 6 个业务模块显式注册（无自动发现）：routes 只声明接口，业务由团队按规格书实现
     from app.modules.account.routes import bp as account_bp
@@ -36,7 +40,8 @@ def create_app(config_object=Config):
             raise ApiError("TIMEZONE_INVALID", "X-Client-Timezone 不是合法 IANA 时区", 400) from None
         g.client_tz_name = tz_name
 
-    # 建表：本地开发用 create_all；上线前改为迁移（Alembic）并执行 schema.sql
-    with app.app_context():
-        db.create_all()
+    # 建表：本地开发用 create_all；生产以 schema.sql / 迁移为准，可用 CREATE_ALL=1 显式覆盖
+    if app.config.get("CREATE_ALL", True):
+        with app.app_context():
+            db.create_all()
     return app
