@@ -1,4 +1,4 @@
-"""timer 两张表（timer_session / timer_checkin）的模型 DDL 与 schema.sql 一致性测试。
+"""已落地表（account 3 表 + timer 2 表）的模型 DDL 与 schema.sql 一致性测试。
 
 比对：列名集合、类型族（沿用 _norm）、可空性、索引（名称 + 列顺序）、唯一约束（名称 + 列顺序）。
 不比对：列默认值（server_default 与 Python default 并存，语义不同）、ENUM(...) 与 VARCHAR(16) 字面差异
@@ -13,11 +13,11 @@ from sqlalchemy import UniqueConstraint
 from sqlalchemy.dialects import mysql
 from sqlalchemy.schema import CreateTable
 
+from app.modules.account.models import UserAccount, UserDevice, UserProfile
 from app.modules.timer.models import TimerSession, TimerCheckin
 
 # 只有 schema.sql 没有 Model 的表，待各模块 Model 落地后纳入（不要用静默 skip）
 SKIPPED_TABLES = [
-    "user_account", "user_profile", "user_device",
     "twin_profile", "twin_message",
     "brain_file", "brain_note", "brain_diary", "brain_chunk",
     "solve_session", "wrong_question",
@@ -163,6 +163,18 @@ def _assert_consistent(table_name, model):
             problems.append(f"{label}列序不一致: " + "; ".join(order_diff))
 
     assert not problems, f"{table_name} 模型与 schema.sql 不一致:\n" + "\n".join(problems)
+
+
+def test_user_account_consistency():
+    _assert_consistent("user_account", UserAccount)
+
+
+def test_user_profile_consistency():
+    _assert_consistent("user_profile", UserProfile)
+
+
+def test_user_device_consistency():
+    _assert_consistent("user_device", UserDevice)
 
 
 def test_timer_session_consistency():

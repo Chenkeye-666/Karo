@@ -2,10 +2,12 @@
 
 from datetime import datetime, timezone
 
+from sqlalchemy.dialects import mysql
+
 from app.common.response import iso_utc
 from app.extensions import db
 
-BIGINT_ID = db.BigInteger().with_variant(db.Integer, "sqlite")
+BIGINT_ID = mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite")
 
 
 def utcnow_naive():
@@ -15,15 +17,19 @@ def utcnow_naive():
 
 class UserAccount(db.Model):
     __tablename__ = "user_account"
+    __table_args__ = (
+        db.UniqueConstraint("phone", name="uk_user_phone"),
+        db.Index("idx_user_status", "status"),
+    )
 
     id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
-    phone = db.Column(db.String(20), nullable=False, unique=True)
+    phone = db.Column(db.String(20), nullable=False)
     nickname = db.Column(db.String(20), nullable=False, default="")
     avatar_url = db.Column(db.String(255), nullable=False, default="")
     grade = db.Column(db.String(16), nullable=False, default="")
     major = db.Column(db.String(32), nullable=False, default="")
     goal = db.Column(db.String(128), nullable=False, default="")
-    status = db.Column(db.String(16), nullable=False, default="active", index=True)
+    status = db.Column(db.String(16), nullable=False, default="active")
     last_login_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive, onupdate=utcnow_naive)
@@ -46,9 +52,10 @@ class UserAccount(db.Model):
 
 class UserProfile(db.Model):
     __tablename__ = "user_profile"
+    __table_args__ = (db.UniqueConstraint("user_id", name="uk_profile_user"),)
 
     id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
-    user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False, unique=True)
+    user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
     personality = db.Column(db.JSON, nullable=True)
     habits = db.Column(db.JSON, nullable=True)
     aesthetic = db.Column(db.JSON, nullable=True)

@@ -1,13 +1,14 @@
-"""account 服务层：ACC-01 已实现，其余接口待后续 PR 实现（规格书 §1）。"""
+"""account 服务层：ACC-01/03/04/05/06/07 全部 8 个端点已实现（规格书 §1）。"""
 
-import os
 import secrets
 import time
 
+from flask import current_app
 from sqlalchemy.exc import IntegrityError
 
 from app.common.auth import create_token
 from app.common.errors import ApiError
+from app.config import DEV_ENVS
 from app.extensions import db
 from app.modules.account import repository
 from app.modules.account.models import utcnow_naive
@@ -18,8 +19,14 @@ OTP_TTL_SECONDS = 300
 OTP_MAX_ATTEMPTS = 5
 
 
-def _is_dev_mode():
-    return os.getenv("KARO_ENV", "dev").strip().lower() != "prod"
+def _allow_dev_otp():
+    """仅在显式开发环境（或单测开启 ALLOW_DEV_OTP）下回传 dev_code，生产/预发及未知环境一律不返回。"""
+    if not current_app.config.get("ALLOW_DEV_OTP", False):
+        return False
+    if current_app.config.get("TESTING", False):
+        return True
+    env = str(current_app.config.get("ENV", "")).strip().lower()
+    return env in DEV_ENVS
 
 
 def send_otp(payload):
@@ -35,7 +42,7 @@ def send_otp(payload):
     repository.save_otp_code(phone, code, now_ts, now_ts + OTP_TTL_SECONDS)
 
     result = {"expires_in": OTP_TTL_SECONDS}
-    if _is_dev_mode():
+    if _allow_dev_otp():
         result["dev_code"] = code
     return result
 
