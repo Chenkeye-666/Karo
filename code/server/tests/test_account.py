@@ -1,10 +1,12 @@
+from datetime import timedelta
+
 import jwt
 import pytest
 
 from app.common.auth import create_token
 from app.extensions import db
 from app.modules.account import repository, service
-from app.modules.account.models import UserAccount, UserDevice, UserProfile
+from app.modules.account.models import UserAccount, UserDevice, UserProfile, utcnow_naive
 from conftest import TZ_HEADER, auth
 
 
@@ -171,3 +173,196 @@ def test_me_read_update_whitelist_validation_and_isolation(client):
     too_long = client.patch("/api/v1/account/me", json={"nickname": "一" * 25}, headers=h1)
     assert too_long.status_code == 422 and too_long.get_json()["error"]["code"] == "VALIDATION_ERROR"
     assert client.get("/api/v1/account/me", headers=h1).get_json()["data"]["nickname"] == "考研冲刺人"
+
+
+def test_profile_and_privacy_read_update_and_validation(client):
+    assert client.get("/api/v1/account/profile", headers=TZ_HEADER).status_code == 401
+    assert client.put("/api/v1/account/privacy", json={"show_online": False}, headers=TZ_HEADER).status_code == 401
+
+    u1 = _login_user(client, "13400134001")
+    u2 = _login_user(client, "13400134002")
+    h1, h2 = auth(u1["access_token"]), auth(u2["access_token"])
+
+    # 默认画像：五类标签空数组 + 嵌套 privacy 默认全 True
+    prof = client.get("/api/v1/account/profile", headers=h1)
+    assert prof.status_code == 200
+    assert prof.get_json()["data"] == {
+        "personality": [],
+        "habits": [],
+        "aesthetic": [],
+        "weakness": [],
+        "emotion_tendency": [],
+        "questionnaire_version": "v0",
+        "completed_at": None,
+        "privacy": {"show_online": True, "personalized_rec": True, "push_enabled": True},
+    }
+
+    # 空 patch / 仅未知字段 / 非布尔类型 均返回 422
+    for bad_body in [{}, {"unknown_key": True}, {"show_online": "not-a-bool"}]:
+        r = client.put("/api/v1/account/privacy", json=bad_body, headers=h1)
+        assert r.status_code == 422 and r.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+    # 按字段局部更新，只返回隐私块且回读一致、不影响其他用户
+    upd = client.put("/api/v1/account/privacy", json={"show_online": False, "push_enabled": False}, headers=h1)
+    assert upd.status_code == 200
+    assert upd.get_json()["data"] == {"show_online": False, "personalized_rec": True, "push_enabled": False}
+    assert client.get("/api/v1/account/profile", headers=h1).get_json()["data"]["privacy"] == upd.get_json()["data"]
+    assert client.get("/api/v1/account/profile", headers=h2).get_json()["data"]["privacy"]["show_online"] is True
+
+
+def test_devices_list_order_revoked_and_isolation(app, client):
+    assert client.get("/api/v1/account/devices", headers=TZ_HEADER).status_code == 401
+
+    phone1, phone2 = "13300133001", "13300133002"
+    c1 = _send(client, phone1).get_json()["data"]["dev_code"]
+    u1 = _login(client, phone1, c1, device_id="dev-old", platform="ios").get_json()["data"]
+    h1 = auth(u1["access_token"])
+
+    # 同一用户换第二个设备登录，应返回 2 条且按最近活跃倒序
+    repository.clear_otp_store()
+    c2 = _send(client, phone1).get_json()["data"]["dev_code"]
+    _login(client, phone1, c2, device_id="dev-new", platform="android")
+
+    # 另一用户登录不串数据
+    c3 = _send(client, phone2).get_json()["data"]["dev_code"]
+    _login(client, phone2, c3, device_id="dev-other", platform="miniprogram")
+
+    # 明确拉大活跃时间差以验证倒序排列
+    with app.app_context():
+        old_dev = db.session.query(UserDevice).filter_by(user_id=u1["user"]["id"], device_id="dev-old").one()
+        old_dev.last_active_at = utcnow_naive() - timedelta(hours=1)
+        db.session.commit()
+
+    resp = client.get("/api/v1/account/devices", headers=h1)
+    assert resp.status_code == 200
+    items = resp.get_json()["data"]["items"]
+    assert [d["device_id"] for d in items] == ["dev-new", "dev-old"]
+    assert items[0]["platform"] == "android" and items[0]["last_active_at"].endswith("Z")
+
+    # 已下线（revoked_at 非空）的设备不再返回
+    with app.app_context():
+        old_dev = db.session.query(UserDevice).filter_by(user_id=u1["user"]["id"], device_id="dev-old").one()
+        old_dev.revoked_at = utcnow_naive()
+        db.session.commit()
+    after_revoke = client.get("/api/v1/account/devices", headers=h1).get_json()["data"]["items"]
+    assert [d["device_id"] for d in after_revoke] == ["dev-new"]
+
+
+def _sample_25_answers(**overrides):
+    """《注册画像问卷》§5.2 完整 25 题示例答案，可按题号覆盖。"""
+    base = {
+        "Q1": "大学本科在读",
+        "Q2": "理工科",
+        "Q3": "考研/升学",
+        "Q4": "1 年左右",
+        "Q5": "2-4 小时",
+        "Q6": "晚上",
+        "Q7": "45 分钟左右",
+        "Q8": "列计划但常调整",
+        "Q9": 4,
+        "Q10": "有人一起学的氛围",
+        "Q11": ["电子文档", "思维导图"],
+        "Q12": "独处放空",
+        "Q13": "先自己再想一会儿",
+        "Q14": "低落一阵但能恢复",
+        "Q15": "容易焦虑失眠",
+        "Q16": "有点用但别太频繁",
+        "Q17": "温柔鼓励",
+        "Q18": ["图文图表", "动手做题"],
+        "Q19": "星空图书馆",
+        "Q20": "温柔知性",
+        "Q21": "冷色蓝紫",
+        "Q22": ["数学与逻辑推导"],
+        "Q23": "长时间坚持",
+        "Q24": "温和提示",
+        "Q25": "理想中的自己",
+    }
+    base.update(overrides)
+    return [{"question_id": f"Q{i}", "value": base[f"Q{i}"]} for i in range(1, 26)]
+
+
+def test_questionnaire_submit_retake_and_skip(client):
+    assert client.post("/api/v1/account/questionnaire", json={}, headers=TZ_HEADER).status_code == 401
+
+    u1 = _login_user(client, "13200132001")
+    u2 = _login_user(client, "13200132002")
+    h1, h2 = auth(u1["access_token"]), auth(u2["access_token"])
+
+    # 先改一次隐私，确认提交问卷不会冲掉已有隐私设置
+    client.put("/api/v1/account/privacy", json={"show_online": False}, headers=h1)
+
+    # 首次提交（ACC-04）
+    r1 = client.post("/api/v1/account/questionnaire", json={"answers": _sample_25_answers()}, headers=h1)
+    assert r1.status_code == 200
+    d1 = r1.get_json()["data"]
+    assert d1["questionnaire_version"] == "v1"
+    assert d1["completed_at"].endswith("Z")
+    assert d1["privacy"]["show_online"] is False
+    for col in ("personality", "habits", "aesthetic", "weakness", "emotion_tendency"):
+        assert len(d1[col]) > 0
+    assert d1["structured"]["goal"] == {
+        "stage": "本科",
+        "major_track": "理工科",
+        "goal": "考研/升学",
+        "goal_deadline": "1y",
+        "daily_hours": "2-4小时",
+    }
+    assert d1["structured"]["habits"]["plan_style"] == "弹性型"
+    assert d1["structured"]["habits"]["procrastination"] == 4
+    assert d1["structured"]["personality"]["energy"] == "独处型"
+    assert d1["structured"]["aesthetic"]["scene_pref"] == "星空图书馆"
+    assert d1["structured"]["relation"] == {"companion_action": "温和提示", "type": "理想中的自己"}
+    assert set(d1["derived_tags"]) == {"高拖延", "鼓励型"}
+
+    # GET /account/profile 回读一致且不影响 u2
+    prof1 = client.get("/api/v1/account/profile", headers=h1).get_json()["data"]
+    assert prof1["questionnaire_version"] == "v1" and "高拖延" in prof1["habits"] and "鼓励型" in prof1["personality"]
+    assert client.get("/api/v1/account/profile", headers=h2).get_json()["data"]["questionnaire_version"] == "v0"
+
+    # 重测（ACC-05）：触发全部 §4.1 关键标签 + 跳题记为“未知”，即便仍传 v1 也严格递增为 v2
+    retake_answers = _sample_25_answers(
+        Q8="列详细计划并执行",
+        Q9=2,
+        Q14="自责很久",
+        Q16="会反感逆反",
+        Q17="直接鞭策",
+        Q21=None,
+        Q22=[],
+        Q23="开始之前启动难",
+        Q24="不用提醒",
+    )
+    r2 = client.post(
+        "/api/v1/account/questionnaire",
+        json={"answers": retake_answers, "questionnaire_version": "v1"},
+        headers=h1,
+    )
+    assert r2.status_code == 200
+    d2 = r2.get_json()["data"]
+    assert d2["questionnaire_version"] == "v2"
+    assert d2["structured"]["aesthetic"]["color_pref"] == "未知"
+    assert d2["structured"]["weakness"]["subject"] == "未知"
+    assert "未知" not in d2["aesthetic"] and "未知" not in d2["weakness"]
+    assert set(d2["derived_tags"]) == {"计划型", "低拖延", "恢复弱", "抗拒催促", "鞭策型", "启动难", "免打扰"}
+
+
+def test_questionnaire_validation_422_does_not_persist(client):
+    u = _login_user(client, "13200132003")
+    h = auth(u["access_token"])
+
+    # 题数不足 / 非法选项 / 量表越界 / 布尔量表 / 重复题号 / 非对象元素
+    bad_cases = [
+        {"answers": _sample_25_answers()[:24]},
+        {"answers": _sample_25_answers(Q1="不存在的阶段")},
+        {"answers": _sample_25_answers(Q9=6)},
+        {"answers": _sample_25_answers(Q9=True)},
+        {"answers": _sample_25_answers(Q11=["非法笔记方式"])},
+        {"answers": _sample_25_answers()[:24] + [{"question_id": "Q1", "value": "本科"}]},
+        {"answers": ["not-a-dict"] * 25},
+    ]
+    for body in bad_cases:
+        resp = client.post("/api/v1/account/questionnaire", json=body, headers=h)
+        assert resp.status_code == 422 and resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+    # 非法提交绝不落库
+    prof = client.get("/api/v1/account/profile", headers=h).get_json()["data"]
+    assert prof["questionnaire_version"] == "v0" and prof["completed_at"] is None

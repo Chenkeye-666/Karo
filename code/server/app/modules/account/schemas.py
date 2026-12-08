@@ -1,6 +1,8 @@
 """account 请求 Schema 声明（团队实现端点时在 routes 中 Schema().load() 使用）。"""
 
-from marshmallow import EXCLUDE, Schema, fields, validate
+from marshmallow import EXCLUDE, Schema, ValidationError, fields, validate, validates_schema
+
+from app.modules.account.questionnaire import aggregate_answers
 
 
 class BaseSchema(Schema):
@@ -44,10 +46,19 @@ class PrivacySchema(BaseSchema):
     personalized_rec = fields.Boolean()
     push_enabled = fields.Boolean()
 
+    @validates_schema
+    def require_at_least_one(self, data, **kwargs):
+        if not data:
+            raise ValidationError("至少传一个隐私开关")
+
 class QuestionnaireSchema(BaseSchema):
-    """POST /account/questionnaire（ACC-04）：25 题答案必填。"""
-    answers = fields.List(fields.Dict(), required=True, validate=validate.Length(equal=25))
-    questionnaire_version = fields.String(validate=validate.Length(max=16))
+    """POST /account/questionnaire（ACC-04 / ACC-05）：25 题答案必填。"""
+    answers = fields.List(fields.Raw(), required=True, validate=validate.Length(equal=25))
+    questionnaire_version = fields.String(validate=validate.Length(min=1, max=16))
+
+    @validates_schema
+    def validate_answers(self, data, **kwargs):
+        aggregate_answers(data["answers"])
 
 class DevicesQuerySchema(BaseSchema):
     """GET /account/devices（ACC-07）：无入参。"""

@@ -62,6 +62,25 @@ class UserProfile(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive, onupdate=utcnow_naive)
 
+    def privacy_dict(self):
+        return {
+            "show_online": bool(self.show_online),
+            "personalized_rec": bool(self.personalized_rec),
+            "push_enabled": bool(self.push_enabled),
+        }
+
+    def to_dict(self):
+        return {
+            "personality": list(self.personality or []),
+            "habits": list(self.habits or []),
+            "aesthetic": list(self.aesthetic or []),
+            "weakness": list(self.weakness or []),
+            "emotion_tendency": list(self.emotion_tendency or []),
+            "questionnaire_version": self.questionnaire_version,
+            "completed_at": iso_utc(self.completed_at),
+            "privacy": self.privacy_dict(),
+        }
+
 
 class UserDevice(db.Model):
     __tablename__ = "user_device"
@@ -74,3 +93,12 @@ class UserDevice(db.Model):
     last_active_at = db.Column(db.DateTime, nullable=True)
     revoked_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "device_id": self.device_id,
+            "platform": self.platform,
+            "last_active_at": iso_utc(self.last_active_at),
+            "created_at": iso_utc(self.created_at),
+        }
