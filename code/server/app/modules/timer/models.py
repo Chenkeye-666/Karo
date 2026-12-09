@@ -7,6 +7,7 @@ import enum
 from datetime import datetime, timezone
 
 from sqlalchemy import DateTime, TypeDecorator
+from sqlalchemy.dialects import mysql
 
 from app.extensions import db
 
@@ -70,15 +71,21 @@ class TimerSession(db.Model):
     """timer_session 单表。"""
 
     __tablename__ = "timer_session"
+    __table_args__ = (
+        db.Index("idx_session_user_status", "user_id", "status"),
+        db.Index("idx_session_user_start", "user_id", "start_at"),
+    )
 
-    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    user_id = db.Column(db.Integer, index=True, nullable=False)
+    # id/user_id：MySQL 下编译出 BIGINT UNSIGNED 与 schema 一致；SQLite 下退化为 INTEGER，保留 INTEGER PRIMARY KEY 的 rowid 自增
+    id = db.Column(mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite"), primary_key=True, autoincrement=True)
+    user_id = db.Column(mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite"), nullable=False)
 
     mode = db.Column(
         db.Enum(TimerMode, values_callable=lambda e: [m.value for m in e], name="timer_session_mode"),
         nullable=False,
     )
-    subject_tag = db.Column(db.String(32), nullable=True)
+    planned_sec = db.Column(db.Integer, nullable=True)
+    subject_tag = db.Column(db.String(32), nullable=False, default=DEFAULT_SUBJECT_TAG)
 
     status = db.Column(
         db.Enum(TimerStatus, values_callable=lambda e: [m.value for m in e], name="timer_session_status"),
@@ -92,6 +99,7 @@ class TimerSession(db.Model):
     paused_sec = db.Column(db.Integer, nullable=False, default=0)
     duration_sec = db.Column(db.Integer, nullable=True)
     interrupted = db.Column(db.Boolean, nullable=False, default=False)
+    cutoff_by_max_duration = db.Column(db.Boolean, nullable=False, default=False)
     interrupt_count = db.Column(db.Integer, nullable=False, default=0)
 
     created_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow)
@@ -104,8 +112,9 @@ class TimerCheckin(db.Model):
     __tablename__ = "timer_checkin"
     __table_args__ = (db.UniqueConstraint("user_id", "checkin_date", name="uk_checkin_user_date"),)
 
-    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    user_id = db.Column(db.Integer, index=True, nullable=False)
+    # id/user_id：MySQL 下编译出 BIGINT UNSIGNED 与 schema 一致；SQLite 下退化为 INTEGER，保留 INTEGER PRIMARY KEY 的 rowid 自增
+    id = db.Column(mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite"), primary_key=True, autoincrement=True)
+    user_id = db.Column(mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite"), nullable=False)
     checkin_date = db.Column(db.Date, nullable=False)
     streak = db.Column(db.Integer, nullable=False, default=1)
     total_days = db.Column(db.Integer, nullable=False, default=1)

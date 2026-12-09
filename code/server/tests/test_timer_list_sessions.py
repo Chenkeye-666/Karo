@@ -38,7 +38,7 @@ def test_list_orders_by_id_desc(client, token):
     """多条历史按 id 倒序（最新在前），total 是符合条件总数。"""
     for _ in range(3):
         s = _create(client, token, {"mode": "focus"})
-        _complete(client, token, s.get_json()["data"]["id"])
+        _complete(client, token, s.get_json()["data"]["session"]["id"])
     resp = _list(client, token)
     data = resp.get_json()["data"]
     assert data["total"] == 3
@@ -49,9 +49,9 @@ def test_list_orders_by_id_desc(client, token):
 def test_list_filters_by_subject(client, token):
     """subject_tag 精确筛选。"""
     s1 = _create(client, token, {"mode": "focus", "subject_tag": "高数"})
-    _complete(client, token, s1.get_json()["data"]["id"])
+    _complete(client, token, s1.get_json()["data"]["session"]["id"])
     s2 = _create(client, token, {"mode": "focus", "subject_tag": "英语"})
-    _complete(client, token, s2.get_json()["data"]["id"])
+    _complete(client, token, s2.get_json()["data"]["session"]["id"])
 
     resp = _list(client, token, "?subject_tag=高数")
     data = resp.get_json()["data"]
@@ -68,14 +68,16 @@ def test_list_excludes_ongoing(client, token):
     assert data["items"] == []
 
 
-def test_list_is_user_scoped(client, token, app):
+def test_list_is_user_scoped(client, token, app, other_user):
     """只返回当前用户的会话，不越权返回他人历史。"""
     from app.common.auth import create_token
 
     with app.app_context():
         other_token = create_token(2)
     s = _create(client, other_token, {"mode": "focus"})
-    _complete(client, other_token, s.get_json()["data"]["id"])
+    _complete(client, other_token, s.get_json()["data"]["session"]["id"])
+
+    assert _list(client, other_token).get_json()["data"]["total"] == 1  # 他人数据确实写进库
 
     resp = _list(client, token)
     data = resp.get_json()["data"]

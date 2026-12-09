@@ -29,6 +29,7 @@ class SessionOutSchema(BaseSchema):
     id = fields.Integer(dump_only=True)
     user_id = fields.Integer(dump_only=True)
     mode = fields.Function(lambda obj: obj.mode.value, dump_only=True)
+    planned_sec = fields.Integer(dump_only=True, allow_none=True)
     subject_tag = fields.String(dump_only=True, allow_none=True)
     status = fields.Function(lambda obj: obj.status.value, dump_only=True)
     start_at = UTCDateTimeField(dump_only=True)
@@ -38,9 +39,18 @@ class SessionOutSchema(BaseSchema):
     paused_sec = fields.Integer(dump_only=True)
     duration_sec = fields.Integer(dump_only=True, allow_none=True)
     interrupted = fields.Boolean(dump_only=True)
+    cutoff_by_max_duration = fields.Boolean(dump_only=True)
     interrupt_count = fields.Integer(dump_only=True)
     created_at = UTCDateTimeField(dump_only=True)
     updated_at = UTCDateTimeField(dump_only=True)
+
+
+class CheckinOutSchema(BaseSchema):
+    """签到输出 schema（仅 dump）。"""
+
+    checkin_date = fields.Date(dump_only=True)
+    streak = fields.Integer(dump_only=True)
+    total_days = fields.Integer(dump_only=True)
 
 
 class SessionCreateSchema(BaseSchema):
@@ -99,16 +109,18 @@ class SessionListQuerySchema(BaseSchema):
     subject_tag = fields.String(allow_none=True)
 
 class StatsQuerySchema(BaseSchema):
-    """GET /timer/stats（TMR-08）：range=today|week。"""
+    """GET /timer/stats（TMR-08）：range=today|week、subject_tag 可选。"""
     range = fields.String(load_default="today", validate=validate.OneOf(["today", "week"]))
+    subject_tag = fields.String(allow_none=True, validate=validate.Length(max=32))
 
 class InterruptSchema(BaseSchema):
     """POST /timer/sessions/{id}/interrupt（TMR-05）：count 可选。"""
     count = fields.Integer(load_default=1, validate=validate.Range(min=1, max=99))
 
 class MonthStatsQuerySchema(BaseSchema):
-    """GET /timer/stats/month（TMR-08）：month=YYYY-MM 可选。"""
+    """GET /timer/stats/month（TMR-08）：month=YYYY-MM 可选、subject_tag 可选精确筛选。"""
     month = fields.String(load_default=None, allow_none=True, validate=validate.Length(equal=7))
+    subject_tag = fields.String(allow_none=True, validate=validate.Length(max=32))
 
     @validates("month")
     def validate_month(self, value):

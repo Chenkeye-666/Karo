@@ -37,7 +37,8 @@ def _add_session(app, status, end_at, duration_sec):
             paused_at=None,
             paused_sec=0,
             duration_sec=duration_sec,
-            interrupted=(status == TimerStatus.ABORTED),
+            interrupted=False,
+            cutoff_by_max_duration=False,
             interrupt_count=0,
         )
         db.session.add(s)

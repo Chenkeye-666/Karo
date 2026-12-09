@@ -31,32 +31,32 @@ def test_valid_subject_persisted(client, token, subject):
     """合法科目原样落库。"""
     resp = _create(client, token, {"mode": "focus", "subject_tag": subject})
     assert resp.status_code == 201
-    assert resp.get_json()["data"]["subject_tag"] == subject
+    assert resp.get_json()["data"]["session"]["subject_tag"] == subject
 
 
 def test_missing_subject_defaults_to_uncategorized(client, token):
     """不传 subject_tag → 未分类。"""
     resp = _create(client, token, {"mode": "focus"})
     assert resp.status_code == 201
-    assert resp.get_json()["data"]["subject_tag"] == "未分类"
+    assert resp.get_json()["data"]["session"]["subject_tag"] == "未分类"
 
 
 def test_null_subject_defaults_to_uncategorized(client, token):
     """subject_tag=null → 未分类。"""
     resp = _create(client, token, {"mode": "focus", "subject_tag": None})
     assert resp.status_code == 201
-    assert resp.get_json()["data"]["subject_tag"] == "未分类"
+    assert resp.get_json()["data"]["session"]["subject_tag"] == "未分类"
 
 
 def test_empty_subject_defaults_to_uncategorized(client, token):
     """空串 → 未分类。"""
     resp = _create(client, token, {"mode": "focus", "subject_tag": ""})
     assert resp.status_code == 201
-    assert resp.get_json()["data"]["subject_tag"] == "未分类"
+    assert resp.get_json()["data"]["session"]["subject_tag"] == "未分类"
 
 
 def test_invalid_subject_degrades_to_uncategorized(client, token):
     """非法科目静默降级未分类；关键：仍是 201，不是 422。"""
     resp = _create(client, token, {"mode": "focus", "subject_tag": "火星文"})
     assert resp.status_code == 201
-    assert resp.get_json()["data"]["subject_tag"] == "未分类"
+    assert resp.get_json()["data"]["session"]["subject_tag"] == "未分类"
