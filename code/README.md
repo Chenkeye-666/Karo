@@ -1,6 +1,6 @@
 # 接口框架
 
-> account（8 端点）、timer（8 端点，TMR-05 仍返回 501）与 twin（5 端点，后续 3 端点返回 501）共 21 个端点已实现，其余 32 个端点返回 501。开发依据：`../功能实现规格书.md`。
+account（8 端点）、timer（9 端点）、twin（5 端点，后续 3 端点返回 501）共 22 个端点已实现，其余 31 个端点返回 501。开发依据：`../功能实现规格书.md`。
 
 ## 目录
 
@@ -12,7 +12,7 @@ code/
 │   ├── app/__init__.py     应用工厂 + X-Client-Timezone 校验
 │   ├── app/common/         信封 / 错误 / JWT / 501 兜底
 │   ├── app/modules/<m>/    routes(接口) schemas(入参) service(签名) repository(查询) models(表注释)
-│   └── tests/              pytest 用例 138 条（路由/501/401/400/信封 + 公共流层 + account/timer/twin 业务与表结构一致性）
+│   └── tests/              pytest 用例 146 条（路由/501/401/400/信封 + 公共流层 + account/timer/twin 业务与表结构一致性）
 └── miniprogram/            小程序 7 页
 ```
 
