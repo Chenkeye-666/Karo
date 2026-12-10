@@ -160,3 +160,13 @@ def list_devices(user_id):
     _get_active_user(user_id)
     devices = repository.list_devices(user_id)
     return {"items": [device.to_dict() for device in devices]}
+
+
+def get_portrait_snapshot(user_id):
+    """供其他模块（如 twin TWN-01）只读获取用户资料与画像快照（纯 dict，绝不暴露 ORM 对象）。"""
+    user = _get_active_user(user_id)
+    profile = repository.get_profile_by_user(user_id)
+    return {
+        "user": user.to_dict(),
+        "profile": profile.to_dict() if profile is not None else None,
+    }

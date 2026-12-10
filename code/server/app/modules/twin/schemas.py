@@ -1,6 +1,6 @@
 """twin 请求 Schema 声明（团队实现端点时在 routes 中 Schema().load() 使用）。"""
 
-from marshmallow import EXCLUDE, Schema, fields, validate
+from marshmallow import EXCLUDE, Schema, fields, pre_load, validate
 
 
 class BaseSchema(Schema):
@@ -21,8 +21,16 @@ class MessageListQuerySchema(BaseSchema):
     limit = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
 
 class TwinMessageSchema(BaseSchema):
-    """POST /twin/messages（TWN-03）：content 必填 1-500 字。"""
+    """POST /twin/messages（TWN-03）：content 去除首尾空白后必填 1-500 字。"""
+
     content = fields.String(required=True, validate=validate.Length(min=1, max=500))
+
+    @pre_load
+    def strip_content(self, data, **kwargs):
+        if isinstance(data, dict) and isinstance(data.get("content"), str):
+            data = dict(data)
+            data["content"] = data["content"].strip()
+        return data
 
 class MemorySearchSchema(BaseSchema):
     """POST /twin/memory/search（TWN-04）：query 必填。"""
