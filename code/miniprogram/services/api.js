@@ -5,14 +5,14 @@ const { request } = require('./request')
 // 页面只从这里取 path，禁止手写 URL
 const PATHS = {
   account: {
-    otpSend: { method: 'POST', path: '/account/otp/send', status: '待实现' },
-    login: { method: 'POST', path: '/account/login', status: '待实现' },
-    me: { method: 'GET', path: '/account/me', status: '待实现' },
-    meUpdate: { method: 'PATCH', path: '/account/me', status: '待实现' },
-    profile: { method: 'GET', path: '/account/profile', status: '待实现' },
-    privacy: { method: 'PUT', path: '/account/privacy', status: '待实现' },
-    questionnaire: { method: 'POST', path: '/account/questionnaire', status: '后续' },
-    devices: { method: 'GET', path: '/account/devices', status: '后续' }
+    otpSend: { method: 'POST', path: '/account/otp/send', status: '已实现' },
+    login: { method: 'POST', path: '/account/login', status: '已实现' },
+    me: { method: 'GET', path: '/account/me', status: '已实现' },
+    meUpdate: { method: 'PATCH', path: '/account/me', status: '已实现' },
+    profile: { method: 'GET', path: '/account/profile', status: '已实现' },
+    privacy: { method: 'PUT', path: '/account/privacy', status: '已实现' },
+    questionnaire: { method: 'POST', path: '/account/questionnaire', status: '已实现' },
+    devices: { method: 'GET', path: '/account/devices', status: '已实现' }
   },
   timer: {
     sessions: { method: 'POST', path: '/timer/sessions', status: '已实现' },
@@ -32,7 +32,7 @@ const PATHS = {
     messageSend: { method: 'POST', path: '/twin/messages', status: '待实现' },
     memorySearch: { method: 'POST', path: '/twin/memory/search', status: '待实现' },
     proactive: { method: 'GET', path: '/twin/proactive', status: '后续' },
-    intimacy: { method: 'POST', path: '/twin/intimacy', status: '后续' },
+    intimacy: { method: 'POST', path: '/twin/intimacy', status: '待实现' },
     mood: { method: 'GET', path: '/twin/mood', status: '后续' }
   },
   brain: {
@@ -53,8 +53,8 @@ const PATHS = {
     sessionList: { method: 'GET', path: '/solve/sessions', status: '后续' },
     wrongCreate: { method: 'POST', path: '/solve/wrongs', status: '待实现' },
     wrongList: { method: 'GET', path: '/solve/wrongs', status: '待实现' },
-    wrongUpdate: { method: 'PATCH', path: '/solve/wrongs/{id}', status: '后续' },
-    wrongDelete: { method: 'DELETE', path: '/solve/wrongs/{id}', status: '后续' },
+    wrongUpdate: { method: 'PATCH', path: '/solve/wrongs/{id}', status: '待实现' },
+    wrongDelete: { method: 'DELETE', path: '/solve/wrongs/{id}', status: '待实现' },
     hints: { method: 'POST', path: '/solve/hints', status: '后续' },
     variants: { method: 'POST', path: '/solve/variants', status: '后续' }
   },
@@ -83,8 +83,8 @@ module.exports = {
   sendOtp(phone) {
     return request(PATHS.account.otpSend.method, PATHS.account.otpSend.path, { phone })
   },
-  login(phone, code) {
-    return request(PATHS.account.login.method, PATHS.account.login.path, { phone, code })
+  login(phone, code, device = {}) {
+    return request(PATHS.account.login.method, PATHS.account.login.path, { phone, code, ...device })
   },
   getMe() {
     return request(PATHS.account.me.method, PATHS.account.me.path)
@@ -118,6 +118,10 @@ module.exports = {
   },
   getStats(range) {
     return request(PATHS.timer.stats.method, PATHS.timer.stats.path + '?range=' + (range || 'today'))
+  },
+  reportInterrupt(id) {
+    const endpoint = PATHS.timer.interrupt
+    return request(endpoint.method, fill(endpoint.path, { id }), { count: 1 })
   },
   getMonthStats(month) {
     const q = month ? '?month=' + month : ''

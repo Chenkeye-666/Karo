@@ -1,50 +1,19 @@
 <view class="page">
-  <view class="modes">
-    <view
-      wx:for="{{modes}}"
-      wx:key="key"
-      class="mode {{mode === item.key ? 'active' : ''}}"
-      data-key="{{item.key}}"
-      bindtap="onModeTap"
-    >{{item.label}}</view>
+  <view class="header"><view class="title">专注时钟</view><view class="muted">把复杂的目标，拆成安静的 25 分钟。</view></view>
+  <view class="modes"><view wx:for="{{modes}}" wx:key="key" class="mode {{mode === item.key ? 'selected' : ''}}" data-key="{{item.key}}" bindtap="modeTap">{{item.label}}</view></view>
+  <view class="dial"><view class="clock">{{clock}}</view><text class="muted">{{session ? (session.status === 'paused' ? '已暂停' : '专注进行中') : '准备专注'}}</text></view>
+  <view class="card">
+    <picker disabled="{{session || busy}}" range="{{subjects}}" bindchange="subjectChange"><view class="row">专注标签 <text class="accent">{{subject}} ›</text></view></picker>
+    <block wx:if="{{!session && mode !== 'focus'}}"><view class="row">目标时长 <text>{{minutes}} 分钟</text></view><slider min="5" max="120" step="1" value="{{minutes}}" activeColor="#aaa4f4" backgroundColor="#354059" bindchange="minutesChange"/></block>
+    <view class="hint" wx:if="{{rest}}">已连续专注两小时，可以休息一下。</view>
   </view>
-
-  <view class="card clock-card">
-    <view class="row">
-      <picker range="{{subjects}}" bindchange="onSubjectChange">
-        <view class="subject">科目：{{subject}}</view>
-      </picker>
-      <text class="muted">{{status === 'idle' ? '未开始' : (status === 'paused' ? '已暂停' : '进行中')}}</text>
-    </view>
-    <view class="clock">{{clock}}</view>
-
-    <view wx:if="{{status === 'idle'}}">
-      <button class="btn-primary" loading="{{loading}}" bindtap="start">开始专注</button>
-    </view>
-    <view class="actions" wx:else>
-      <button class="btn-ghost" bindtap="togglePause">{{status === 'paused' ? '继续' : '暂停'}}</button>
-      <button class="btn-primary" bindtap="complete">完成</button>
-      <button class="btn-ghost danger" bindtap="abort">放弃</button>
-    </view>
-  </view>
-
-  <view class="card stats">
-    <view class="stat">
-      <view class="stat-value">{{todayText}}</view>
-      <view class="muted">今日专注</view>
-    </view>
-    <view class="stat">
-      <view class="stat-value">{{streak}} 天</view>
-      <view class="muted">连续签到</view>
-    </view>
-    <view class="stat">
-      <view class="stat-value">{{stats.total_checkin_days || 0}} 天</view>
-      <view class="muted">累计签到</view>
-    </view>
-  </view>
-
-  <view class="card" wx:if="{{stats}}">
-    <view class="row"><text>今日完成会话</text><text class="muted">{{stats.session_count}} 次（有效 {{stats.valid_session_count}} 次）</text></view>
-    <view class="row"><text>本周专注</text><text class="muted">{{stats.week_duration_sec}} 秒</text></view>
-  </view>
+  <view wx:if="{{error}}" class="notice">{{error}} <text wx:if="{{!ready}}" class="link" bindtap="resume">重试</text></view>
+  <button wx:if="{{!session}}" class="btn-primary" disabled="{{busy || !ready}}" data-action="start" bindtap="act">开始专注</button>
+  <view wx:else class="actions"><button class="btn-ghost" disabled="{{busy || !ready}}" data-action="pause" bindtap="act">{{session.status === 'paused' ? '继续' : '暂停'}}</button><button class="btn-primary" disabled="{{busy || !ready}}" data-action="complete" bindtap="act">完成</button><button class="btn-ghost" disabled="{{busy || !ready}}" data-action="abort" bindtap="act">放弃</button></view>
+  <view class="card spaced" wx:if="{{stats}}"><view class="section-title">专注记录</view><view class="row">今日 <text>{{today}} · {{stats.session_count}} 次</text></view><view class="row">本周 <text>{{week}}</text></view><view class="row">签到 <text>连续 {{stats.streak}} 天 · 累计 {{stats.total_checkin_days}} 天</text></view></view>
+  <view class="card spaced"><picker mode="date" fields="month" value="{{month}}" bindchange="monthChange"><view class="between"><text class="section-title">月度统计</text><text class="accent">{{month}} ›</text></view></picker>
+    <view wx:if="{{monthly}}" class="muted">{{monthDuration}} · 完成 {{monthly.session_count}} 次 · 有效 {{monthly.valid_session_count}} 次 · 签到 {{monthly.month_checkin_days}} 天</view>
+    <view wx:if="{{monthError}}" class="notice" bindtap="loadMonth">{{monthError}} · 重试</view></view>
+  <view class="card"><view class="section-title">最近专注</view><view class="row" wx:for="{{history}}" wx:key="id"><text>{{item.subject_tag}} · {{item.status === 'completed' ? '完成' : '放弃'}}</text><text class="muted">{{item.date}} · {{item.duration}}</text></view><view class="hint" wx:if="{{!history.length}}">还没有专注记录</view></view>
+  <button class="btn-ghost" bindtap="companion">回到学伴</button>
 </view>
