@@ -1,16 +1,21 @@
 <view class="page">
-  <view class="card hero">
-    <view class="title">{{title}}</view>
-    <view class="muted">{{subtitle}}</view>
+  <view class="scene"><image class="library" src="/assets/library.png" mode="aspectFill"/><view class="shade"></view>
+    <view class="scene-copy"><view class="title">小星 · 孪生学伴</view><view class="muted">星空图书馆</view></view>
+    <image class="companion" src="/assets/companion.png" mode="aspectFit"/>
+    <button class="scene-action" size="mini" bindtap="timer">进入专注时钟 ›</button>
   </view>
-
-  <view class="card">
-    <view class="empty">{{emptyText}}</view>
-    <button class="btn-primary" bindtap="onPrimaryTap">{{actionText}}</button>
+  <view class="card"><view class="between"><view class="section-title">学伴形象</view><text class="muted" wx:if="{{intimacy !== null}}">亲密度 {{intimacy}}</text></view>
+    <view class="chips"><view wx:for="{{avatars}}" wx:key="id" class="chip {{avatar === item.id ? 'selected' : ''}}" data-id="{{item.id}}" bindtap="choose">{{item.label}}</view></view>
+    <view wx:if="{{profileError}}" class="notice" bindtap="profile">{{profileError}} · 重试</view>
   </view>
-
-  <view class="card">
-    <view class="section-title">待接接口（骨架 501）</view>
-    <view class="endpoint muted" wx:for="{{apiList}}" wx:key="path">{{item.method}} {{item.path}}</view>
+  <view class="card"><view class="section-title">和小星聊聊</view>
+    <view wx:if="{{historyError}}" class="notice" bindtap="history">{{historyError}} · 重新读取对话</view>
+    <view wx:if="{{next}}" class="link" data-older="{{true}}" bindtap="history">查看更早的对话</view>
+    <view wx:for="{{messages}}" wx:key="id"><view wx:if="{{item.dateLabel}}" class="day">{{item.dateLabel}}</view><view class="bubble {{item.role}}">{{item.content}}</view></view>
+    <view wx:if="{{outgoing}}" class="bubble user">{{outgoing}}</view><view wx:if="{{sending}}" class="bubble">{{partial || '正在回复…'}}</view>
+    <view class="chips spaced"><view class="chip" wx:for="{{presets}}" wx:key="*this" data-text="{{item}}" bindtap="preset">{{item}}</view></view>
+    <textarea class="spaced" disabled="{{sending}}" maxlength="500" value="{{draft}}" bindinput="input" placeholder="和小星聊聊…"/>
+    <view class="notice" wx:if="{{error}}">{{error}}</view>
+    <button class="btn-primary spaced" disabled="{{!draft || sending || loading}}" loading="{{sending}}" bindtap="send">发送</button>
   </view>
 </view>

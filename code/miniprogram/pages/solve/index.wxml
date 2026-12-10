@@ -1,16 +1,28 @@
 <view class="page">
-  <view class="card hero">
-    <view class="title">{{title}}</view>
-    <view class="muted">{{subtitle}}</view>
-  </view>
-
-  <view class="card">
-    <view class="empty">{{emptyText}}</view>
-    <button class="btn-primary" bindtap="onPrimaryTap">{{actionText}}</button>
-  </view>
-
-  <view class="card">
-    <view class="section-title">待接接口（骨架 501）</view>
-    <view class="endpoint muted" wx:for="{{apiList}}" wx:key="path">{{item.method}} {{item.path}}</view>
-  </view>
+  <view class="header"><view class="title">AI 解题室</view><view class="muted">先学会思路，再走到答案。</view></view>
+  <view class="chips tabs"><view class="chip {{tab === 'solve' ? 'selected' : ''}}" data-tab="solve" bindtap="tab">解题</view><view class="chip {{tab === 'book' ? 'selected' : ''}}" data-tab="book" bindtap="tab">错题本</view></view>
+  <view wx:if="{{error}}" class="notice">{{error}}</view>
+  <block wx:if="{{tab === 'solve'}}">
+    <view class="card"><view class="between"><view class="section-title">题目</view><picker disabled="{{busy}}" range="{{subjects}}" bindchange="subjectChange"><text class="accent">{{subject}} ›</text></picker></view>
+      <textarea disabled="{{busy}}" value="{{question}}" maxlength="2000" bindinput="input" placeholder="输入题干，或拍照识别后校对"/>
+      <view class="notice" wx:for="{{uncertain}}" wx:key="index">请核对：{{item}}</view>
+      <button class="btn-ghost spaced" disabled="{{busy}}" bindtap="photo">拍照 / 从相册选题</button>
+      <button class="btn-primary spaced" loading="{{busy && !result}}" disabled="{{busy || !question}}" bindtap="solve">分步解题</button>
+    </view>
+    <view wx:if="{{partial || result || sessionId}}" class="card"><view class="section-title">解题思路</view>
+      <text class="prose" wx:if="{{partial}}">{{partial}}</text><view wx:for="{{result.solution_steps}}" wx:key="index" class="step"><text class="accent">{{index + 1}}</text><text selectable>{{item}}</text></view>
+      <block wx:if="{{result}}"><view class="section-title spaced">答案</view><text class="prose" selectable>{{result.final_answer}}</text>
+        <view wx:if="{{result.needs_review}}" class="notice">此答案需要核对</view><view class="chips spaced"><text wx:for="{{result.knowledge_tags}}" wx:key="*this" class="chip">{{item}}</text></view>
+        <button class="btn-ghost spaced" disabled="{{busy || saved}}" bindtap="save">{{saved ? '已加入错题本' : '加入错题本'}}</button>
+      </block><button wx:elif="{{sessionId && !busy}}" class="btn-ghost spaced" bindtap="detail">重新读取结果</button>
+    </view>
+  </block>
+  <block wx:else><view class="card"><view class="between"><picker disabled="{{busy}}" range="{{filterSubjects}}" bindchange="filter" data-key="filterSubject"><text>{{filterSubjects[filterSubject]}} ›</text></picker><picker disabled="{{busy}}" range="{{statuses}}" bindchange="filter" data-key="filterStatus"><text>{{statuses[filterStatus]}} ›</text></picker></view></view>
+    <view wx:if="{{error}}" class="link" bindtap="list">重新加载</view>
+    <view wx:if="{{loaded && !wrongs.length}}" class="card muted">当前筛选下没有错题。</view>
+    <view wx:for="{{wrongs}}" wx:key="id" class="card"><view class="between muted">{{item.subject_tag}}<text>{{item.label}}</text></view><view class="prose spaced">{{item.question_text}}</view>
+      <input class="field-input spaced" disabled="{{busy}}" value="{{item.wrong_reason}}" maxlength="500" placeholder="记录错因" data-index="{{index}}" bindinput="reason"/>
+      <view class="chips spaced"><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="reason" bindtap="change">保存错因</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" bindtap="redo">重新做题</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" bindtap="link">绑定到记忆宫殿</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="reviewed" bindtap="change">标记已重做</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="mastered" bindtap="change">标记掌握</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="remove" bindtap="change">移除</button></view>
+    </view>
+  </block>
 </view>
