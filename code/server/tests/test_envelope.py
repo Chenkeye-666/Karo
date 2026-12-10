@@ -2,8 +2,8 @@ from conftest import TZ_HEADER, auth
 
 
 def test_envelope_structure_for_501_and_401(client, token):
-    resp_501 = client.get("/api/v1/twin/profile", headers=auth(token))
-    resp_401 = client.get("/api/v1/twin/profile", headers=TZ_HEADER)
+    resp_501 = client.get("/api/v1/twin/proactive", headers=auth(token))
+    resp_401 = client.get("/api/v1/twin/proactive", headers=TZ_HEADER)
     for resp in (resp_501, resp_401):
         body = resp.get_json()
         assert set(body) == {"error", "meta"}

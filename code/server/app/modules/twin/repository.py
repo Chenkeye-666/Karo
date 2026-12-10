@@ -1,37 +1,120 @@
-"""twin 数据访问层声明：函数签名 + 查询目标，业务待团队实现。
+"""twin 数据访问层：所有查询必须带 user_id 过滤，禁止跨模块查表，不在本层 commit。"""
 
-约定：每个查询都必须带 user_id 过滤；禁止跨模块查表；事务在 service 层提交。
-"""
+from app.extensions import db
+from app.modules.twin.models import TwinMessage, TwinProfile, utcnow_naive
 
-
-def upsert_twin_profile(user_id, payload):
-    """upsert twin_profile.avatar_id；必须带 user_id。（TWN-02）"""
-    raise NotImplementedError("twin.upsert_twin_profile 待实现（TWN-02）")
 
 def get_twin_profile(user_id):
-    """查 twin_profile.user_id；必须带 user_id。（TWN-07）"""
-    raise NotImplementedError("twin.get_twin_profile 待实现（TWN-07）")
+    """按 user_id 查 twin_profile。（TWN-02 / TWN-07）"""
+    return db.session.execute(
+        db.select(TwinProfile).where(TwinProfile.user_id == user_id)
+    ).scalar_one_or_none()
 
-def list_twin_messages(user_id, params):
-    """查 twin_message（user_id + before_id 游标排序）；必须带 user_id。（TWN-08）"""
-    raise NotImplementedError("twin.list_twin_messages 待实现（TWN-08）")
 
-def save_twin_message(user_id, payload):
-    """写 twin_message（user/assistant 两条）；必须带 user_id。（TWN-03）"""
-    raise NotImplementedError("twin.save_twin_message 待实现（TWN-03）")
+def create_twin_profile(
+    user_id,
+    *,
+    avatar_id="a1",
+    personality=None,
+    catchphrases=None,
+    weakness=None,
+    emotion="calm",
+    intimacy=0,
+    mood_today="",
+    now=None,
+):
+    """创建 twin_profile 并 flush（不 commit）。"""
+    ts = now or utcnow_naive()
+    profile = TwinProfile(
+        user_id=user_id,
+        avatar_id=avatar_id,
+        personality=list(personality or []),
+        catchphrases=list(catchphrases or []),
+        weakness=list(weakness or []),
+        emotion=emotion,
+        intimacy=intimacy,
+        mood_today=mood_today,
+        created_at=ts,
+        updated_at=ts,
+    )
+    db.session.add(profile)
+    db.session.flush()
+    return profile
+
+
+def list_twin_messages(user_id, *, before_id=None, limit=20):
+    """按 id 倒序游标分页查询 twin_message，多查 1 条判断是否存在下一页。（TWN-08）"""
+    stmt = db.select(TwinMessage).where(TwinMessage.user_id == user_id)
+    if before_id is not None:
+        stmt = stmt.where(TwinMessage.id < before_id)
+    stmt = stmt.order_by(TwinMessage.id.desc()).limit(limit + 1)
+    rows = db.session.execute(stmt).scalars().all()
+    has_more = len(rows) > limit
+    items = rows[:limit]
+    next_before_id = items[-1].id if has_more and items else None
+    return items, next_before_id
+
+
+def get_recent_twin_messages(user_id, limit=20):
+    """读取最近 N 条消息（默认近 10 轮 = 20 条），按 id 升序返回供组装对话上下文。（TWN-03）"""
+    stmt = (
+        db.select(TwinMessage)
+        .where(TwinMessage.user_id == user_id)
+        .order_by(TwinMessage.id.desc())
+        .limit(limit)
+    )
+    rows = db.session.execute(stmt).scalars().all()
+    rows.reverse()
+    return rows
+
+
+def add_twin_message_pair(
+    user_id,
+    *,
+    user_content,
+    assistant_content,
+    emotion="",
+    user_created_at=None,
+    assistant_created_at=None,
+):
+    """在同一事务中按顺序插入 user 与 assistant 两条消息并 flush（不 commit）。（TWN-03）"""
+    u_ts = user_created_at or utcnow_naive()
+    a_ts = assistant_created_at or utcnow_naive()
+    if a_ts < u_ts:
+        a_ts = u_ts
+
+    user_msg = TwinMessage(
+        user_id=user_id,
+        role="user",
+        content=user_content,
+        emotion=emotion,
+        created_at=u_ts,
+    )
+    db.session.add(user_msg)
+    db.session.flush()
+
+    assistant_msg = TwinMessage(
+        user_id=user_id,
+        role="assistant",
+        content=assistant_content,
+        emotion=emotion,
+        created_at=a_ts,
+    )
+    db.session.add(assistant_msg)
+    db.session.flush()
+    return user_msg, assistant_msg
+
 
 def search_twin_memory(user_id, payload):
-    """查 twin_memory（user_id + 向量相似度）；必须带 user_id。（TWN-04）"""
+    """查 twin_memory（user_id + 向量相似度）；必须带 user_id。（TWN-04，后续版本）"""
     raise NotImplementedError("twin.search_twin_memory 待实现（TWN-04）")
 
+
 def list_proactive_messages(user_id):
-    """查 twin 主动消息（user_id + 时段）；必须带 user_id。（TWN-06）"""
+    """查 twin 主动消息（user_id + 时段）；必须带 user_id。（TWN-06，后续版本）"""
     raise NotImplementedError("twin.list_proactive_messages 待实现（TWN-06）")
 
-def add_intimacy(user_id, payload):
-    """更新 twin_profile.intimacy；必须带 user_id，只增不减。（TWN-07）"""
-    raise NotImplementedError("twin.add_intimacy 待实现（TWN-07）")
 
 def get_twin_mood(user_id):
-    """查 twin_profile.emotion/mood_today；必须带 user_id。（TWN-05）"""
+    """查 twin_profile.emotion/mood_today；必须带 user_id。（TWN-05，后续版本）"""
     raise NotImplementedError("twin.get_twin_mood 待实现（TWN-05）")

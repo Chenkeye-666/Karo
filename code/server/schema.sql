@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS timer_checkin (
 CREATE TABLE IF NOT EXISTS twin_profile (
   id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id       BIGINT UNSIGNED NOT NULL,
-  avatar_id     VARCHAR(32) NOT NULL DEFAULT 'avatar_1',
+  avatar_id     VARCHAR(32) NOT NULL DEFAULT 'a1',
   personality   JSON NULL,
   catchphrases  JSON NULL,
   weakness      JSON NULL,

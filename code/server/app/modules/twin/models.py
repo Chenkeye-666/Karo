@@ -1,9 +1,52 @@
-"""twin 计划数据表（框架不建表：本文件当前没有 Model 类，db.create_all() 也不会建表）。
+"""twin 数据模型：严格对齐 server/schema.sql（MySQL 8 / SQLite 双兼容）。"""
 
-团队实现时：按下面的字段要点写 db.Model，并启用 app/__init__.py 中被注释掉的建表代码。
-"""
+from datetime import datetime, timezone
 
-# 计划表（规格书 §3 + PRD 数据模型）：
-# - twin_profile：id、user_id(唯一 FK)、avatar_id、personality/catchphrases/weakness(JSON)、emotion、intimacy、mood_today、created_at/updated_at
-# - twin_message：id、user_id(索引)、role(user/assistant)、content、emotion、created_at
-# - twin_memory：id、user_id(索引)、content、embedding_id、importance、created_at
+from sqlalchemy.dialects import mysql
+
+from app.common.response import iso_utc
+from app.extensions import db
+
+BIGINT_ID = mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite")
+
+
+def utcnow_naive():
+    """返回 UTC naive datetime，对应 schema.sql 的 DATETIME(3) 约定。"""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class TwinProfile(db.Model):
+    __tablename__ = "twin_profile"
+    __table_args__ = (db.UniqueConstraint("user_id", name="uk_twin_user"),)
+
+    id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
+    user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
+    avatar_id = db.Column(db.String(32), nullable=False, default="a1")
+    personality = db.Column(db.JSON, nullable=True)
+    catchphrases = db.Column(db.JSON, nullable=True)
+    weakness = db.Column(db.JSON, nullable=True)
+    emotion = db.Column(db.String(16), nullable=False, default="calm")
+    intimacy = db.Column(db.Integer, nullable=False, default=0)
+    mood_today = db.Column(db.String(16), nullable=False, default="")
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive, onupdate=utcnow_naive)
+
+
+class TwinMessage(db.Model):
+    __tablename__ = "twin_message"
+    __table_args__ = (db.Index("idx_msg_user_time", "user_id", "created_at"),)
+
+    id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
+    user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
+    role = db.Column(db.String(16), nullable=False)
+    content = db.Column(db.Text, nullable=False)
+    emotion = db.Column(db.String(16), nullable=False, default="")
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "role": self.role,
+            "content": self.content,
+            "created_at": iso_utc(self.created_at),
+        }
