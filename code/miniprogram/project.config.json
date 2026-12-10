@@ -17,6 +17,10 @@
         "value": "tests"
       },
       {
+        "type": "folder",
+        "value": "tools"
+      },
+      {
         "type": "suffix",
         "value": ".md"
       }

@@ -13,7 +13,8 @@ test('小程序服务层与真实账号、计时路由联调', { timeout: 45000 
   const bootstrap = [
     'from app import create_app', 'from app.config import TestingConfig',
     'from werkzeug.serving import make_server',
-    "s = make_server('127.0.0.1', 0, create_app(TestingConfig))",
+    "import sys; sys.path.insert(0, '../miniprogram/tools')", 'from wechat_gateway import with_wechat_methods',
+    "s = make_server('127.0.0.1', 0, with_wechat_methods(create_app(TestingConfig)))",
     'print(s.server_port, flush=True)', 's.serve_forever()'
   ].join('\n')
   const server = spawn(process.env.KARO_PYTHON || 'python', ['-c', bootstrap], {
@@ -29,6 +30,7 @@ test('小程序服务层与真实账号、计时路由联调', { timeout: 45000 
   global.wx = { getStorageSync: () => token, removeStorageSync: () => { token = '' }, reLaunch() {},
     async request(opts) {
       try {
+        assert.notEqual(opts.method, 'PATCH')
         const url = new URL(opts.url)
         const init = { method: opts.method, headers: { ...opts.header, 'Content-Type': 'application/json' } }
         if (opts.method === 'GET') Object.entries(opts.data || {}).forEach(([k, v]) => url.searchParams.set(k, v))

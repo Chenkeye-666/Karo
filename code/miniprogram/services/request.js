@@ -31,6 +31,10 @@ function networkError() { return new Error('连接失败，请检查网络后重
 
 function request(method, path, data) {
   const opts = options(path)
+  if (method === 'PATCH') {
+    opts.header['X-HTTP-Method-Override'] = 'PATCH'
+    method = 'POST'
+  }
   return new Promise((resolve, reject) => {
     wx.request({ ...opts, method, data, success(res) {
       try { resolve(unpack(res, opts)) } catch (e) { reject(e) }
