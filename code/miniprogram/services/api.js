@@ -30,7 +30,7 @@ const PATHS = {
     profile: { method: 'GET', path: '/twin/profile', status: '待实现' },
     messages: { method: 'GET', path: '/twin/messages', status: '待实现' },
     messageSend: { method: 'POST', path: '/twin/messages', status: '待实现' },
-    memorySearch: { method: 'POST', path: '/twin/memory/search', status: '待实现' },
+    memorySearch: { method: 'POST', path: '/twin/memory/search', status: '后续' },
     proactive: { method: 'GET', path: '/twin/proactive', status: '后续' },
     intimacy: { method: 'POST', path: '/twin/intimacy', status: '待实现' },
     mood: { method: 'GET', path: '/twin/mood', status: '后续' }
@@ -38,13 +38,13 @@ const PATHS = {
   brain: {
     fileUpload: { method: 'POST', path: '/brain/files', status: '待实现' },
     fileList: { method: 'GET', path: '/brain/files', status: '待实现' },
-    fileDetail: { method: 'GET', path: '/brain/files/{id}', status: '后续' },
+    fileDetail: { method: 'GET', path: '/brain/files/{id}', status: '待实现' },
     noteCreate: { method: 'POST', path: '/brain/notes', status: '待实现' },
     noteDetail: { method: 'GET', path: '/brain/notes/{id}', status: '待实现' },
     noteUpdate: { method: 'PATCH', path: '/brain/notes/{id}', status: '后续' },
-    diaryCreate: { method: 'POST', path: '/brain/diaries', status: '后续' },
-    diaryList: { method: 'GET', path: '/brain/diaries', status: '后续' },
-    chat: { method: 'POST', path: '/brain/chat', status: '待实现' }
+    diaryCreate: { method: 'POST', path: '/brain/diaries', status: '待实现' },
+    diaryList: { method: 'GET', path: '/brain/diaries', status: '待实现' },
+    chat: { method: 'POST', path: '/brain/chat', status: '后续' }
   },
   solve: {
     ocr: { method: 'POST', path: '/solve/ocr', status: '待实现' },
@@ -62,10 +62,10 @@ const PATHS = {
     room: { method: 'GET', path: '/palace/room', status: '待实现' },
     itemCreate: { method: 'POST', path: '/palace/items', status: '待实现' },
     itemUpdate: { method: 'PATCH', path: '/palace/items/{id}', status: '待实现' },
-    itemDelete: { method: 'DELETE', path: '/palace/items/{id}', status: '后续' },
+    itemDelete: { method: 'DELETE', path: '/palace/items/{id}', status: '待实现' },
     itemLink: { method: 'POST', path: '/palace/items/{id}/link', status: '待实现' },
     itemReview: { method: 'POST', path: '/palace/items/{id}/review', status: '待实现' },
-    itemList: { method: 'GET', path: '/palace/items', status: '后续' },
+    itemList: { method: 'GET', path: '/palace/items', status: '待实现' },
     rewards: { method: 'GET', path: '/palace/rewards', status: '后续' },
     themeUpdate: { method: 'PATCH', path: '/palace/room', status: '后续' }
   }

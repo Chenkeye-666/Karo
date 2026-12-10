@@ -1,32 +1,21 @@
-# miniprogram — 小程序（5 Tab + 7 页）
+# Karo 微信小程序
 
-统一协作分支：`frontend`（由前端师兄负责全部 7 页与公共请求层）。
+在微信开发者工具导入本目录，应用入口是 `app.js`。项目使用原生 JS、WXML、WXSS，无运行时 npm 依赖。五个文字 Tab 分别为学伴、大脑、解题、宫殿、我的。专注时钟可从学伴或我的进入。
 
-## 页面与后端模块映射
+| 排期 | 页面与操作 | 后端基线 bcac3e4 |
+|---|---|---|
+| W1–W2 账号 | 验证码登录、设备标识、五项资料编辑、25 题问卷与重测、五类标签、隐私开关、登录设备列表 | 8 个端点已实现 |
+| W1–W2 计时 | 番茄、倒计时、正计时、标签、暂停恢复、结算、连签、历史、周/月统计。进行中切出超过 30 秒上报一次 | 8 个端点已实现，中断上报为 501 |
+| W3 学伴 | 三种形象选择、亲密度、流式对话、按日期分组和向前翻页 | 5 个端点待联调 |
+| W3 解题 | 拍照/相册 OCR、校对或手输、分步生成、读取结果、错题收录/筛选/重做/错因/掌握/删除 | 7 个端点待联调 |
+| W4 大脑与宫殿 | 资料上传与搜索、切片详情、笔记、日记、房间格子、物品摆放/移动/改名、从文件/笔记/错题绑定物品和复习 | 14 个端点待联调 |
 
-5 个 Tab 为文字 Tab、不配图标（见 `app.json`）：
+安装后端依赖后，在仓库根目录运行 `python code/miniprogram/tools/wechat_gateway.py` 启动带微信方法适配的 Flask 应用。原生客户端把 PATCH 作为 POST 并带覆盖头发送，四类白名单路径由入口转回 PATCH，复用原鉴权与校验。生产 WSGI 可用该模块的 create_app 工厂，或由网关实现同等白名单规则。
 
-| 页面 | 目录 | 对应后端模块 | 状态 |
-|---|---|---|---|
-| 登录（非 Tab） | `pages/login` | `account`（B） | 已实现基础页：手机号+验证码倒计时 |
-| 我的（Tab） | `pages/me` | `account`（B） | 已实现基础页：资料/画像/隐私，待补问卷与设备 |
-| 计时（非 Tab） | `pages/timer` | `timer`（C） | 已实现基础页：开始/暂停/完成/统计/连签 |
-| 学伴（Tab） | `pages/twin` | `twin`（B） | 骨架：静态 UI + PATHS 接口清单 |
-| 解题（Tab） | `pages/solve` | `solve`（C） | 骨架：静态 UI + PATHS 接口清单 |
-| 大脑（Tab） | `pages/brain` | `brain`（B） | 骨架：静态 UI + PATHS 接口清单 |
-| 宫殿（Tab） | `pages/palace` | `palace`（C） | 骨架：静态 UI + PATHS 接口清单 |
+本地后端默认地址为 `http://127.0.0.1:5000/api/v1`，可在 `app.js` 配置。模拟器本地联调使用开发者工具的「不校验合法域名」选项；真机调试填写手机可访问的主机地址，体验版使用已配置的 HTTPS 合法域名与团队 AppID。当前项目配置使用 `touristappid`。
 
-## 工程与接口约定
+**接口交接**见[前端联调.md](./前端联调.md)。方法和路径沿用[团队契约](../contracts/api.md)。所有模块从 `services/api.js` 的 `PATHS` 取路径，普通 JSON、上传和分片通过 `services/request.js` 传输。尚未实现的路由会在页面显示接入提示，保留可重试的输入。
 
-1. **接口文件按模块组织**：`services/api.js` 保留 `PATHS` 点表与既有 W1 封装；后续新增接口建议按模块拆分 `services/{account,timer,twin,brain,solve,palace}.js`。
-2. **公共请求层**：在 `services/request.js` 统一封装流式（`enableChunked` + UTF-8 分片解码）与文件上传（`wx.uploadFile`，自动携带 `X-Client-Timezone` 与 `Authorization`）公共方法。
-3. **接口路径**：统一从 `services/api.js` 的 `PATHS` 取，不手写 URL。
+**验证**在仓库根目录运行 `node --test code/miniprogram/tests/*.test.js`（Node 22+）。真实接口测试会在随机本地端口启动仓库 Flask 应用，使用内存 SQLite。先安装 `code/server/requirements.txt`，或把 `KARO_PYTHON` 指向已装依赖的解释器。测试和说明文件排除在小程序包之外。
 
-## 每周任务
-
-- **W1 补齐**：跑通 `login`（接 `ACC-01`）与 `timer`（接 `TMR-01/02/04/07/08`）。
-- **W2**：完成 `me`（资料/25 题问卷/隐私/设备）、封装 `request.js` 流式与上传底座；完成 `timer` 中断上报与月统计。
-- **W3**：完成 `twin`（形象/流式对话/亲密度/历史）与 `solve`（拍照 OCR、手输、流式分步解题、错题本）。
-- **W4**：完成 `brain`（文件/笔记/日记）与 `palace`（网格/摆放/链接/复习），完成体验版全链路联调与打包。
-
-调试：微信开发者工具导入 `miniprogram/`（无 npm）；登录先调 `POST /account/otp/send`，dev 模式接口直接回 `dev_code`；接口路径统一从 `services/api.js` 的 `PATHS` 取，不手写 URL。
+设计采用 Figma S01 色板，并适配 M10/M12/M13/M14/M18、记忆宫殿和解题分步流程。学伴和宫殿插图来自设计稿。页面内的统计、解答和历史都由接口返回。

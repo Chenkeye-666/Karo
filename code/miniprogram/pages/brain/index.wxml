@@ -1,16 +1,21 @@
 <view class="page">
-  <view class="card hero">
-    <view class="title">{{title}}</view>
-    <view class="muted">{{subtitle}}</view>
-  </view>
-
-  <view class="card">
-    <view class="empty">{{emptyText}}</view>
-    <button class="btn-primary" bindtap="onPrimaryTap">{{actionText}}</button>
-  </view>
-
-  <view class="card">
-    <view class="section-title">待接接口（骨架 501）</view>
-    <view class="endpoint muted" wx:for="{{apiList}}" wx:key="path">{{item.method}} {{item.path}}</view>
-  </view>
+  <view class="header"><view class="title">学习大脑</view></view>
+  <view class="chips"><view wx:for="{{sections}}" wx:key="key" class="chip {{tab === item.key ? 'selected' : ''}}" data-tab="{{item.key}}" bindtap="tab">{{item.label}}</view></view>
+  <view class="notice" wx:if="{{error}}">{{error}}</view>
+  <block wx:if="{{tab === 'files'}}">
+    <view wx:if="{{file}}" class="card spaced"><view class="section-title">{{file.title}}</view><view>{{file.summary}}</view><view wx:for="{{file.chunks}}" wx:key="seq" class="hint">{{item.content}}</view>
+      <button class="btn-primary spaced" data-type="file" bindtap="link">绑定到记忆宫殿</button><button class="btn-ghost spaced" bindtap="closeFile">返回资料</button></view>
+    <block wx:else><view class="card spaced"><input class="field-input" maxlength="64" value="{{keyword}}" data-key="keyword" bindinput="input" bindconfirm="list" placeholder="搜索资料名称"/>
+      <input class="field-input spaced" maxlength="32" value="{{subject}}" data-key="subject" bindinput="input" placeholder="科目标签（可选）"/>
+      <view class="row"><picker range="{{typeLabels}}" bindchange="typeChange">{{typeLabels[type]}} ›</picker><text class="link" bindtap="list">搜索</text></view>
+      <button class="btn-primary spaced" disabled="{{busy}}" bindtap="upload">上传资料</button><view class="hint">支持 PDF、图片、Word 和 TXT，单个文件最多 20 MB。</view></view>
+      <view class="card"><view class="section-title">我的资料</view><view wx:for="{{files}}" wx:key="id" class="row" data-id="{{item.id}}" bindtap="fileDetail">{{item.title}} <text class="muted">{{item.statusLabel}} ›</text></view><view class="muted" wx:if="{{loaded && !files.length}}">没有符合条件的资料</view><text class="link" wx:if="{{more}}" data-more="{{true}}" bindtap="list">加载更多</text></view>
+    </block>
+  </block>
+  <block wx:elif="{{tab === 'notes'}}"><view class="card spaced"><view class="section-title">写笔记</view><input class="field-input" maxlength="128" value="{{title}}" data-key="title" bindinput="input" placeholder="笔记标题"/><textarea class="spaced" maxlength="20000" value="{{markdown}}" data-key="markdown" bindinput="input" placeholder="用 Markdown 记录思路…"/><button class="btn-primary spaced" disabled="{{busy || !title || !markdown}}" bindtap="saveNote">保存笔记</button></view>
+    <view wx:if="{{note}}" class="card"><view class="section-title">{{note.title}}</view><text selectable>{{note.content_md}}</text><button class="btn-ghost spaced" bindtap="readNote">读取已保存版本</button><button class="btn-ghost spaced" data-type="note" bindtap="link">绑定到记忆宫殿</button></view>
+  </block>
+  <block wx:else><view class="card spaced"><view class="section-title">学习日记</view><picker mode="date" value="{{date}}" data-key="date" bindchange="input">{{date}} ›</picker><input class="field-input spaced" maxlength="16" value="{{mood}}" data-key="mood" bindinput="input" placeholder="今天的心情（可选）"/><textarea class="spaced" maxlength="2000" value="{{content}}" data-key="content" bindinput="input" placeholder="今天学到了什么？"/><button class="btn-primary spaced" disabled="{{busy || !content}}" bindtap="saveDiary">保存日记</button></view>
+    <view class="card"><view class="between"><view class="section-title">日记时间线</view><text class="link" bindtap="list">刷新</text></view><view wx:for="{{diaries}}" wx:key="id" class="spaced"><view class="accent">{{item.entry_date}} · {{item.mood}}</view><text selectable>{{item.content}}</text></view><text wx:if="{{loaded && !diaries.length}}" class="muted">还没有日记</text><text class="link" wx:if="{{more}}" data-more="{{true}}" bindtap="list">加载更多</text></view>
+  </block>
 </view>

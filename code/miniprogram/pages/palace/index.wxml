@@ -1,16 +1,19 @@
 <view class="page">
-  <view class="card hero">
-    <view class="title">{{title}}</view>
-    <view class="muted">{{subtitle}}</view>
-  </view>
-
-  <view class="card">
-    <view class="empty">{{emptyText}}</view>
-    <button class="btn-primary" bindtap="onPrimaryTap">{{actionText}}</button>
-  </view>
-
-  <view class="card">
-    <view class="section-title">待接接口（骨架 501）</view>
-    <view class="endpoint muted" wx:for="{{apiList}}" wx:key="path">{{item.method}} {{item.path}}</view>
-  </view>
+  <view class="room-hero"><image src="/assets/palace.png" mode="aspectFill"/><view class="room-title"><view class="title">记忆宫殿</view><view>图书馆</view></view></view>
+  <view class="card" wx:if="{{pending}}"><view class="section-title">待绑定 · {{pending.title}}</view><view class="muted">选择房间中的物品，然后确认绑定。</view><text class="link" bindtap="cancelLink">取消绑定</text></view>
+  <view wx:if="{{error}}" class="notice">{{error}} <text bindtap="load" class="link">重新读取房间</text></view>
+  <block wx:if="{{room}}"><view class="card"><view class="between"><view class="section-title">房间布局</view><text class="muted">{{items.length}} / 20 件</text></view><view class="hint">{{moving ? '点一个空格作为新位置' : '点空格摆放物品，点物品管理或复习。'}}</view>
+    <view class="grid" style="grid-template-columns:repeat({{room.grid_w}}, 1fr)"><view wx:for="{{cells}}" wx:key="index" class="cell {{item.item ? 'filled' : ''}} {{selected.index === item.index ? 'active' : ''}}" data-index="{{item.index}}" bindtap="choose">{{item.label}}</view></view></view>
+    <view class="card" wx:if="{{selected && !selected.item}}"><view class="section-title">摆放物品</view><picker range="{{typeLabels}}" bindchange="typeChange"><view class="row">物品类型 <text>{{typeLabels[type]}} ›</text></view></picker><button class="btn-primary spaced" disabled="{{busy || items.length >= 20}}" bindtap="place">放在这里</button></view>
+    <view class="card" wx:if="{{selected.item}}"><view class="section-title">{{selected.item.name || '房间物品'}}</view>
+      <input class="field-input" maxlength="64" value="{{name}}" bindinput="input" placeholder="物品名称"/>
+      <view class="row"><text class="link" bindtap="rename">保存名称</text><text class="link" bindtap="move">{{moving ? '取消移动' : '移动位置'}}</text></view>
+      <button wx:if="{{pending}}" class="btn-primary spaced" disabled="{{busy}}" bindtap="bindSource">绑定「{{pending.title}}」</button>
+      <button wx:if="{{selected.item.link_id}}" class="btn-ghost spaced" disabled="{{busy}}" bindtap="review">打开复习</button>
+      <view wx:else class="hint">在大脑资料、笔记或错题本中选择「绑定到记忆宫殿」。</view>
+      <view wx:if="{{review}}" class="spaced"><text class="accent">{{review.title}}</text><view selectable>{{review.content}}</view><view class="muted">已复习 {{review.review_count}} 次</view></view>
+      <button wx:if="{{!selected.item.is_reward}}" class="btn-ghost spaced" disabled="{{busy}}" bindtap="remove">移除物品</button>
+    </view>
+    <view class="card"><view class="between"><view class="section-title">物品清单</view><text class="link" bindtap="refreshItems">刷新</text></view><view wx:for="{{items}}" wx:key="id" class="row" data-index="{{item.grid_y * room.grid_w + item.grid_x}}" bindtap="choose">{{item.name || '物品'}}<text class="muted">复习 {{item.review_count}} 次 ›</text></view></view>
+  </block>
 </view>
