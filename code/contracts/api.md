@@ -1,10 +1,16 @@
 # Karo API 契约（/api/v1 · 唯一真源 · 53 端点）
 
-> 当前全部返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（8 端点）、`timer`（9 端点）、`twin`（5 端点，3 后续）与 `brain`（7 端点，2 后续）共 29 个端点已实现，其余返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
-- 必带 `X-Client-Timezone`（缺失/非法 400）；成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login 外均需 `Authorization: Bearer`。
+- 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login 外均需 `Authorization: Bearer`。
 - userId 只从 JWT 取；资源越权或不存在 404；标「后续」的接口本期不实现。
+- **微信 PATCH 转发适配**：小程序端对 `PATCH` 接口发同路径 `POST` + `X-HTTP-Method-Override: PATCH`，后端 Flask WSGI 白名单中间件自动改写为 `PATCH`（覆盖 `/account/me`、`/timer/sessions/{id}`、`/solve/wrongs/{id}`、`/palace/items/{id}` 等）；原生 `PATCH` 照常可用。
+- **统一 NDJSON 流式约定**（`POST /twin/messages`、`POST /solve/sessions` 共用 `app/common/streaming.py`）：
+  - 请求头带 `Content-Type: application/json`、`Accept: application/x-ndjson`；
+  - 成功响应头：`Content-Type: application/x-ndjson; charset=utf-8`、`Cache-Control: no-cache`、`X-Accel-Buffering: no`；
+  - UTF-8 每行一条完整 JSON（`\n` 结尾）：增量发 `{"type":"delta","text":"新增文字"}`；服务端落库成功后发且仅发一次 `{"type":"done","data":{...}}`；
+  - 失败约定：首行发出前报错返回标准 HTTP 4xx/5xx + 普通错误 JSON `{error,meta}`；流开始后报错发一行 `{"error":{"code":"STREAM_INTERRUPTED","message":"生成中断，请重试"}}` 后关闭；缺少 `done` 按失败处理，服务端不落库、前端保留输入可手动重试。
 
 ## account 账号与画像（8 · B · W1-W2）
 - ★ ACC-01 POST /account/otp/send — 发送验证码（Sprint W1 / 规格书 §1 ACC-01）
@@ -71,6 +77,26 @@
 - PLS-06 GET /palace/rewards — 奖励物品列表（Sprint 后续 / 规格书 后续版本）
 - PLS-07 PATCH /palace/room — 主题切换（Sprint 后续 / 规格书 后续版本）
 
+## W3 联调协议补充（2026-12-10 三方确认）
+- **计时中断（`TMR-05`）**：`POST /timer/sessions/{id}/interrupt` 入参 `{"count": 1}`（范围 1–99，默认 1，本期固定传 1），前端节流、后端直接累加 `interrupt_count`，返回标准成功信封。
+- **学伴（`TWN-02/03/05/07/08`）**：
+  - `avatar_id` 统一 `"a1" | "a2" | "a3"`；未选形象时 `GET /twin/profile` 默认返回 `{"avatar_id": "a1", "intimacy": 0}`；
+  - `GET /twin/messages` 按 `id` 倒序返回 `{items, next_before_id}`（无历史 `items: []`，无下一页 `next_before_id: null`）；
+  - `POST /twin/messages` 流结束发 `done.data.{user_message, message}`，两条均含数值 `id`、`role`、`content`、UTC `created_at`；仅流生成完整后同一事务落双消息，断流不落库；
+  - 亲密度统一由前端在对话成功后调用 `POST /twin/intimacy` 计分，`/twin/messages` 内部不重复累加。
+- **解题（`SLV-01~05`）**：
+  - `POST /solve/ocr`（multipart `file <= 10MB`）回 `{question_text, image_url?, uncertain_segments: string[]}`（无存疑片段返回 `[]`，不用 `null`）；
+  - `POST /solve/sessions` 流结束发 `{"type":"done","data":{"session_id": <正整数>}}`，发出时同用户即可 `GET /solve/sessions/{id}`；
+  - `GET /solve/sessions/{id}` 回 `{solution_steps: string[], final_answer: string, knowledge_tags: string[], needs_review: boolean}`；
+  - `POST /solve/wrongs` 重复收录返回 `409 WRONG_DUPLICATE`；`GET /solve/wrongs` 回 `{items: [{id, question_text, subject_tag, wrong_reason, review_status}]}`；`PATCH /solve/wrongs/{id}` 状态枚举 `new / reviewed / mastered`；`DELETE /solve/wrongs/{id}` 固定返回 `{"data": {}, "meta": {...}}`（非空响应体）。
+
+- **智脑（`BRN-01/02/03/05`）**：
+  - `POST /brain/files`（multipart `file <= 20MB`，白名单 `pdf/png/jpg/jpeg/doc/docx/txt`，可选 `subject_tag`）：超限 `413 FILE_TOO_LARGE`，同用户同 hash 重复 `409 FILE_DUPLICATE`（`parse_status=failed` 允许重传重试），后台解析生成 `summary` 与 `brain_chunk`；
+  - `GET /brain/files`（`keyword/file_type/subject_tag/page`）回 `{items, total, page}`；`GET /brain/files/{id}` 回文件详情 + `chunks: [{seq, content}]`；
+  - `POST /brain/notes`（`title <= 128`、`content_md <= 20000`、`tags?: string[]`）回完整笔记；`GET /brain/notes/{id}` 仅本人可见；
+  - `POST /brain/diaries`（`entry_date`、`mood <= 16`、`content <= 2000`，同日可多篇）；`GET /brain/diaries`（`start_date/end_date/page`）按 `entry_date DESC, id DESC` 回 `{items, total, page}`；
+  - 跨模块只读归属校验：`brain/service.py` 暴露 `get_linkable_resource(user_id, resource_type, resource_id)` 返回纯 dict，供 `palace` `PLS-03/04` 调用。
+
 ## 错误码
 
 | HTTP | code | 产生层 | 说明 |
@@ -80,10 +106,15 @@
 | 401 | UNAUTHORIZED | 框架 | 未登录或 token 无效 |
 | 404 | NOT_FOUND | 业务 | 资源不存在或不属于本人 |
 | 409 | SESSION_ACTIVE / SESSION_STATE_INVALID | 业务 | 计时状态冲突 |
+| 409 | WRONG_DUPLICATE | 业务 | 题目已在错题本（重复收录） |
+| 409 | FILE_DUPLICATE | 业务 | 智脑同内容文件重复上传（hash 去重） |
+| 413 | FILE_TOO_LARGE | 业务 | 上传文件超过大小上限 |
 | 422 | VALIDATION_ERROR | 框架 | 入参校验失败 |
 | 429 | OTP_TOO_FREQUENT | 业务 | 60 秒内重复发送验证码 |
+| 429 | AI_QUOTA_EXCEEDED | 公共 AI 层 | 单用户每日 AI 调用次数超限 |
 | 429 | TOO_MANY_REQUESTS | 网关 | 全局限流（业务代码不用） |
 | 500 | INTERNAL_ERROR | 框架 | 未捕获异常 |
 | 501 | NOT_IMPLEMENTED | 框架 | 接口未实现 |
+| 200(流内) / 502 | STREAM_INTERRUPTED | 公共流层 | NDJSON 流式输出中途失败或上游中断 |
 
 规则：一个 code 只有一种含义；业务码统一 `领域_原因`（OTP_/SESSION_/…）；新增错误码先登记本表再写代码。

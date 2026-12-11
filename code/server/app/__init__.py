@@ -1,4 +1,5 @@
 import os
+import re
 from zoneinfo import ZoneInfo
 
 from flask import Flask, g, request
@@ -6,6 +7,34 @@ from flask import Flask, g, request
 from app.common.errors import ApiError, register_error_handlers
 from app.config import Config
 from app.extensions import db
+
+# 微信小程序真机/旧基础库不支持 PATCH：白名单内允许 POST + X-HTTP-Method-Override: PATCH 转发
+_WECHAT_PATCH_PATHS = re.compile(
+    r"^/api/v1/(?:"
+    r"account/me"
+    r"|timer/sessions/[1-9][0-9]*"
+    r"|solve/wrongs/[1-9][0-9]*"
+    r"|palace/items/[1-9][0-9]*"
+    r"|palace/room"
+    r"|brain/notes/[1-9][0-9]*"
+    r")$"
+)
+
+
+def _with_wechat_patch_override(wsgi_app):
+    """WSGI 中间件：将白名单路径的 POST + X-HTTP-Method-Override: PATCH 改写为 PATCH。"""
+
+    def dispatch(environ, start_response):
+        override = (environ.get("HTTP_X_HTTP_METHOD_OVERRIDE") or "").strip().upper()
+        if (
+            environ.get("REQUEST_METHOD") == "POST"
+            and override == "PATCH"
+            and _WECHAT_PATCH_PATHS.fullmatch(environ.get("PATH_INFO", ""))
+        ):
+            environ = dict(environ, REQUEST_METHOD="PATCH")
+        return wsgi_app(environ, start_response)
+
+    return dispatch
 
 
 def create_app(config_object=Config):
@@ -44,4 +73,6 @@ def create_app(config_object=Config):
     if app.config.get("CREATE_ALL", True):
         with app.app_context():
             db.create_all()
+
+    app.wsgi_app = _with_wechat_patch_override(app.wsgi_app)
     return app
