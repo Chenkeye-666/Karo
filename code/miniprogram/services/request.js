@@ -62,41 +62,54 @@ function decode(bytes) {
 
 function stream(path, data, onDelta) {
   const opts = options(path)
+  opts.header['Content-Type'] = 'application/json'
   opts.header.Accept = 'application/x-ndjson'
   let task, pending = [], result, finished = false, received = false, parseError, errorBody
+  // 首行前错误可能是带缩进的普通 JSON，保留有限的原始字节以便按 HTTP 状态解析。
+  const prefix = []
   function record() {
     const line = decode(pending).trim()
     pending = []
     if (!line) return
     const event = JSON.parse(line)
+    if (finished || errorBody) throw new Error('流结束后收到额外数据')
     if (event.error) { errorBody = event; return }
-    if (finished) throw new Error('流结束后收到额外数据')
     if (event.type === 'delta' && typeof event.text === 'string') onDelta(event.text)
-    else if (event.type === 'done' && event.data) { result = event.data; finished = true }
+    else if (event.type === 'done' && event.data && typeof event.data === 'object' && !Array.isArray(event.data)) { result = event.data; finished = true }
     else throw new Error('无法识别流式响应')
   }
   function consume(buffer) {
     for (const byte of new Uint8Array(buffer)) {
-      if (byte === 10) record()
-      else pending.push(byte)
+      if (prefix.length < 16384 && !finished) prefix.push(byte)
+      if (parseError) continue
+      if (byte === 10) {
+        try { record() } catch (e) { parseError = e }
+      } else pending.push(byte)
     }
   }
   const promise = new Promise((resolve, reject) => {
-    task = wx.request({ ...opts, method: 'POST', data, enableChunked: true, responseType: 'arraybuffer', timeout: 90000,
+    task = wx.request({ ...opts, method: 'POST', data, dataType: 'text', enableChunked: true, responseType: 'arraybuffer', timeout: 90000,
       success(res) {
         try {
           if (!received && res.data instanceof ArrayBuffer) consume(res.data)
           if (pending.length) record()
         } catch (e) { parseError = e }
         try {
-          if (res.statusCode < 200 || res.statusCode >= 300) unpack({ ...res, data: errorBody || res.data }, opts)
-          if (errorBody) throw new Error(errorBody.error.message || '生成中断')
-          if (parseError || !finished) throw parseError || new Error('回复中断，请重试')
+          if (res.statusCode < 200 || res.statusCode >= 300) {
+            let body = errorBody || res.data
+            if (!errorBody && prefix.length) {
+              try { body = JSON.parse(decode(prefix)) } catch (err) { /* 仍保留 HTTP 状态 */ }
+            }
+            unpack({ ...res, data: body }, opts)
+          }
+          if (errorBody) throw Object.assign(new Error(errorBody.error.message || '生成中断，请重试'), { code: errorBody.error.code })
+          if (parseError || !finished) {
+            throw Object.assign(new Error('回复中断，请重试'), { code: 'STREAM_INTERRUPTED' })
+          }
           resolve(result)
         } catch (e) { reject(e) }
       }, fail: () => reject(networkError()) })
     if (task.onChunkReceived) task.onChunkReceived(({ data: chunk }) => {
-      if (parseError) return
       received = true
       try { consume(chunk) } catch (e) { parseError = e }
     })

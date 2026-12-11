@@ -1,5 +1,5 @@
 const api = require('../../services/api')
-const { formatDuration, formatClock } = require('../../utils/format')
+const { formatDuration, formatClock, localDate } = require('../../utils/format')
 const modes = [{ key: 'pomodoro', label: '番茄钟' }, { key: 'countdown', label: '倒计时' }, { key: 'focus', label: '正计时' }]
 const subjects = ['未分类', '高数', '英语', '编程', '其他']
 
@@ -14,36 +14,59 @@ Page({
   onLoad() { this.setData({ month: localMonth() }) },
   onShow() {
     if (!wx.getStorageSync('token')) return wx.reLaunch({ url: '/pages/login/index' })
+    if (this.visible) return
     this.visible = true
-    this.resume()
+    return this.resume()
   },
   onHide() {
+    if (!this.visible) return
     this.visible = false
     const session = this.data.session
     this.away = session && session.status === 'ongoing' ? { id: session.id, at: Date.now() } : null
     clearInterval(this.ticker)
   },
-  onUnload() { this.visible = false; clearInterval(this.ticker) },
+  onUnload() { this.visible = false; this.closed = true; clearInterval(this.ticker) },
   async resume() {
+    if (this.resuming) {
+      if (this.away) this.away.back = Date.now()
+      return
+    }
+    this.resuming = true
+    // 以实际回到前台的时刻计算，网络延迟不算离开时长。
     const away = this.away
+    const interrupted = away && (away.back || Date.now()) - away.at > 30000
     this.away = null
     this.setData({ ready: false })
     try {
       const { session } = await api.getActiveSession()
+      if (this.closed) return
       this.adopt(session)
       this.setData({ ready: true, error: '' })
-      if (away && session && session.status === 'ongoing' && session.id === away.id && Date.now() - away.at > 30000) {
-        await api.reportInterrupt(session.id)
+      if (interrupted && session && session.status === 'ongoing' && session.id === away.id) {
+        // 每次离开只消费一次，后端直接累加，失败也不能自动重放。
+        try {
+          const reported = await api.reportInterrupt(session.id)
+          if (!this.closed && this.data.session && this.data.session.id === session.id) {
+            this.setData({ 'session.interrupt_count': reported.session.interrupt_count })
+          }
+        } catch (err) {
+          if (!this.closed) this.setData({ error: '中断记录未同步，计时继续。' })
+        }
       }
-    } catch (err) { this.setData({ error: err.code === 'NOT_IMPLEMENTED' ? '中断上报尚未开通，专注计时继续。' : err.message }) }
-    this.loadStats()
+    } catch (err) {
+      if (!this.closed) this.setData({ error: err.message })
+    } finally {
+      this.resuming = false
+    }
+    if (this.visible && this.away) return this.resume()
+    if (!this.closed) this.loadStats()
   },
   async loadStats() {
     this.loadMonth()
     try {
       const [stats, history] = await Promise.all([api.getStats('today'), api.listSessions()])
       this.setData({ stats, today: formatDuration(stats.today_duration_sec), week: formatDuration(stats.week_duration_sec),
-        history: history.items.map(s => ({ ...s, duration: formatDuration(s.duration_sec), date: s.start_at.slice(0, 10) })) })
+        history: history.items.map(s => ({ ...s, duration: formatDuration(s.duration_sec), date: localDate(s.start_at) })) })
     } catch (err) { this.setData({ error: err.message }) }
   },
   async loadMonth() {

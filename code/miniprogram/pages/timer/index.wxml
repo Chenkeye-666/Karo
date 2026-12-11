@@ -5,6 +5,7 @@
   <view class="card">
     <picker disabled="{{session || busy}}" range="{{subjects}}" bindchange="subjectChange"><view class="row">专注标签 <text class="accent">{{subject}} ›</text></view></picker>
     <block wx:if="{{!session && mode !== 'focus'}}"><view class="row">目标时长 <text>{{minutes}} 分钟</text></view><slider min="5" max="120" step="1" value="{{minutes}}" activeColor="#aaa4f4" backgroundColor="#354059" bindchange="minutesChange"/></block>
+    <view class="hint" wx:if="{{session && session.interrupt_count}}">本次中断 {{session.interrupt_count}} 次</view>
     <view class="hint" wx:if="{{rest}}">已连续专注两小时，可以休息一下。</view>
   </view>
   <view wx:if="{{error}}" class="notice">{{error}} <text wx:if="{{!ready}}" class="link" bindtap="resume">重试</text></view>
@@ -14,6 +15,6 @@
   <view class="card spaced"><picker mode="date" fields="month" value="{{month}}" bindchange="monthChange"><view class="between"><text class="section-title">月度统计</text><text class="accent">{{month}} ›</text></view></picker>
     <view wx:if="{{monthly}}" class="muted">{{monthDuration}} · 完成 {{monthly.session_count}} 次 · 有效 {{monthly.valid_session_count}} 次 · 签到 {{monthly.month_checkin_days}} 天</view>
     <view wx:if="{{monthError}}" class="notice" bindtap="loadMonth">{{monthError}} · 重试</view></view>
-  <view class="card"><view class="section-title">最近专注</view><view class="row" wx:for="{{history}}" wx:key="id"><text>{{item.subject_tag}} · {{item.status === 'completed' ? '完成' : '放弃'}}</text><text class="muted">{{item.date}} · {{item.duration}}</text></view><view class="hint" wx:if="{{!history.length}}">还没有专注记录</view></view>
+  <view class="card"><view class="section-title">最近专注</view><view class="row" wx:for="{{history}}" wx:key="id"><text>{{item.subject_tag}} · {{item.status === 'completed' ? '完成' : '放弃'}}</text><text class="muted">{{item.date}} · {{item.duration}}{{item.interrupt_count ? ' · 中断 ' + item.interrupt_count + ' 次' : ''}}</text></view><view class="hint" wx:if="{{!history.length}}">还没有专注记录</view></view>
   <button class="btn-ghost" bindtap="companion">回到学伴</button>
 </view>

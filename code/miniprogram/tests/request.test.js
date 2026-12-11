@@ -44,3 +44,22 @@ test('上传保留 multipart 边界、时区、鉴权，解析微信返回的字
   } }
   assert.equal((await upload('/solve/ocr', 'tmp.png', {})).question_text, '题干')
 })
+
+test('错误帧保留业务码，缺失或重复 done 均不能提交', async () => {
+  const done = '{"type":"done","data":{"session_id":12}}\n'
+  const part = '{"type":"delta","text":"解题中"}\n'
+  for (const body of [part, done + done, done + part, part + '{"error":{"code":"STREAM_INTERRUPTED","message":"中断"}}\n']) {
+    transport(200, body, 512)
+    await assert.rejects(stream('/test', {}, () => {}).promise, { code: 'STREAM_INTERRUPTED' })
+  }
+  transport(429, JSON.stringify({ error: { code: 'AI_QUOTA_EXCEEDED', message: '超过限额' } }, null, 2))
+  await assert.rejects(stream('/test', {}, () => {}).promise, { status: 429, code: 'AI_QUOTA_EXCEEDED' })
+})
+
+test('不支持分片回调时仍读取完整响应', async () => {
+  global.wx = { getStorageSync: () => 'test', request(opts) {
+    opts.success({ statusCode: 200, data: new TextEncoder().encode('{"type":"done","data":{"session_id":12}}').buffer })
+    return {}
+  } }
+  assert.equal((await stream('/test', {}, () => {}).promise).session_id, 12)
+})

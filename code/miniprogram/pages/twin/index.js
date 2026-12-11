@@ -1,9 +1,17 @@
 const twin = require('../../services/twin')
+const { localDate } = require('../../utils/format')
+
+function isMessage(m, role) {
+  return m && Number.isInteger(m.id) && m.id > 0 && m.role === role &&
+    typeof m.content === 'string' && m.content.trim() &&
+    /Z$/.test(m.created_at) && Number.isFinite(Date.parse(m.created_at))
+}
+
 const avatars = [{ id: 'a1', label: '星空学者' }, { id: 'a2', label: '海边同桌' }, { id: 'a3', label: '森林伙伴' }]
 function timeline(items) {
   let previous = ''
   return items.map(m => {
-    const date = (m.created_at || '').slice(0, 10)
+    const date = localDate(m.created_at)
     const label = date !== previous ? date : ''
     previous = date
     return { ...m, dateLabel: label }
@@ -15,19 +23,30 @@ Page({
     messages: [], next: null, draft: '', partial: '', sending: false, loading: false, error: '', profileError: '', historyError: '' },
   onLoad() {
     if (!wx.getStorageSync('token')) return wx.reLaunch({ url: '/pages/login/index' })
-    this.profile()
     this.history()
+  },
+  onShow() {
+    if (wx.getStorageSync('token')) this.profile()
   },
   onUnload() { this.closed = true; if (this.task) this.task.abort() },
   async profile() {
-    try { const p = await twin.profile(); this.setData({ avatar: p.avatar_id, intimacy: p.intimacy, profileError: '' }) }
-    catch (e) { this.setData({ profileError: e.message }) }
+    if (this.data.configuring || this.data.sending) return
+    const version = this.version = (this.version || 0) + 1
+    try {
+      const p = await twin.profile()
+      if (version === this.version && !this.closed) this.showProfile(p)
+    } catch (e) { if (version === this.version && !this.closed) this.setData({ profileError: e.message }) }
+  },
+  showProfile(p) {
+    this.setData({ avatar: p.avatar_id, label: p.avatar_label || '', intimacy: p.intimacy,
+      level: p.level_title || '', greeting: (p.catchphrases || [])[0] || '', profileError: '' })
   },
   async choose(e) {
-    if (this.data.configuring) return
+    if (this.data.configuring || this.data.sending) return
+    this.version = (this.version || 0) + 1
     const id = e.currentTarget.dataset.id
     this.setData({ configuring: true })
-    try { await twin.configure(id); this.setData({ avatar: id, profileError: '' }); await this.profile() }
+    try { this.showProfile(await twin.configure(id)) }
     catch (e) { this.setData({ profileError: e.message }) }
     finally { this.setData({ configuring: false }) }
   },
@@ -39,16 +58,17 @@ Page({
     try {
       const page = await twin.history(cursor)
       const list = page.items.slice().reverse().concat(cursor ? this.data.messages : [])
-      this.setData({ messages: timeline(list), next: page.next_before_id || null })
+      this.setData({ messages: timeline(list), next: page.next_before_id || null, error: '' })
     } catch (err) { this.setData({ historyError: err.message }) }
     finally { this.setData({ loading: false }) }
   },
   input(e) { this.setData({ draft: e.detail.value }) },
-  preset(e) { this.setData({ draft: e.currentTarget.dataset.text }) },
+  preset(e) { if (!this.data.sending) this.setData({ draft: e.currentTarget.dataset.text }) },
   timer() { wx.navigateTo({ url: '/pages/timer/index' }) },
   async send() {
     const content = this.data.draft.trim()
-    if (this.data.sending || this.data.loading || !content) return
+    if (this.data.sending || this.data.loading || this.data.configuring || !content) return
+    if (content.length > 500) return this.setData({ error: '请将消息缩短到 500 字以内' })
     this.setData({ sending: true, outgoing: content, partial: '', error: '' })
     this.task = twin.send(content, delta => {
       if (!this.closed) this.setData({ partial: this.data.partial + delta })
@@ -56,12 +76,17 @@ Page({
     try {
       const data = await this.task.promise
       if (this.closed) return
+      if (!isMessage(data.user_message, 'user') || !isMessage(data.message, 'assistant') ||
+          data.user_message.id === data.message.id) throw new Error('回复数据不完整，请刷新对话')
+      this.version = (this.version || 0) + 1
       this.setData({ messages: timeline(this.data.messages.concat([data.user_message, data.message])),
         draft: '', partial: '', outgoing: '', historyError: '' })
       try {
         const p = await twin.intimacy('chat')
-        this.setData({ intimacy: p.intimacy })
-      } catch (err) { this.setData({ profileError: err.message }) }
+        if (!this.closed) this.setData({ intimacy: p.intimacy, level: p.level_title || '' })
+      } catch (err) {
+        if (!this.closed) this.setData({ profileError: '对话已保存，亲密度同步未确认' })
+      }
     } catch (err) {
       if (!this.closed) this.setData({ error: err.message, outgoing: '', partial: '' })
     } finally {
