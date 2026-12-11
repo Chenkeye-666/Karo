@@ -221,8 +221,7 @@ def abort_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSe
         paused_sec += int((now - session.paused_at).total_seconds())
     raw = int((now - session.start_at).total_seconds()) - paused_sec
     duration_sec, cutoff = _apply_duration_cap(session.mode, raw)
-    # interrupted 只留给 TMR-05 手动中断；放弃语义由 status=ABORTED 表达，此处不设置 interrupted
-    # 不修改 interrupt_count（计数由独立 interrupt 上报接口累加）
+    # 放弃记录 interrupted（对齐规格书 TMR-02）；interrupt_count 不在这里改，由独立 interrupt 接口累加
 
     rowcount = repo.finalize_session(
         user_id, session_id, TimerStatus.ABORTED, now, paused_sec, duration_sec, cutoff, now
@@ -294,13 +293,32 @@ def get_stats(user_id, params, client_tz):
 
 
 def report_interrupt(user_id, session_id, payload):
-    """TMR-05：中断上报。
+    """TMR-05：中断上报。累加 interrupt_count（count 由前端传）、置 interrupted=true；
+    不改会话状态、不结算、不写 end_at/duration_sec；仅 ongoing/paused 可上报。"""
+    session = repo.get_timer_session(user_id, session_id)
+    if session is None:
+        raise ApiError("NOT_FOUND", "会话不存在或不属于当前用户", 404)
 
-    实现步骤：
-    1. 按 user_id + id 查进行中会话，否则 409。
-    2. 累加 interrupt_count 并置 interrupted=true；同秒重复上报去抖。
-    """
-    raise NotImplementedError("timer.report_interrupt 待实现（TMR-05）")
+    if session.status not in (TimerStatus.ONGOING, TimerStatus.PAUSED):
+        raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
+
+    count = payload["count"]
+    now = _utcnow()
+    rowcount = repo.increment_interrupt(user_id, session_id, count, now)
+    if rowcount != 1:
+        db.session.rollback()
+        session = repo.get_timer_session(user_id, session_id)
+        if session is None or session.status not in (TimerStatus.ONGOING, TimerStatus.PAUSED):
+            raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
+        raise ApiError("SESSION_STATE_INVALID", "当前会话状态不支持该操作", 409)
+
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    db.session.refresh(session)
+    return session
 
 
 def get_month_stats(user_id, params, client_tz):
