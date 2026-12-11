@@ -19,8 +19,11 @@ function unpack(res, opts) {
   }
   if (res.statusCode < 200 || res.statusCode >= 300) {
     const error = body.error || {}
-    throw Object.assign(new Error(res.statusCode === 501 ? '此功能正在接入，稍后再试' : error.message || '请求失败'), {
-      code: error.code || 'HTTP_' + res.statusCode, status: res.statusCode
+    // 微信开启分片时，首帧前的 HTTP 错误可能只有状态码，不能重发 POST 获取正文。
+    const unavailable = res.statusCode === 501
+    const fallback = res.statusCode === 429 ? '请求次数已达上限，请稍后再试' : '请求失败'
+    throw Object.assign(new Error(unavailable ? '此功能正在接入，稍后再试' : error.message || fallback), {
+      code: error.code || (unavailable ? 'NOT_IMPLEMENTED' : 'HTTP_' + res.statusCode), status: res.statusCode
     })
   }
   if (!Object.prototype.hasOwnProperty.call(body, 'data')) throw new Error('接口响应格式有误')
@@ -97,8 +100,8 @@ function stream(path, data, onDelta) {
         try {
           if (res.statusCode < 200 || res.statusCode >= 300) {
             let body = errorBody || res.data
-            if (!errorBody && prefix.length) {
-              try { body = JSON.parse(decode(prefix)) } catch (err) { /* 仍保留 HTTP 状态 */ }
+            if (!errorBody && (prefix.length || typeof body === 'string' && body)) {
+              try { body = JSON.parse(prefix.length ? decode(prefix) : body) } catch (err) { /* 仍保留 HTTP 状态 */ }
             }
             unpack({ ...res, data: body }, opts)
           }

@@ -34,6 +34,22 @@ test('流式端点仍能解析普通 501 信封', async () => {
   transport(501, '{"error":{"code":"NOT_IMPLEMENTED","message":"占位"}}')
   await assert.rejects(stream('/test', {}, () => {}).promise, { code: 'NOT_IMPLEMENTED', status: 501 })
 })
+test('微信分片请求未收到首帧时处理空正文和字符串错误，不重放写请求', async () => {
+  for (const [status, data, code, message] of [
+    [501, '', 'NOT_IMPLEMENTED', '此功能正在接入，稍后再试'],
+    [429, '', 'HTTP_429', '请求次数已达上限，请稍后再试'],
+    [429, '{"error":{"code":"AI_QUOTA_EXCEEDED","message":"今日额度用尽"}}', 'AI_QUOTA_EXCEEDED', '今日额度用尽']
+  ]) {
+    let calls = 0
+    global.wx = { getStorageSync: () => 'test', request(opts) {
+      calls++
+      queueMicrotask(() => opts.success({ statusCode: status, data }))
+      return { onChunkReceived() {} }
+    } }
+    await assert.rejects(stream('/test', {}, () => {}).promise, { status, code, message })
+    assert.equal(calls, 1)
+  }
+})
 test('上传保留 multipart 边界、时区、鉴权，解析微信返回的字符串', async () => {
   global.wx = { getStorageSync: () => 'test', uploadFile(opts) {
     assert.equal(opts.name, 'file')
