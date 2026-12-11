@@ -2,6 +2,16 @@ const api = require('../../services/api')
 
 const COUNTDOWN_SEC = 60
 
+function devicePlatform() {
+  // 平台仅用于设备展示，读取失败时仍允许登录。
+  try {
+    const info = typeof wx.getDeviceInfo === 'function' && wx.getDeviceInfo()
+    return (info && info.platform) || 'wechat'
+  } catch (err) {
+    return 'wechat'
+  }
+}
+
 Page({
   data: {
     phone: '',
@@ -70,8 +80,7 @@ Page({
       device_id = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
       wx.setStorageSync('device_id', device_id)
     }
-    const platform = wx.getSystemInfoSync().platform || 'wechat'
-    api.login(this.data.phone, this.data.code, { device_id, platform }).then((data) => {
+    api.login(this.data.phone, this.data.code, { device_id, platform: devicePlatform() }).then((data) => {
       wx.setStorageSync('token', data.access_token)
       getApp().globalData.token = data.access_token
       wx.showToast({ title: data.is_new ? '注册成功' : '欢迎回来', icon: 'none' })

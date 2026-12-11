@@ -1,5 +1,5 @@
 <view class="page">
-  <view class="scene"><image class="library" src="/assets/library.png" mode="aspectFill"/><view class="shade"></view>
+  <view class="scene"><image class="library" src="/assets/library.jpg" mode="aspectFill"/><view class="shade"></view>
     <view class="scene-copy"><view class="title">{{label || '孪生学伴'}}</view><view class="muted">{{level || '星空图书馆'}}</view></view>
     <image class="companion" src="/assets/companion.png" mode="aspectFit"/>
     <button class="scene-action" size="mini" bindtap="timer">进入专注时钟 ›</button>
