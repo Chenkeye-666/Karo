@@ -1,0 +1,10 @@
+<view class="card">
+  <view class="between"><text class="accent">画像问卷 · {{index + 1}} / 25</text><button size="mini" disabled="{{submitting}}" bindtap="close">稍后继续</button></view>
+  <progress class="spaced" percent="{{(index + 1) * 4}}" activeColor="#aaa4f4" backgroundColor="#354059"/>
+  <view class="section-title spaced">{{title}}</view>
+  <view class="muted">{{multiple ? '可多选' : '单选'}} · 可跳过</view>
+  <view class="chips spaced"><view wx:for="{{options}}" wx:key="label" class="chip {{item.selected ? 'selected' : ''}}" data-index="{{index}}" bindtap="choose">{{item.label}}</view></view>
+  <view wx:if="{{error}}" class="notice">{{error}}</view>
+  <button class="btn-primary spaced" loading="{{submitting}}" disabled="{{submitting}}" bindtap="next">{{index === 24 ? '提交画像' : '下一题'}}</button>
+  <view class="between spaced"><button size="mini" disabled="{{!index || submitting}}" bindtap="back">上一题</button><button size="mini" disabled="{{submitting}}" bindtap="skip">{{index === 24 ? '跳过并提交' : '跳过本题'}}</button></view>
+</view>
