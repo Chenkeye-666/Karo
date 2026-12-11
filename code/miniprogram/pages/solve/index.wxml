@@ -3,7 +3,7 @@
   <view class="chips tabs"><view class="chip {{tab === 'solve' ? 'selected' : ''}}" data-tab="solve" bindtap="tab">解题</view><view class="chip {{tab === 'book' ? 'selected' : ''}}" data-tab="book" bindtap="tab">错题本</view></view>
   <view wx:if="{{error}}" class="notice">{{error}}</view>
   <block wx:if="{{tab === 'solve'}}">
-    <view class="card"><view class="between"><view class="section-title">题目</view><picker disabled="{{busy}}" range="{{subjects}}" bindchange="subjectChange"><text class="accent">{{subject}} ›</text></picker></view>
+    <view class="card"><view class="between"><view class="section-title">题目</view><text wx:if="{{question && !busy}}" class="link" bindtap="resetQuestion">换一道题</text><picker disabled="{{busy}}" range="{{subjects}}" bindchange="subjectChange"><text class="accent">{{subject}} ›</text></picker></view>
       <textarea disabled="{{busy}}" value="{{question}}" maxlength="2000" bindinput="input" placeholder="输入题干，或拍照识别后校对"/>
       <view class="notice" wx:for="{{uncertain}}" wx:key="index">请核对：{{item}}</view>
       <button class="btn-ghost spaced" disabled="{{busy}}" bindtap="photo">拍照 / 从相册选题</button>
@@ -13,6 +13,7 @@
       <text class="prose" wx:if="{{partial}}">{{partial}}</text><view wx:for="{{result.solution_steps}}" wx:key="index" class="step"><text class="accent">{{index + 1}}</text><text selectable>{{item}}</text></view>
       <block wx:if="{{result}}"><view class="section-title spaced">答案</view><text class="prose" selectable>{{result.final_answer}}</text>
         <view wx:if="{{result.needs_review}}" class="notice">此答案需要核对</view><view class="chips spaced"><text wx:for="{{result.knowledge_tags}}" wx:key="*this" class="chip">{{item}}</text></view>
+        <input wx:if="{{!saved}}" class="field-input spaced" maxlength="500" value="{{newReason}}" disabled="{{busy}}" bindinput="newReason" placeholder="收录前可填写错因（选填）"/>
         <button class="btn-ghost spaced" disabled="{{busy || saved}}" bindtap="save">{{saved ? '已加入错题本' : '加入错题本'}}</button>
       </block><button wx:elif="{{sessionId && !busy}}" class="btn-ghost spaced" bindtap="detail">重新读取结果</button>
     </view>

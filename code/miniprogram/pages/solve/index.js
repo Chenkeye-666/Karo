@@ -1,5 +1,6 @@
 const api = require('../../services/solve')
 const { selectLink } = require('../../utils/link')
+const stringList = value => Array.isArray(value) && value.every(s => typeof s === 'string')
 const subjects = ['未分类', '数学', '英语', '物理', '化学', '编程', '其他']
 const statuses = ['全部状态', '待复习', '已重做', '已掌握']
 const codes = ['', 'new', 'reviewed', 'mastered']
@@ -13,11 +14,19 @@ Page({
   tab(e) {
     if (this.data.busy) return
     const tab = e.currentTarget.dataset.tab
+    this.serial = (this.serial || 0) + 1
     this.setData({ tab, error: '' })
     if (tab === 'book') this.list()
   },
-  invalidate(patch) { this.setData({ result: null, sessionId: null, saved: false, partial: '', error: '', ...patch }) },
-  input(e) { this.invalidate({ question: e.detail.value }) },
+  invalidate(patch) { this.setData({ result: null, sessionId: null, saved: false, newReason: '', partial: '', error: '', ...patch }) },
+  input(e) {
+    const question = e.detail.value
+    if (!question.trim()) this.invalidate({ question, source: 'manual', imageUrl: '', uncertain: [] })
+    else this.invalidate({ question })
+  },
+  resetQuestion() {
+    if (!this.data.busy) this.invalidate({ question: '', source: 'manual', imageUrl: '', uncertain: [] })
+  },
   subjectChange(e) { this.invalidate({ subject: subjects[e.detail.value] }) },
   async photo() {
     if (this.data.busy) return
@@ -27,7 +36,10 @@ Page({
       const file = media.tempFiles[0]
       if (file.size > 10 * 1024 * 1024) throw new Error('图片超过 10 MB，请重新选择')
       const data = await api.ocr(file.tempFilePath, this.data.subject)
-      if (!data.question_text) throw new Error('没有识别到题干，请重拍或手输')
+      if (typeof data.question_text !== 'string' || !data.question_text.trim()) throw new Error('没有识别到题干，请重拍或手输')
+      if (data.uncertain_segments !== undefined && !stringList(data.uncertain_segments)) {
+        throw new Error('识别结果格式异常，请重拍或手输')
+      }
       this.invalidate({ question: data.question_text, source: 'photo', imageUrl: data.image_url || '', uncertain: data.uncertain_segments || [] })
     } catch (e) {
       if (!/cancel/.test(e.errMsg || '')) this.setData({ error: e.message || '无法读取图片，请重拍或手输' })
@@ -43,24 +55,36 @@ Page({
     this.task = api.solve(payload, text => { if (!this.closed) this.setData({ partial: this.data.partial + text }) })
     try {
       const result = await this.task.promise
+      if (this.closed) return
       if (!Number.isInteger(result.session_id) || result.session_id <= 0) throw new Error('解题结果缺少会话编号')
       this.setData({ sessionId: result.session_id })
       await this.detail()
-    } catch (e) { if (!this.closed) this.setData({ error: e.message }) }
+    } catch (e) { if (!this.closed) this.setData({ error: e.message, partial: '' }) }
     finally { this.task = null; if (!this.closed) this.setData({ busy: false }) }
   },
   async detail() {
     const id = this.data.sessionId
     try {
       const result = await api.detail(id)
-      if (id === this.data.sessionId) this.setData({ result, partial: '', error: '' })
-    } catch (e) { this.setData({ error: e.message }) }
+      if (!stringList(result.solution_steps) || !stringList(result.knowledge_tags) ||
+          typeof result.final_answer !== 'string' || typeof result.needs_review !== 'boolean') {
+        throw new Error('解题详情不完整，请重新读取')
+      }
+      if (id === this.data.sessionId && !this.closed) this.setData({ result, partial: '', error: '' })
+    } catch (e) { if (!this.closed && id === this.data.sessionId) this.setData({ error: e.message }) }
   },
+  newReason(e) { this.setData({ newReason: e.detail.value }) },
   async save() {
-    if (this.data.busy || this.data.saved) return
+    if (this.data.busy || this.data.saved || !this.data.sessionId || !this.data.result) return
     this.setData({ busy: true, error: '' })
-    try { await api.save(this.data.sessionId); this.setData({ saved: true }) }
-    catch (e) { this.setData({ error: e.status === 409 ? '此题已在错题本中' : e.message, saved: e.status === 409 }) }
+    try {
+      await api.save(this.data.sessionId, (this.data.newReason || '').trim())
+      this.setData({ saved: true })
+    }
+    catch (e) {
+      const duplicate = e.status === 409 && e.code === 'WRONG_DUPLICATE'
+      this.setData({ error: duplicate ? '此题已在错题本中' : e.message, saved: duplicate })
+    }
     finally { this.setData({ busy: false }) }
   },
   filter(e) { this.setData({ [e.currentTarget.dataset.key]: Number(e.detail.value) }); this.list() },
@@ -101,6 +125,7 @@ Page({
   },
   redo(e) {
     const item = this.data.wrongs[e.currentTarget.dataset.index]
+    this.serial = (this.serial || 0) + 1
     this.invalidate({ tab: 'solve', source: 'manual', question: item.question_text, subject: item.subject_tag || subjects[0], uncertain: [], imageUrl: '' })
   }
 })

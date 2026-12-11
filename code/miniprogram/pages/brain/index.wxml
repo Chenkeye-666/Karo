@@ -3,19 +3,34 @@
   <view class="chips"><view wx:for="{{sections}}" wx:key="key" class="chip {{tab === item.key ? 'selected' : ''}}" data-tab="{{item.key}}" bindtap="tab">{{item.label}}</view></view>
   <view class="notice" wx:if="{{error}}">{{error}}</view>
   <block wx:if="{{tab === 'files'}}">
-    <view wx:if="{{file}}" class="card spaced"><view class="section-title">{{file.title}}</view><view>{{file.summary}}</view><view wx:for="{{file.chunks}}" wx:key="seq" class="hint">{{item.content}}</view>
-      <button class="btn-primary spaced" data-type="file" bindtap="link">绑定到记忆宫殿</button><button class="btn-ghost spaced" bindtap="closeFile">返回资料</button></view>
-    <block wx:else><view class="card spaced"><input class="field-input" maxlength="64" value="{{keyword}}" data-key="keyword" bindinput="input" bindconfirm="list" placeholder="搜索资料名称"/>
-      <input class="field-input spaced" maxlength="32" value="{{subject}}" data-key="subject" bindinput="input" placeholder="科目标签（可选）"/>
-      <view class="row"><picker range="{{typeLabels}}" bindchange="typeChange">{{typeLabels[type]}} ›</picker><text class="link" bindtap="list">搜索</text></view>
+    <view wx:if="{{file}}" class="card spaced"><view class="section-title">{{file.title}}</view><view class="muted">{{file.statusLabel}}</view>
+      <button wx:if="{{file.parse_status === 'parsing'}}" class="btn-ghost spaced" disabled="{{busy}}" data-id="{{file.id}}" bindtap="fileDetail">刷新解析进度</button>
+      <button wx:if="{{file.parse_status === 'failed'}}" class="btn-ghost spaced" disabled="{{busy}}" bindtap="upload">重选原文件并重试</button>
+      <view>{{file.summary}}</view>
+      <view wx:for="{{parts}}" wx:key="seq" class="hint"><text selectable>{{item.content}}</text></view>
+      <view class="between"><text wx:if="{{offset}}" class="link" data-step="-10" bindtap="chunkPage">上一页</text>
+        <text wx:if="{{hasNext}}" class="link" data-step="10" bindtap="chunkPage">下一页</text></view>
+      <button wx:if="{{file.parse_status === 'ok'}}" class="btn-primary spaced" data-type="file" bindtap="link">绑定到记忆宫殿</button><button class="btn-ghost spaced" disabled="{{busy}}" bindtap="closeFile">返回资料</button></view>
+    <block wx:else><view class="card spaced"><input disabled="{{busy}}" class="field-input" maxlength="64" value="{{keyword}}" data-key="keyword" bindinput="input" bindconfirm="list" placeholder="搜索资料名称"/>
+      <input disabled="{{busy}}" class="field-input spaced" maxlength="32" value="{{subject}}" data-key="subject" bindinput="input" placeholder="科目标签（可选）"/>
+      <view class="row"><picker disabled="{{busy}}" range="{{typeLabels}}" bindchange="typeChange">{{typeLabels[type]}} ›</picker><text class="link" bindtap="list">搜索</text></view>
       <button class="btn-primary spaced" disabled="{{busy}}" bindtap="upload">上传资料</button><view class="hint">支持 PDF、图片、Word 和 TXT，单个文件最多 20 MB。</view></view>
-      <view class="card"><view class="section-title">我的资料</view><view wx:for="{{files}}" wx:key="id" class="row" data-id="{{item.id}}" bindtap="fileDetail">{{item.title}} <text class="muted">{{item.statusLabel}} ›</text></view><view class="muted" wx:if="{{loaded && !files.length}}">没有符合条件的资料</view><text class="link" wx:if="{{more}}" data-more="{{true}}" bindtap="list">加载更多</text></view>
+      <view class="card"><view class="between"><view class="section-title">我的资料</view><text class="link" bindtap="list">刷新</text></view><view wx:for="{{files}}" wx:key="id" class="row" data-id="{{item.id}}" bindtap="fileDetail">{{item.title}} <text class="muted">{{item.statusLabel}} ›</text></view><view class="muted" wx:if="{{loaded && !files.length}}">没有符合条件的资料</view><text class="link" wx:if="{{more}}" data-more="{{true}}" bindtap="list">加载更多</text></view>
     </block>
   </block>
-  <block wx:elif="{{tab === 'notes'}}"><view class="card spaced"><view class="section-title">写笔记</view><input class="field-input" maxlength="128" value="{{title}}" data-key="title" bindinput="input" placeholder="笔记标题"/><textarea class="spaced" maxlength="20000" value="{{markdown}}" data-key="markdown" bindinput="input" placeholder="用 Markdown 记录思路…"/><button class="btn-primary spaced" disabled="{{busy || !title || !markdown}}" bindtap="saveNote">保存笔记</button></view>
-    <view wx:if="{{note}}" class="card"><view class="section-title">{{note.title}}</view><text selectable>{{note.content_md}}</text><button class="btn-ghost spaced" bindtap="readNote">读取已保存版本</button><button class="btn-ghost spaced" data-type="note" bindtap="link">绑定到记忆宫殿</button></view>
+  <block wx:elif="{{tab === 'notes'}}"><view class="card spaced"><view class="section-title">写笔记</view><input disabled="{{busy}}" class="field-input" maxlength="128" value="{{title}}" data-key="title" bindinput="input" placeholder="笔记标题"/><input disabled="{{busy}}" class="field-input spaced" maxlength="659" value="{{tags}}" data-key="tags" bindinput="input" placeholder="标签，用逗号分隔（可选）"/>
+      <textarea disabled="{{busy}}" class="spaced" maxlength="20000" value="{{markdown}}" data-key="markdown" bindinput="input" placeholder="用 Markdown 记录思路…"/><button class="btn-primary spaced" disabled="{{busy || !title || !markdown}}" bindtap="saveNote">保存笔记</button></view>
+    <view wx:if="{{note}}" class="card"><view class="section-title">{{note.title}}</view><view class="chips"><text class="chip" wx:for="{{note.tags}}" wx:key="*this">{{item}}</text></view><text selectable>{{note.content_md}}</text><button class="btn-ghost spaced" data-type="note" bindtap="link">绑定到记忆宫殿</button></view>
+    <view wx:if="{{recent.length}}" class="card"><view class="section-title">本机最近保存</view>
+      <view wx:for="{{recent}}" wx:key="id" class="row" data-id="{{item.id}}" bindtap="readNote">{{item.title}} ›</view>
+    </view>
   </block>
-  <block wx:else><view class="card spaced"><view class="section-title">学习日记</view><picker mode="date" value="{{date}}" data-key="date" bindchange="input">{{date}} ›</picker><input class="field-input spaced" maxlength="16" value="{{mood}}" data-key="mood" bindinput="input" placeholder="今天的心情（可选）"/><textarea class="spaced" maxlength="2000" value="{{content}}" data-key="content" bindinput="input" placeholder="今天学到了什么？"/><button class="btn-primary spaced" disabled="{{busy || !content}}" bindtap="saveDiary">保存日记</button></view>
-    <view class="card"><view class="between"><view class="section-title">日记时间线</view><text class="link" bindtap="list">刷新</text></view><view wx:for="{{diaries}}" wx:key="id" class="spaced"><view class="accent">{{item.entry_date}} · {{item.mood}}</view><text selectable>{{item.content}}</text></view><text wx:if="{{loaded && !diaries.length}}" class="muted">还没有日记</text><text class="link" wx:if="{{more}}" data-more="{{true}}" bindtap="list">加载更多</text></view>
+  <block wx:else><view class="card spaced"><view class="section-title">学习日记</view><picker disabled="{{busy}}" mode="date" value="{{date}}" data-key="date" bindchange="input">{{date}} ›</picker><input disabled="{{busy}}" class="field-input spaced" maxlength="16" value="{{mood}}" data-key="mood" bindinput="input" placeholder="今天的心情（可选）"/><textarea disabled="{{busy}}" class="spaced" maxlength="2000" value="{{content}}" data-key="content" bindinput="input" placeholder="今天学到了什么？"/><button class="btn-primary spaced" disabled="{{busy || !content}}" bindtap="saveDiary">保存日记</button></view>
+    <view class="card"><view class="between"><view class="section-title">日记时间线</view><text class="link" bindtap="list">刷新</text></view><view class="row">
+        <picker disabled="{{busy}}" mode="date" value="{{start_date || date}}" data-key="start_date" bindchange="dateFilter">{{start_date || '起始日期'}} ›</picker>
+        <picker disabled="{{busy}}" mode="date" value="{{end_date || date}}" data-key="end_date" bindchange="dateFilter">{{end_date || '截止日期'}} ›</picker>
+        <text class="link" bindtap="dateFilter">清除</text>
+      </view>
+      <view wx:for="{{diaries}}" wx:key="id" class="spaced"><view class="accent">{{item.entry_date}} · {{item.mood}}</view><text selectable>{{item.content}}</text></view><text wx:if="{{loaded && !diaries.length}}" class="muted">还没有日记</text><text class="link" wx:if="{{more}}" data-more="{{true}}" bindtap="list">加载更多</text></view>
   </block>
 </view>

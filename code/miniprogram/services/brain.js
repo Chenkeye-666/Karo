@@ -8,5 +8,5 @@ module.exports = {
   saveNote: note => request(p.noteCreate.method, p.noteCreate.path, note),
   note: id => request(p.noteDetail.method, fill(p.noteDetail.path, { id })),
   saveDiary: entry => request(p.diaryCreate.method, p.diaryCreate.path, entry),
-  diaries: page => request(p.diaryList.method, p.diaryList.path, { page })
+  diaries: (page, dates = {}) => request(p.diaryList.method, p.diaryList.path, { page, ...dates })
 }

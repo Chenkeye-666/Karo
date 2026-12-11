@@ -5,7 +5,8 @@ module.exports = {
   ocr: (file, subject_tag) => upload(p.ocr.path, file, { subject_tag }),
   solve: (payload, onDelta) => stream(p.sessionCreate.path, payload, onDelta),
   detail: id => request(p.sessionDetail.method, fill(p.sessionDetail.path, { id })),
-  save: session_id => request(p.wrongCreate.method, p.wrongCreate.path, { session_id }),
+  save: (session_id, reason) => request(p.wrongCreate.method, p.wrongCreate.path,
+    reason ? { session_id, wrong_reason: reason } : { session_id }),
   list: query => request(p.wrongList.method, p.wrongList.path, query),
   update: (id, patch) => request(p.wrongUpdate.method, fill(p.wrongUpdate.path, { id }), patch),
   remove: id => request(p.wrongDelete.method, fill(p.wrongDelete.path, { id }))
