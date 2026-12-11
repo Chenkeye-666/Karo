@@ -1,4 +1,4 @@
-"""已落地表（account 3 表 + timer 2 表 + twin 2 表）的模型 DDL 与 schema.sql 一致性测试。
+"""已落地表（account 3 表 + timer 2 表 + twin 2 表 + brain 4 表）的模型 DDL 与 schema.sql 一致性测试。
 
 比对：列名集合、类型族（沿用 _norm）、可空性、索引（名称 + 列顺序）、唯一约束（名称 + 列顺序）。
 不比对：列默认值（server_default 与 Python default 并存，语义不同）、ENUM(...) 与 VARCHAR(16) 字面差异
@@ -14,12 +14,12 @@ from sqlalchemy.dialects import mysql
 from sqlalchemy.schema import CreateTable
 
 from app.modules.account.models import UserAccount, UserDevice, UserProfile
+from app.modules.brain.models import BrainChunk, BrainDiary, BrainFile, BrainNote
 from app.modules.timer.models import TimerSession, TimerCheckin
 from app.modules.twin.models import TwinMessage, TwinProfile
 
 # 只有 schema.sql 没有 Model 的表，待各模块 Model 落地后纳入（不要用静默 skip）
 SKIPPED_TABLES = [
-    "brain_file", "brain_note", "brain_diary", "brain_chunk",
     "solve_session", "wrong_question",
     "palace_room", "palace_item", "palace_skin",
 ]
@@ -183,6 +183,22 @@ def test_twin_profile_consistency():
 
 def test_twin_message_consistency():
     _assert_consistent("twin_message", TwinMessage)
+
+
+def test_brain_file_consistency():
+    _assert_consistent("brain_file", BrainFile)
+
+
+def test_brain_note_consistency():
+    _assert_consistent("brain_note", BrainNote)
+
+
+def test_brain_diary_consistency():
+    _assert_consistent("brain_diary", BrainDiary)
+
+
+def test_brain_chunk_consistency():
+    _assert_consistent("brain_chunk", BrainChunk)
 
 
 def test_timer_session_consistency():

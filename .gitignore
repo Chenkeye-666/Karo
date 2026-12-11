@@ -21,5 +21,6 @@ venv/
 # 小程序依赖（无 npm 构建，占位）
 miniprogram/node_modules/
 
-# 导出物
+# 导出物与本地上传
 *.log
+code/server/uploads/

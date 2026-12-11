@@ -1,6 +1,6 @@
 # Karo API 契约（/api/v1 · 唯一真源 · 53 端点）
 
-> W1–W3 的 `account`（8 端点）、`timer`（8 端点，仅 `TMR-05` 仍 501）与 `twin`（5 端点，3 个后续端点保持 501）共 21 个端点已实现，其余返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（8 端点）、`timer`（9 端点）、`twin`（5 端点，3 后续）与 `brain`（7 端点，2 后续）共 29 个端点已实现，其余返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login 外均需 `Authorization: Bearer`。
@@ -90,6 +90,13 @@
   - `GET /solve/sessions/{id}` 回 `{solution_steps: string[], final_answer: string, knowledge_tags: string[], needs_review: boolean}`；
   - `POST /solve/wrongs` 重复收录返回 `409 WRONG_DUPLICATE`；`GET /solve/wrongs` 回 `{items: [{id, question_text, subject_tag, wrong_reason, review_status}]}`；`PATCH /solve/wrongs/{id}` 状态枚举 `new / reviewed / mastered`；`DELETE /solve/wrongs/{id}` 固定返回 `{"data": {}, "meta": {...}}`（非空响应体）。
 
+- **智脑（`BRN-01/02/03/05`）**：
+  - `POST /brain/files`（multipart `file <= 20MB`，白名单 `pdf/png/jpg/jpeg/doc/docx/txt`，可选 `subject_tag`）：超限 `413 FILE_TOO_LARGE`，同用户同 hash 重复 `409 FILE_DUPLICATE`（`parse_status=failed` 允许重传重试），后台解析生成 `summary` 与 `brain_chunk`；
+  - `GET /brain/files`（`keyword/file_type/subject_tag/page`）回 `{items, total, page}`；`GET /brain/files/{id}` 回文件详情 + `chunks: [{seq, content}]`；
+  - `POST /brain/notes`（`title <= 128`、`content_md <= 20000`、`tags?: string[]`）回完整笔记；`GET /brain/notes/{id}` 仅本人可见；
+  - `POST /brain/diaries`（`entry_date`、`mood <= 16`、`content <= 2000`，同日可多篇）；`GET /brain/diaries`（`start_date/end_date/page`）按 `entry_date DESC, id DESC` 回 `{items, total, page}`；
+  - 跨模块只读归属校验：`brain/service.py` 暴露 `get_linkable_resource(user_id, resource_type, resource_id)` 返回纯 dict，供 `palace` `PLS-03/04` 调用。
+
 ## 错误码
 
 | HTTP | code | 产生层 | 说明 |
@@ -100,6 +107,8 @@
 | 404 | NOT_FOUND | 业务 | 资源不存在或不属于本人 |
 | 409 | SESSION_ACTIVE / SESSION_STATE_INVALID | 业务 | 计时状态冲突 |
 | 409 | WRONG_DUPLICATE | 业务 | 题目已在错题本（重复收录） |
+| 409 | FILE_DUPLICATE | 业务 | 智脑同内容文件重复上传（hash 去重） |
+| 413 | FILE_TOO_LARGE | 业务 | 上传文件超过大小上限 |
 | 422 | VALIDATION_ERROR | 框架 | 入参校验失败 |
 | 429 | OTP_TOO_FREQUENT | 业务 | 60 秒内重复发送验证码 |
 | 429 | AI_QUOTA_EXCEEDED | 公共 AI 层 | 单用户每日 AI 调用次数超限 |
