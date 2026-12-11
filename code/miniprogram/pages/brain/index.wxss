@@ -1,5 +1,1 @@
-.hero { text-align: center; }
-.title { font-size: 44rpx; font-weight: 600; margin-bottom: 8rpx; }
-.empty { padding: 48rpx 0; text-align: center; color: #9ca3af; }
-.section-title { font-size: 28rpx; font-weight: 600; margin-bottom: 12rpx; }
-.endpoint { padding: 6rpx 0; font-family: Menlo, monospace; }
+.chips .chip { flex:1; text-align:center; }

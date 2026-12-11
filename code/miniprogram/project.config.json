@@ -1,5 +1,5 @@
 {
-  "description": "Karo 小程序骨架",
+  "description": "Karo 学习空间",
   "appid": "touristappid",
   "projectname": "karo",
   "compileType": "miniprogram",
@@ -9,5 +9,21 @@
     "es6": true,
     "postcss": true,
     "minified": true
+  },
+  "packOptions": {
+    "ignore": [
+      {
+        "type": "folder",
+        "value": "tests"
+      },
+      {
+        "type": "folder",
+        "value": "tools"
+      },
+      {
+        "type": "suffix",
+        "value": ".md"
+      }
+    ]
   }
 }
