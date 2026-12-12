@@ -10,6 +10,28 @@ function page(name) {
 }
 const event = dataset => ({ currentTarget: { dataset } })
 
+test('登录使用设备平台，接口缺失、空值或异常时仍能提交', async t => {
+  const api = require('../services/api')
+  t.mock.method(api, 'login', async () => ({ access_token: 'test', is_new: false }))
+  const app = { globalData: {} }
+  global.getApp = () => app
+  for (const [getDeviceInfo, expected] of [
+    [() => ({ platform: 'ios' }), 'ios'],
+    [undefined, 'wechat'],
+    [() => ({}), 'wechat'],
+    [() => { throw Error('unavailable') }, 'wechat']
+  ]) {
+    global.wx = { getDeviceInfo, getStorageSync: () => 'device-1', setStorageSync() {}, showToast() {}, switchTab() {} }
+    const p = page('login')
+    p.setData({ agreed: true, phone: '13900000001', code: '123456' })
+    p.login()
+    await Promise.resolve()
+    assert.deepEqual(api.login.mock.calls.at(-1).arguments[2], { device_id: 'device-1', platform: expected })
+    assert.equal(app.globalData.token, 'test')
+  }
+  assert.equal(api.login.mock.callCount(), 4)
+})
+
 test('学伴成功后采用持久化消息，断流保留待发内容', async t => {
   const twin = require('../services/twin')
   const p = page('twin')

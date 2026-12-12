@@ -1,5 +1,5 @@
 <view class="page">
-  <view class="room-hero"><image src="/assets/palace.png" mode="aspectFill"/><view class="room-title"><view class="title">记忆宫殿</view><view>图书馆</view></view></view>
+  <view class="room-hero"><image src="/assets/palace.jpg" mode="aspectFill"/><view class="room-title"><view class="title">记忆宫殿</view><view>图书馆</view></view></view>
   <view class="card" wx:if="{{pending}}"><view class="section-title">待绑定 · {{pending.title}}</view><view class="muted">选择房间中的物品，然后确认绑定。</view><text class="link" bindtap="cancelLink">取消绑定</text></view>
   <view wx:if="{{error}}" class="notice">{{error}} <text bindtap="load" class="link">重新读取房间</text></view>
   <block wx:if="{{room}}"><view class="card"><view class="between"><view class="section-title">房间布局</view><text class="muted">{{items.length}} / 20 件</text></view><view class="hint">{{moving ? '点一个空格作为新位置' : '点空格摆放物品，点物品管理或复习。'}}</view>
