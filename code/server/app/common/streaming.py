@@ -52,40 +52,51 @@ def stream_ndjson(event_iter):
     """将事件迭代器包装为 Flask 流式 NDJSON Response。
 
     关键保证：
-    1. 构造 Response 前先预拉取首帧：若业务在首行前抛 ApiError/ValidationError，
+    1. 构造 Response 前先预拉取并编码首帧：若业务在首行前抛 ApiError/ValidationError，
        直接走 Flask 常规错误处理器返回 HTTP 4xx/5xx 标准 JSON，不会误回 HTTP 200。
     2. 一旦发出首帧进入流式阶段，后续异常捕获并输出单行 error 帧后立即结束，绝不补发 done。
-    3. 发出 done 帧后自动停止，避免前端收到「流结束后额外数据」。
+    3. 发出 done 帧后自动停止，并在 finally 关闭底层迭代器释放上游资源。
     """
     iterator = iter(event_iter)
+    first_encoded = None
     try:
         first_event = next(iterator)
+        first_encoded = _encode_event(first_event)
     except StopIteration:
-        first_event = None
+        first_encoded = None
+    except Exception:
+        if hasattr(iterator, "close"):
+            iterator.close()
+        raise
 
     def generate():
-        done_sent = False
-        if first_event is not None:
-            line, is_done = _encode_event(first_event)
-            done_sent = is_done
-            yield line
-            if done_sent:
-                return
-
         try:
-            for event in iterator:
-                if done_sent:
-                    break
-                line, is_done = _encode_event(event)
+            done_sent = False
+            if first_encoded is not None:
+                line, is_done = first_encoded
                 done_sent = is_done
                 yield line
                 if done_sent:
-                    break
-        except ApiError as err:
-            yield ndjson_line(ndjson_error(err.code, err.message))
-        except Exception:
-            current_app.logger.exception("ndjson stream interrupted")
-            yield ndjson_line(ndjson_error(STREAM_INTERRUPTED_CODE, STREAM_INTERRUPTED_MESSAGE))
+                    return
+
+            try:
+                for event in iterator:
+                    if done_sent:
+                        break
+                    line, is_done = _encode_event(event)
+                    done_sent = is_done
+                    yield line
+                    if done_sent:
+                        break
+            except ApiError as err:
+                current_app.logger.warning("ndjson stream api error: code=%s", err.code)
+                yield ndjson_line(ndjson_error(err.code, err.message))
+            except Exception:
+                current_app.logger.exception("ndjson stream interrupted")
+                yield ndjson_line(ndjson_error(STREAM_INTERRUPTED_CODE, STREAM_INTERRUPTED_MESSAGE))
+        finally:
+            if hasattr(iterator, "close"):
+                iterator.close()
 
     response = Response(stream_with_context(generate()), status=200, mimetype="application/x-ndjson")
     response.headers["Content-Type"] = NDJSON_MIMETYPE

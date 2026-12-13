@@ -34,7 +34,10 @@ class TwinProfile(db.Model):
 
 class TwinMessage(db.Model):
     __tablename__ = "twin_message"
-    __table_args__ = (db.Index("idx_msg_user_time", "user_id", "created_at"),)
+    __table_args__ = (
+        db.Index("idx_msg_user_time", "user_id", "created_at"),
+        db.Index("idx_msg_user_id", "user_id", "id"),
+    )
 
     id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
     user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)

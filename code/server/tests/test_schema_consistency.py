@@ -18,11 +18,31 @@ from app.modules.brain.models import BrainChunk, BrainDiary, BrainFile, BrainNot
 from app.modules.timer.models import TimerSession, TimerCheckin
 from app.modules.twin.models import TwinMessage, TwinProfile
 
+TESTED_MODELS = {
+    "user_account": UserAccount,
+    "user_profile": UserProfile,
+    "user_device": UserDevice,
+    "twin_profile": TwinProfile,
+    "twin_message": TwinMessage,
+    "brain_file": BrainFile,
+    "brain_note": BrainNote,
+    "brain_diary": BrainDiary,
+    "brain_chunk": BrainChunk,
+    "timer_session": TimerSession,
+    "timer_checkin": TimerCheckin,
+}
+
+# 基础设施表（不属于 16 张业务表）
+INFRA_TABLES = {"schema_migration"}
+
 # 只有 schema.sql 没有 Model 的表，待各模块 Model 落地后纳入（不要用静默 skip）
 SKIPPED_TABLES = [
     "solve_session", "wrong_question",
     "palace_room", "palace_item", "palace_skin",
 ]
+
+# timer 仍使用 db.Enum（后续由 C 统一改 String(16)），其字符串族保留宽容比对；其余表精确核对 VARCHAR 长度与 TEXT/MEDIUMTEXT
+LOOSE_STRING_TABLES = {"timer_session", "timer_checkin"}
 
 # 外键豁免：schema.sql 引用 user_account(id)，但 user_account 无 ORM 模型（account 模块 models.py 是占位注释），
 # 模型侧声明 ForeignKey 会让 create_all 抛 NoReferencedTableError；故外键以 schema.sql 为准，模型侧不声明。
@@ -36,11 +56,19 @@ SCHEMA_PATH = Path(__file__).resolve().parents[1] / "schema.sql"
 _CONSTRAINT_WORDS = {"PRIMARY", "UNIQUE", "KEY", "CONSTRAINT", "FOREIGN", "CREATE"}
 
 
-def _norm(type_str):
-    # 字符串族忽略长度；整型族合并 INT/INTEGER；DATETIME 忽略精度；BIGINT/BIGINTUNSIGNED 不合并（unsigned 是真差异）
+def _norm(type_str, *, strict_string=False):
+    # 整型族合并 INT/INTEGER；DATETIME 忽略精度；BIGINT/BIGINTUNSIGNED 不合并（unsigned 是真差异）
     s = type_str.upper().replace(" ", "")
-    if s.startswith("ENUM(") or s.startswith(("VARCHAR", "CHAR")) or s.endswith("TEXT"):
-        return "VARCHAR"
+    if strict_string:
+        if s.startswith("ENUM("):
+            return "ENUM"
+        if s.startswith(("VARCHAR(", "CHAR(")):
+            return s
+        if s in ("TEXT", "MEDIUMTEXT", "LONGTEXT", "TINYTEXT"):
+            return s
+    else:
+        if s.startswith("ENUM(") or s.startswith(("VARCHAR", "CHAR")) or s.endswith("TEXT"):
+            return "VARCHAR"
     if s in ("BOOL", "BOOLEAN", "TINYINT(1)"):
         return "BOOL"
     if s.startswith("DATETIME"):
@@ -130,10 +158,11 @@ def _assert_consistent(table_name, model):
     only_model = set(model_cols) - set(schema_cols)
     only_schema = set(schema_cols) - set(model_cols)
     attr_diff = []
+    strict_str = table_name not in LOOSE_STRING_TABLES
     for name in sorted(set(model_cols) & set(schema_cols)):
         mt, mn = model_cols[name]
         st, sn = schema_cols[name]
-        if _norm(mt) != _norm(st) or mn != sn:
+        if _norm(mt, strict_string=strict_str) != _norm(st, strict_string=strict_str) or mn != sn:
             attr_diff.append(
                 f"{name}: 模型({mt}, {'NOT NULL' if mn else 'NULL'}) vs schema({st}, {'NOT NULL' if sn else 'NULL'})"
             )
@@ -241,3 +270,47 @@ def test_cutoff_by_max_duration_present_both_sides():
     assert "cutoff_by_max_duration" in schema_cols, msg
     assert "cutoff_by_max_duration" not in (model_cols - schema_cols), msg
     assert "cutoff_by_max_duration" not in (schema_cols - model_cols), msg
+
+
+def test_all_schema_tables_accounted_for():
+    """schema.sql 中全部 16 张业务表必须全部登记在 TESTED_MODELS 或 SKIPPED_TABLES，不得静默遗漏。"""
+    text = SCHEMA_PATH.read_text(encoding="utf-8")
+    all_tables = set(re.findall(r"CREATE TABLE IF NOT EXISTS\s+`?(\w+)`?", text, re.IGNORECASE))
+    business_tables = all_tables - INFRA_TABLES
+    assert len(business_tables) == 16
+    assert set(TESTED_MODELS) | set(SKIPPED_TABLES) == business_tables
+    assert not (set(TESTED_MODELS) & set(SKIPPED_TABLES))
+
+
+def test_non_exempt_models_declare_foreign_keys_matching_schema():
+    """除 FOREIGN_KEY_EXEMPT 外，schema.sql 中声明的外键列必须在 ORM 模型侧声明对应 ForeignKey。"""
+    for table_name, model in TESTED_MODELS.items():
+        if table_name in FOREIGN_KEY_EXEMPT:
+            continue
+        block = _schema_block(table_name)
+        schema_fks = set(
+            re.findall(
+                r"FOREIGN KEY\s*\((\w+)\)\s*REFERENCES\s+(\w+)\s*\((\w+)\)",
+                block,
+                re.IGNORECASE,
+            )
+        )
+        model_fks = {
+            (fk.parent.name, fk.column.table.name, fk.column.name)
+            for fk in model.__table__.foreign_keys
+        }
+        assert model_fks == schema_fks, f"{table_name} 外键不一致: 模型{model_fks} vs schema{schema_fks}"
+
+
+def test_solve_schema_ready_for_w3_delivery():
+    """确保 solve_session 与 wrong_question 已具备 SLV-03/04/05 契约所需列与唯一约束。"""
+    solve_cols = _schema_columns("solve_session")
+    assert "needs_review" in solve_cols and solve_cols["needs_review"][1] is True
+    assert "updated_at" in solve_cols
+
+    wrong_cols = _schema_columns("wrong_question")
+    assert "subject_tag" in wrong_cols and wrong_cols["subject_tag"][1] is True
+    assert "question_hash" in wrong_cols and wrong_cols["question_hash"][1] is True
+    wrong_plain, wrong_unique = _schema_indexes("wrong_question")
+    assert wrong_plain.get("idx_wrong_user_subject") == ("user_id", "subject_tag")
+    assert wrong_unique.get("uk_wrong_user_hash") == ("user_id", "question_hash")

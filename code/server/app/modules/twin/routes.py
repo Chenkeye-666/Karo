@@ -3,6 +3,7 @@
 from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
+from app.common.errors import get_json_object
 from app.common.response import failure, success
 from app.common.streaming import stream_ndjson
 from app.modules.twin import service
@@ -24,7 +25,7 @@ def _todo(path, func, owner, sprint, spec):
 @bp.post("/config")
 @auth_required
 def select_avatar():
-    payload = TwinConfigSchema().load(request.get_json(silent=True) or {})
+    payload = TwinConfigSchema().load(get_json_object())
     return success(service.select_avatar(g.user_id, payload))
 
 
@@ -44,7 +45,7 @@ def list_messages():
 @bp.post("/messages")
 @auth_required
 def send_message():
-    payload = TwinMessageSchema().load(request.get_json(silent=True) or {})
+    payload = TwinMessageSchema().load(get_json_object())
     events = service.stream_message_events(g.user_id, payload, g.client_tz)
     return stream_ndjson(events)
 
@@ -64,7 +65,7 @@ def list_proactive():
 @bp.post("/intimacy")
 @auth_required
 def add_intimacy():
-    payload = IntimacySchema().load(request.get_json(silent=True) or {})
+    payload = IntimacySchema().load(get_json_object())
     return success(service.add_intimacy(g.user_id, payload))
 
 

@@ -1,71 +1,160 @@
-"""迁移脚本测试：planned_sec 列迁移、幂等、dry-run 无副作用。"""
+"""迁移脚本测试：001~008 全量迁移、幂等、dry-run、--stamp 基线标记及双库脚本对齐校验。"""
 
+from pathlib import Path
+
+import pytest
 from sqlalchemy import create_engine, text
 
-from scripts.migrate import run_migrations
+from scripts.migrate import MIGRATIONS_DIR, _migration_files, run_migrations, stamp_migrations
+
+SCHEMA_PATH = Path(__file__).resolve().parents[1] / "schema.sql"
 
 
 def _db_url(tmp_path):
     return f"sqlite:///{(tmp_path / 'mig.db').as_posix()}"
 
 
-def _create_old_timer_session(engine):
+def _create_old_schema(engine):
+    """构造未应用 001~008 迁移的初始旧库表结构。"""
     with engine.begin() as conn:
-        conn.execute(text(
+        conn.exec_driver_sql(
             "CREATE TABLE timer_session ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "user_id INTEGER NOT NULL, "
             "mode VARCHAR(16) NOT NULL DEFAULT 'pomodoro'"
             ")"
-        ))
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE twin_message ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL, "
+            "role VARCHAR(16) NOT NULL, "
+            "content TEXT NOT NULL, "
+            "created_at DATETIME NOT NULL"
+            ")"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE solve_session ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL, "
+            "question_text TEXT NOT NULL, "
+            "knowledge_tags TEXT NULL, "
+            "created_at DATETIME NOT NULL"
+            ")"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE wrong_question ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL, "
+            "session_id INTEGER NULL, "
+            "question_text TEXT NOT NULL"
+            ")"
+        )
 
 
-def _columns(db_url):
+def _columns(db_url, table_name):
     engine = create_engine(db_url)
     try:
         with engine.connect() as conn:
-            rows = conn.execute(text("PRAGMA table_info(timer_session)")).fetchall()
+            rows = conn.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
         return {row[1] for row in rows}
     finally:
         engine.dispose()
 
 
-def test_migrate_adds_planned_sec(tmp_path):
+def _indexes(db_url, table_name):
+    engine = create_engine(db_url)
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(text(f"PRAGMA index_list({table_name})")).fetchall()
+        return {row[1] for row in rows}
+    finally:
+        engine.dispose()
+
+
+def test_migrate_applies_all_sqlite_migrations(tmp_path):
     db_url = _db_url(tmp_path)
     engine = create_engine(db_url)
-    _create_old_timer_session(engine)
+    _create_old_schema(engine)
     engine.dispose()
 
+    expected_count = len(_migration_files("sqlite"))
     applied, skipped = run_migrations(db_url)
-    assert applied == 1
+    assert applied == expected_count and skipped == 0
 
-    assert "planned_sec" in _columns(db_url)
+    assert "planned_sec" in _columns(db_url, "timer_session")
+    assert "idx_msg_user_id" in _indexes(db_url, "twin_message")
+    assert {"needs_review", "updated_at"}.issubset(_columns(db_url, "solve_session"))
+    assert {"subject_tag", "question_hash"}.issubset(_columns(db_url, "wrong_question"))
+    assert {"idx_wrong_user_subject", "uk_wrong_user_hash"}.issubset(_indexes(db_url, "wrong_question"))
 
 
 def test_migrate_idempotent(tmp_path):
     db_url = _db_url(tmp_path)
     engine = create_engine(db_url)
-    _create_old_timer_session(engine)
+    _create_old_schema(engine)
     engine.dispose()
 
+    expected_count = len(_migration_files("sqlite"))
     run_migrations(db_url)
     applied, skipped = run_migrations(db_url)
-    assert applied == 0
+    assert applied == 0 and skipped == expected_count
 
     engine = create_engine(db_url)
-    with engine.connect() as conn:
-        count = conn.execute(text("SELECT COUNT(*) FROM schema_migration")).scalar()
-    engine.dispose()
-    assert count == 1
+    try:
+        with engine.connect() as conn:
+            count = conn.execute(text("SELECT COUNT(*) FROM schema_migration")).scalar()
+        assert count == expected_count
+    finally:
+        engine.dispose()
 
 
 def test_dry_run_no_ddl(tmp_path):
     db_url = _db_url(tmp_path)
     engine = create_engine(db_url)
-    _create_old_timer_session(engine)
+    _create_old_schema(engine)
     engine.dispose()
 
-    before = _columns(db_url)
+    before = _columns(db_url, "timer_session")
     applied, skipped = run_migrations(db_url, dry_run=True)
     assert (applied, skipped) == (0, 0)
-    assert _columns(db_url) == before
+    assert _columns(db_url, "timer_session") == before
+
+
+def test_stamp_baseline_and_incremental_upgrade(tmp_path):
+    """已有 001 列的历史库可通过 --stamp 001_planned_sec 跳过 001，再平滑应用 002~008。"""
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE timer_session ADD COLUMN planned_sec INTEGER NULL;")
+    engine.dispose()
+
+    stamped = stamp_migrations(db_url, target="001_planned_sec")
+    assert stamped == 1
+
+    total = len(_migration_files("sqlite"))
+    applied, skipped = run_migrations(db_url)
+    assert applied == total - 1 and skipped == 1
+
+    # 重复 stamp head 幂等返回 0
+    assert stamp_migrations(db_url, target="head") == 0
+
+    with pytest.raises(ValueError):
+        stamp_migrations(db_url, target="999_nonexistent")
+    with pytest.raises(ValueError):
+        run_migrations("postgresql://localhost/karo")
+
+
+def test_mysql_and_sqlite_migration_pairs_and_schema_baseline_aligned():
+    """校验所有 .mysql.sql 与 .sqlite.sql 严格成对，且全部预置在 schema.sql 基线记录中。"""
+    mysql_versions = [v for v, _ in _migration_files("mysql")]
+    sqlite_versions = [v for v, _ in _migration_files("sqlite")]
+    assert mysql_versions == sqlite_versions
+    assert len(mysql_versions) >= 8
+
+    schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
+    for version in mysql_versions:
+        assert f"'{version}'" in schema_sql, f"schema.sql 末尾 schema_migration 基线漏登记版本：{version}"
+        assert (MIGRATIONS_DIR / f"{version}.mysql.sql").read_text(encoding="utf-8").strip()
+        assert (MIGRATIONS_DIR / f"{version}.sqlite.sql").read_text(encoding="utf-8").strip()

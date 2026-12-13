@@ -1,0 +1,1 @@
+ALTER TABLE solve_session ADD COLUMN needs_review BOOLEAN NOT NULL DEFAULT 0;

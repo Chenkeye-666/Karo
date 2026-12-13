@@ -27,7 +27,12 @@ def auth_required(view):
         if not token:
             raise ApiError("UNAUTHORIZED", "缺少登录态", 401)
         try:
-            payload = jwt.decode(token, current_app.config["SECRET_KEY"], algorithms=["HS256"])
+            payload = jwt.decode(
+                token,
+                current_app.config["SECRET_KEY"],
+                algorithms=["HS256"],
+                options={"require": ["exp", "iat", "sub"]},
+            )
             g.user_id = int(payload["sub"])
         except (jwt.PyJWTError, KeyError, ValueError):
             raise ApiError("UNAUTHORIZED", "登录态无效或已过期", 401) from None

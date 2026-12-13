@@ -1,14 +1,17 @@
 """twin 数据访问层：所有查询必须带 user_id 过滤，禁止跨模块查表，不在本层 commit。"""
 
+from sqlalchemy import case
+
 from app.extensions import db
 from app.modules.twin.models import TwinMessage, TwinProfile, utcnow_naive
 
 
-def get_twin_profile(user_id):
+def get_twin_profile(user_id, *, for_update=False):
     """按 user_id 查 twin_profile。（TWN-02 / TWN-07）"""
-    return db.session.execute(
-        db.select(TwinProfile).where(TwinProfile.user_id == user_id)
-    ).scalar_one_or_none()
+    stmt = db.select(TwinProfile).where(TwinProfile.user_id == user_id)
+    if for_update:
+        stmt = stmt.with_for_update()
+    return db.session.execute(stmt).scalar_one_or_none()
 
 
 def create_twin_profile(
@@ -40,6 +43,18 @@ def create_twin_profile(
     db.session.add(profile)
     db.session.flush()
     return profile
+
+
+def increment_intimacy(user_id, delta, now=None):
+    """原子累加亲密度（只增不减，避免并发丢失更新；不 commit）。（TWN-07）"""
+    ts = now or utcnow_naive()
+    base = case((TwinProfile.intimacy < 0, 0), else_=TwinProfile.intimacy)
+    res = db.session.execute(
+        db.update(TwinProfile)
+        .where(TwinProfile.user_id == user_id)
+        .values(intimacy=base + int(delta), updated_at=ts)
+    )
+    return res.rowcount
 
 
 def list_twin_messages(user_id, *, before_id=None, limit=20):

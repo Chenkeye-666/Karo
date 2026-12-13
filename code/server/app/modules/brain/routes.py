@@ -3,6 +3,7 @@
 from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
+from app.common.errors import get_json_object
 from app.common.response import failure, success
 from app.modules.brain import service
 from app.modules.brain.schemas import (
@@ -45,7 +46,7 @@ def get_file(file_id):
 @bp.post("/notes")
 @auth_required
 def create_note():
-    payload = NoteCreateSchema().load(request.get_json(silent=True) or {})
+    payload = NoteCreateSchema().load(get_json_object())
     return success(service.create_note(g.user_id, payload), status=201)
 
 
@@ -64,7 +65,7 @@ def update_note(note_id):
 @bp.post("/diaries")
 @auth_required
 def create_diary():
-    payload = DiaryCreateSchema().load(request.get_json(silent=True) or {})
+    payload = DiaryCreateSchema().load(get_json_object())
     return success(service.create_diary(g.user_id, payload), status=201)
 
 
