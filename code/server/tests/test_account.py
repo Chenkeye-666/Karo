@@ -379,3 +379,56 @@ def test_questionnaire_validation_422_does_not_persist(client):
     # 非法提交绝不落库
     prof = client.get("/api/v1/account/profile", headers=h).get_json()["data"]
     assert prof["questionnaire_version"] == "v0" and prof["completed_at"] is None
+
+
+def test_otp_cooldown_survives_wrong_attempts_and_login(client, monkeypatch):
+    """5 次错码或成功登录都不会重置 60 秒发送冷却，防止绕过限频刷码。"""
+    phone = "13100131001"
+    t0 = 1_800_000_000.0
+    monkeypatch.setattr(service.time, "time", lambda: t0)
+
+    code = _send(client, phone).get_json()["data"]["dev_code"]
+    wrong = "000000" if code != "000000" else "111111"
+    for _ in range(service.OTP_MAX_ATTEMPTS):
+        assert _login(client, phone, wrong).status_code == 400
+
+    # 冷却期内依然 429，不能靠 5 次错码立刻重发
+    monkeypatch.setattr(service.time, "time", lambda: t0 + 10.0)
+    blocked = _send(client, phone)
+    assert blocked.status_code == 429 and blocked.get_json()["error"]["code"] == "OTP_TOO_FREQUENT"
+
+    # 超过 60 秒后恢复可发；成功登录后 60 秒内同样受冷却约束
+    monkeypatch.setattr(service.time, "time", lambda: t0 + 61.0)
+    code2 = _send(client, phone).get_json()["data"]["dev_code"]
+    assert _login(client, phone, code2).status_code == 200
+    monkeypatch.setattr(service.time, "time", lambda: t0 + 70.0)
+    assert _send(client, phone).status_code == 429
+
+
+def test_account_security_validation_and_portrait_pii_minimization(app, client):
+    """畸形 JSON / 非法头像协议 / 空白昵称 / 超长问卷版本号均返回 422；跨模块画像快照不含 phone。"""
+    u = _login_user(client, "13100131002")
+    h = auth(u["access_token"])
+
+    bad_json = client.patch("/api/v1/account/me", data="{bad json", content_type="application/json", headers=h)
+    assert bad_json.status_code == 422
+    non_dict = client.patch("/api/v1/account/me", data="[]", content_type="application/json", headers=h)
+    assert non_dict.status_code == 422
+    bad_avatar = client.patch("/api/v1/account/me", json={"avatar_url": "javascript:alert(1)"}, headers=h)
+    assert bad_avatar.status_code == 422
+    blank_nick = client.patch("/api/v1/account/me", json={"nickname": "   "}, headers=h)
+    assert blank_nick.status_code == 422
+
+    # 超长或非 vN 格式的问卷版本号不可写入（防 VARCHAR(16) 溢出）
+    for bad_ver in ("v999999999999999", "custom", "v0"):
+        r = client.post(
+            "/api/v1/account/questionnaire",
+            json={"answers": _sample_25_answers(), "questionnaire_version": bad_ver},
+            headers=h,
+        )
+        assert r.status_code == 422
+
+    with app.app_context():
+        snap = service.get_portrait_snapshot(u["user"]["id"])
+        assert "phone" not in snap["user"]
+        assert service.ensure_active_user(u["user"]["id"]) == u["user"]["id"]

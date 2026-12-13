@@ -1,35 +1,105 @@
 """account 数据访问层：每个查询必须带 user_id 过滤（登录查手机号例外）；禁止跨模块查表；事务在 service 层提交。"""
 
+import secrets
+import threading
+
 from app.extensions import db
 from app.modules.account.models import UserAccount, UserDevice, UserProfile
 
-# V0.1 暂不落库：进程内内存保存验证码（后续替换为短信通道 + Redis）
+# V0.1 暂不落库：进程内线程安全内存保存验证码与发送冷却（多 worker / 生产上线前替换为短信通道 + Redis）
+_OTP_LOCK = threading.Lock()
 _OTP_STORE = {}
+_OTP_COOLDOWN_STORE = {}
+_OTP_MAX_ENTRIES = 10_000
+
+
+def _prune_otp_stores_locked(now_ts, cooldown_seconds=60):
+    expired_codes = [p for p, rec in _OTP_STORE.items() if now_ts > rec["expires_at"]]
+    for p in expired_codes:
+        _OTP_STORE.pop(p, None)
+
+    expired_cd = [p for p, ts in _OTP_COOLDOWN_STORE.items() if (now_ts - ts) >= cooldown_seconds]
+    for p in expired_cd:
+        _OTP_COOLDOWN_STORE.pop(p, None)
+
+    # 极端防刷兜底：防止匿名高频遍历随机手机号无限撑爆进程内存
+    if len(_OTP_STORE) > _OTP_MAX_ENTRIES:
+        oldest = sorted(_OTP_STORE.items(), key=lambda kv: kv[1]["sent_at"])[: len(_OTP_STORE) - _OTP_MAX_ENTRIES]
+        for p, _ in oldest:
+            _OTP_STORE.pop(p, None)
+    if len(_OTP_COOLDOWN_STORE) > _OTP_MAX_ENTRIES:
+        oldest_cd = sorted(_OTP_COOLDOWN_STORE.items(), key=lambda kv: kv[1])[
+            : len(_OTP_COOLDOWN_STORE) - _OTP_MAX_ENTRIES
+        ]
+        for p, _ in oldest_cd:
+            _OTP_COOLDOWN_STORE.pop(p, None)
 
 
 def clear_otp_store():
-    _OTP_STORE.clear()
+    with _OTP_LOCK:
+        _OTP_STORE.clear()
+        _OTP_COOLDOWN_STORE.clear()
 
 
 def get_otp_record(phone):
-    return _OTP_STORE.get(phone)
+    with _OTP_LOCK:
+        rec = _OTP_STORE.get(phone)
+        return dict(rec) if rec is not None else None
 
 
 def save_otp_code(phone, code, sent_at, expires_at):
     """保存 6 位验证码及时间戳（暂不落库）。（ACC-01）"""
-    _OTP_STORE[phone] = {"code": code, "sent_at": sent_at, "expires_at": expires_at, "attempts": 0}
+    with _OTP_LOCK:
+        _OTP_STORE[phone] = {"code": code, "sent_at": sent_at, "expires_at": expires_at, "attempts": 0}
+        _OTP_COOLDOWN_STORE[phone] = sent_at
+
+
+def check_and_save_otp(phone, code, now_ts, ttl_seconds, cooldown_seconds):
+    """原子校验 60 秒发送冷却并写入验证码；冷却期内返回 False，否则返回 True。"""
+    with _OTP_LOCK:
+        _prune_otp_stores_locked(now_ts, cooldown_seconds=cooldown_seconds)
+        last_sent = _OTP_COOLDOWN_STORE.get(phone)
+        if last_sent is not None and (now_ts - last_sent) < cooldown_seconds:
+            return False
+        _OTP_STORE[phone] = {
+            "code": code,
+            "sent_at": now_ts,
+            "expires_at": now_ts + ttl_seconds,
+            "attempts": 0,
+        }
+        _OTP_COOLDOWN_STORE[phone] = now_ts
+        return True
+
+
+def verify_and_consume_otp(phone, code, now_ts, max_attempts):
+    """原子校验并一次性消费验证码（保留发送冷却记录，防止通过 5 次错码或登录后绕过 60 秒限频）。"""
+    with _OTP_LOCK:
+        record = _OTP_STORE.get(phone)
+        if record is None or now_ts > record["expires_at"]:
+            _OTP_STORE.pop(phone, None)
+            return False
+        if not secrets.compare_digest(record["code"], code):
+            record["attempts"] += 1
+            if record["attempts"] >= max_attempts:
+                _OTP_STORE.pop(phone, None)
+            return False
+        # 校验通过即立即消费，消除并发登录重放窗口
+        _OTP_STORE.pop(phone, None)
+        return True
 
 
 def increment_otp_attempts(phone):
-    record = _OTP_STORE.get(phone)
-    if record is None:
-        return 0
-    record["attempts"] += 1
-    return record["attempts"]
+    with _OTP_LOCK:
+        record = _OTP_STORE.get(phone)
+        if record is None:
+            return 0
+        record["attempts"] += 1
+        return record["attempts"]
 
 
 def delete_otp_code(phone):
-    _OTP_STORE.pop(phone, None)
+    with _OTP_LOCK:
+        _OTP_STORE.pop(phone, None)
 
 
 def get_user_by_phone(phone):
@@ -62,12 +132,14 @@ def upsert_device(user_id, device_id, platform, now):
     if device is None:
         device = UserDevice(user_id=user_id, device_id=device_id, platform=platform, last_active_at=now)
         db.session.add(device)
+        db.session.flush()
     else:
         if platform:
             device.platform = platform
         device.last_active_at = now
         device.revoked_at = None
     return device
+
 
 ME_UPDATABLE_FIELDS = ("nickname", "avatar_url", "grade", "major", "goal")
 
@@ -90,6 +162,7 @@ def update_user(user_id, payload, now=None):
     if changed and now is not None:
         user.updated_at = now
     return user
+
 
 PRIVACY_FIELDS = ("show_online", "personalized_rec", "push_enabled")
 

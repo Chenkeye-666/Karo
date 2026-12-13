@@ -218,3 +218,111 @@ def test_ai_client_openai_sse_stream_and_error(app, monkeypatch):
             list(ai_client.stream_chat([{"role": "user", "content": "超时"}]))
     assert exc_info.value.code == STREAM_INTERRUPTED_CODE
     assert exc_info.value.status == 502
+
+
+def test_non_dev_envs_require_non_default_secret_key_and_honor_create_all(monkeypatch):
+    """prod / PRODUCTION / staging 等全部非开发环境禁止默认 SECRET_KEY，并响应 CREATE_ALL 覆盖。"""
+    from app import create_app
+    from app.config import Config, DEV_SECRET_KEY
+
+    for env_val in ("production", "PRODUCTION", "prod", "staging"):
+        class NonDevConfig(Config):
+            ENV = env_val
+            SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
+
+        monkeypatch.delenv("SECRET_KEY", raising=False)
+        with pytest.raises(RuntimeError):
+            create_app(NonDevConfig)
+
+        monkeypatch.setenv("SECRET_KEY", DEV_SECRET_KEY)
+        with pytest.raises(RuntimeError):
+            create_app(NonDevConfig)
+
+        monkeypatch.setenv("SECRET_KEY", "x" * 32)
+        monkeypatch.setenv("CREATE_ALL", "0")
+        built = create_app(NonDevConfig)
+        assert built.config["SECRET_KEY"] == "x" * 32
+        assert built.config["CREATE_ALL"] is False
+        assert built.config["ALLOW_DEV_OTP"] is False
+
+
+def test_nested_validation_error_and_request_too_large_envelope(app):
+    """嵌套 Marshmallow ValidationError 不再 500 TypeError；超大请求体返回 413 FILE_TOO_LARGE。"""
+    from app.modules.brain.schemas import NoteUpdateSchema
+
+    @app.post("/api/v1/_test/nested-validate")
+    def _nested():
+        NoteUpdateSchema().load({"tags": [123]})
+        return {"ok": True}  # pragma: no cover
+
+    resp = app.test_client().post("/api/v1/_test/nested-validate", headers=TZ_HEADER)
+    assert resp.status_code == 422
+    assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+    app.config["MAX_CONTENT_LENGTH"] = 64
+    big = app.test_client().post(
+        "/api/v1/account/otp/send",
+        data="{" + "a" * 200 + "}",
+        content_type="application/json",
+        headers=TZ_HEADER,
+    )
+    assert big.status_code == 413
+    assert big.get_json()["error"]["code"] == "FILE_TOO_LARGE"
+
+
+def test_ai_quota_cannot_be_bypassed_by_switching_client_timezone(app, monkeypatch):
+    """切换 X-Client-Timezone（东十四区 / 西十二区）不可绕过 AI 每日额度。"""
+    from zoneinfo import ZoneInfo
+
+    monkeypatch.setitem(app.config, "LLM_API_KEY", "")
+    monkeypatch.setitem(app.config, "AI_DAILY_QUOTA_PER_USER", 1)
+
+    with app.app_context():
+        ai_client.complete_chat(
+            [{"role": "user", "content": "第1次"}],
+            user_id=202,
+            client_tz=ZoneInfo("Pacific/Kiritimati"),
+            mock_reply="OK",
+        )
+        with pytest.raises(ApiError) as exc_info:
+            ai_client.complete_chat(
+                [{"role": "user", "content": "切时区绕过"}],
+                user_id=202,
+                client_tz=ZoneInfo("Etc/GMT+12"),
+                mock_reply="NO",
+            )
+    assert exc_info.value.status == 429
+    assert exc_info.value.code == "AI_QUOTA_EXCEEDED"
+
+
+def test_ai_client_incomplete_read_invalid_scheme_and_iso_utc_aware(app, monkeypatch):
+    """http.client.IncompleteRead 与非法 LLM_BASE_URL 均转为 AIClientError；iso_utc 兼容 aware datetime。"""
+    from datetime import datetime, timedelta, timezone
+    import http.client
+
+    from app.common import storage
+    from app.common.response import iso_utc
+
+    dt_plus8 = datetime(2026, 12, 13, 12, 0, 0, tzinfo=timezone(timedelta(hours=8)))
+    assert iso_utc(dt_plus8) == "2026-12-13T04:00:00Z"
+
+    monkeypatch.setitem(app.config, "LLM_API_KEY", "sk-test-key")
+    monkeypatch.setitem(app.config, "LLM_BASE_URL", "file:///etc/passwd")
+    with app.app_context():
+        with pytest.raises(ai_client.AIClientError):
+            list(ai_client.stream_chat([{"role": "user", "content": "bad url"}]))
+
+    monkeypatch.setitem(app.config, "LLM_BASE_URL", "https://example.invalid/v1")
+
+    def _incomplete(req, timeout=None):
+        raise http.client.IncompleteRead(b"partial")
+
+    monkeypatch.setattr(ai_client.urllib.request, "urlopen", _incomplete)
+    with app.app_context():
+        with pytest.raises(ai_client.AIClientError) as exc_info:
+            list(ai_client.stream_chat([{"role": "user", "content": "cut"}]))
+        assert exc_info.value.status == 502 and exc_info.value.code == STREAM_INTERRUPTED_CODE
+
+        # storage 路径穿越防御
+        with pytest.raises(FileNotFoundError):
+            storage.read_stored_bytes("/uploads/../../etc/passwd")

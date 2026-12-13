@@ -4,9 +4,16 @@ on:
   push:
     branches:
       - main
+      - frontend
+      - backend-a
+      - backend-b
       - 'pr/**'
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -24,16 +31,26 @@ jobs:
           cache: pip
           cache-dependency-path: code/server/requirements.txt
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - name: Install dependencies
         run: pip install -r code/server/requirements.txt
 
-      - name: Framework tests (routes / 501 / auth / timezone / envelope)
+      - name: Backend tests (pytest / SQLite)
         working-directory: code/server
         run: python -m pytest -q
 
       - name: Mini program syntax check
         run: |
-          for f in $(find code/miniprogram -name '*.js'); do node --check "$f"; done
+          find code/miniprogram -name '*.js' -print0 | xargs -0 -n 1 node --check
+
+      - name: Mini program unit & Flask integration tests (node --test)
+        working-directory: code/miniprogram
+        env:
+          KARO_PYTHON: python
+        run: node --test tests/*.test.js
 
       - name: Contract count check (must be 53)
         run: |
@@ -80,6 +97,25 @@ jobs:
 
       - name: Create schema
         run: MYSQL_PWD=ci-local-only mysql -h 127.0.0.1 -uroot karo_test < code/server/schema.sql
+
+      - name: Verify MySQL migrations (fresh baseline idempotency + legacy upgrade)
+        working-directory: code/server
+        run: |
+          python -c "
+          from scripts.migrate import run_migrations
+          applied, skipped = run_migrations('mysql+pymysql://root:ci-local-only@127.0.0.1:3306/karo_test?charset=utf8mb4')
+          assert applied == 0 and skipped >= 8, (applied, skipped)
+          "
+          MYSQL_PWD=ci-local-only mysql -h 127.0.0.1 -uroot -e "
+            CREATE DATABASE karo_mig_test DEFAULT CHARSET=utf8mb4;
+            USE karo_mig_test;
+            CREATE TABLE timer_session (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, mode VARCHAR(16) NOT NULL DEFAULT 'pomodoro') ENGINE=InnoDB;
+            CREATE TABLE twin_message (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, role VARCHAR(16) NOT NULL, content TEXT NOT NULL, created_at DATETIME(3) NOT NULL) ENGINE=InnoDB;
+            CREATE TABLE solve_session (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, question_text TEXT NOT NULL, knowledge_tags JSON NULL, created_at DATETIME(3) NOT NULL) ENGINE=InnoDB;
+            CREATE TABLE wrong_question (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, session_id BIGINT UNSIGNED NULL, question_text TEXT NOT NULL) ENGINE=InnoDB;
+          "
+          python scripts/migrate.py --db-url "mysql+pymysql://root:ci-local-only@127.0.0.1:3306/karo_mig_test?charset=utf8mb4"
+          python scripts/migrate.py --db-url "mysql+pymysql://root:ci-local-only@127.0.0.1:3306/karo_mig_test?charset=utf8mb4"
 
       - name: Run tests against MySQL
         working-directory: code/server

@@ -88,7 +88,7 @@ def token(app):
         return create_token(1)
 
 
-# MySQL（CI 直连库）用例前需要清空的业务表；schema_migrations 不在其中，保持迁移状态。
+# MySQL（CI 直连库）用例前需要清空的业务表；schema_migration 不在其中，保持迁移状态。
 MYSQL_WIPE_TABLES = (
     "brain_chunk", "brain_diary", "brain_file", "brain_note",
     "palace_item", "palace_room", "palace_skin",

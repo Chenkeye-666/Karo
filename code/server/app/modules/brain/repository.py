@@ -1,9 +1,13 @@
 """brain 数据访问层：所有查询必须带 user_id 过滤，禁止跨模块查表，不在本层 commit。"""
 
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 
 from app.extensions import db
 from app.modules.brain.models import BrainChunk, BrainDiary, BrainFile, BrainNote, utcnow_naive
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def get_file_by_hash(user_id, file_hash):
@@ -39,6 +43,32 @@ def create_brain_file(user_id, *, title, file_type, oss_url, file_hash, subject_
     return rec
 
 
+def claim_file_for_retry(user_id, file_id, *, title, file_type, oss_url, subject_tag, stale_before, now=None):
+    """原子抢占 failed 或超时卡死 parsing 文件以重试解析（更新 file_type/title/oss_url，不 commit）。"""
+    ts = now or utcnow_naive()
+    values = {
+        "title": title,
+        "file_type": file_type,
+        "oss_url": oss_url,
+        "parse_status": "parsing",
+        "summary": "",
+        "created_at": ts,
+    }
+    if subject_tag:
+        values["subject_tag"] = subject_tag
+
+    retryable = or_(
+        BrainFile.parse_status == "failed",
+        and_(BrainFile.parse_status == "parsing", BrainFile.created_at <= stale_before),
+    )
+    res = db.session.execute(
+        db.update(BrainFile)
+        .where(BrainFile.user_id == user_id, BrainFile.id == file_id, retryable)
+        .values(**values)
+    )
+    return res.rowcount == 1
+
+
 def list_brain_files(user_id, *, keyword=None, file_type=None, subject_tag=None, page=1, page_size=20):
     """按 user_id + 关键词/类型/科目筛选并分页返回 (items, total)。（BRN-05）"""
     filters = [BrainFile.user_id == user_id]
@@ -47,8 +77,8 @@ def list_brain_files(user_id, *, keyword=None, file_type=None, subject_tag=None,
     if subject_tag:
         filters.append(BrainFile.subject_tag == subject_tag)
     if keyword:
-        pattern = f"%{keyword}%"
-        filters.append(or_(BrainFile.title.like(pattern), BrainFile.summary.like(pattern)))
+        pattern = f"%{_escape_like(keyword)}%"
+        filters.append(or_(BrainFile.title.like(pattern, escape="\\"), BrainFile.summary.like(pattern, escape="\\")))
 
     total = db.session.execute(db.select(func.count(BrainFile.id)).where(*filters)).scalar() or 0
     offset = (page - 1) * page_size
