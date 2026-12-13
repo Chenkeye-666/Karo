@@ -1,38 +1,430 @@
-"""solve 服务层声明：函数签名 + 实现步骤要点，业务待团队实现（规格书 §5）。
-
-当前所有函数体只有 raise NotImplementedError（路由暂未调用），
-由 app/common/errors.py 的 NotImplementedError handler 统一转 501。
+"""solve 服务层：已实现 OCR 占位（SLV-01）、提交求解（SLV-03 POST）、详情读（SLV-03 GET）、
+错题本（SLV-04/05）与跨模块归属校验；解题历史（SLV-06）、引导式求解（SLV-07）、变式题（SLV-08）
+仍抛 NotImplementedError，由全局 handler 转 501。
 """
 
+import hashlib
+import re
+from pathlib import Path
 
-def ocr(user_id, payload):
-    """SLV-01：拍照 OCR 识题。
+from sqlalchemy.exc import IntegrityError
 
-    实现步骤：
-    1. 校验图片 ≤10MB 且格式合法。
-    2. 调用 OCR 得到题目文本并返回可编辑预览；低置信度段落标红。
-    3. OCR 失败提示重拍，可改手动录入。
+from app.common import ai_client, storage
+from app.common.errors import ApiError
+from app.common.response import iso_utc
+from app.common.streaming import ndjson_delta, ndjson_done
+from app.extensions import db
+from app.modules.account import service as account_service
+from app.modules.solve import repository
+from app.modules.solve import settings as solve_settings
+from app.modules.solve.models import (
+    REVIEW_STATUS_MASTERED,
+    REVIEW_STATUS_NEW,
+    REVIEW_STATUS_REVIEWED,
+    STATUS_SOLVED,
+    _utcnow,
+)
+
+MAX_INT64 = (1 << 63) - 1
+
+SOLVE_STEP_MARK = "【解题步骤】"
+SOLVE_ANSWER_MARK = "【最终答案】"
+SOLVE_TAGS_MARK = "【知识点】"
+SOLVE_REVIEW_MARK = "【是否需核对】"
+SOLVE_MAX_STEPS = 20
+SOLVE_MAX_TAGS = 5
+UNCERTAIN_WORDS = ("不确定", "无法确认", "信息不足")
+OCR_ALLOWED_EXTS = (".png", ".jpg", ".jpeg")
+OCR_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+OCR_JPEG_MAGIC = b"\xff\xd8\xff"
+SOLVE_SYSTEM_PROMPT = (
+    "你是一名中学理科辅导老师。请用中文讲解，严格按以下四段固定格式输出，"
+    "四段标题必须逐字保留，不要输出 JSON、不要加代码块：\n"
+    "【解题步骤】\n"
+    "每行一步，行首用 1. 2. 3. 编号，只写思路与推导。\n"
+    "【最终答案】\n"
+    "只写最终结果一行。\n"
+    "【知识点】\n"
+    "用顿号分隔的 1-5 个知识点标签。\n"
+    "【是否需核对】\n"
+    "只写“是”或“否”；信息不足、题目有歧义或你不确定时必须写“是”。"
+)
+SOLVE_MOCK_REPLY = (
+    "【解题步骤】\n"
+    "1. 读取题干中的已知条件与待求量。\n"
+    "2. 选择对应公式或定理解开中间量。\n"
+    "3. 代入计算并检查单位与量级。\n\n"
+    "【最终答案】\n"
+    "【占位答案】当前为本地降级模式，未接入真实模型，请核对题干后重试。\n\n"
+    "【知识点】\n"
+    "题干理解、公式代入\n\n"
+    "【是否需核对】\n"
+    "是\n"
+)
+
+
+def normalize_question(text: str) -> str:
+    """定向全半角归一化：全角空格转半角、全角 ASCII 区间减 0xFEE0，其余原样，再去掉所有空白。
+
+    刻意不用 NFKC（避免 x² 与 x₂ 被兼容分解成 x2 而误判重复），也不做 lower。
     """
-    raise NotImplementedError("solve.ocr 待实现（SLV-01）")
+    result = []
+    for ch in text:
+        if ch == "　":
+            result.append(" ")
+        elif "！" <= ch <= "～":
+            result.append(chr(ord(ch) - 0xFEE0))
+        else:
+            result.append(ch)
+    return re.sub(r"\s+", "", "".join(result))
 
-def create_session(user_id, payload):
-    """SLV-03：提交求解（流式）。
 
-    实现步骤：
-    1. 校验题干预非空 ≤2000 字、source 合法。
-    2. 组装解题 Prompt → 流式推理 → 结构化解析（步骤/答案/知识点）。
-    3. 写 solve_session(status=solved/failed)；不确定答案标注「需核对」。
-    """
-    raise NotImplementedError("solve.create_session 待实现（SLV-03）")
+def question_hash(text: str) -> str:
+    """题干去重指纹：恒 64 位小写 hex，绝不空串。"""
+    return hashlib.sha256(normalize_question(text).encode("utf-8")).hexdigest()
+
+
+_MARKS = (SOLVE_STEP_MARK, SOLVE_ANSWER_MARK, SOLVE_TAGS_MARK, SOLVE_REVIEW_MARK)
+_STEP_PREFIX_RE = re.compile(r"^\s*(?:\d{1,2}\s*[.、)．]|[(（]\s*\d{1,2}\s*[)）])\s*")
+
+
+def _extract_section(text: str, mark: str):
+    start = text.find(mark)
+    if start < 0:
+        return None
+    start += len(mark)
+    end = len(text)
+    for other in _MARKS:
+        if other == mark:
+            continue
+        pos = text.find(other, start)
+        if 0 <= pos < end:
+            end = pos
+    return text[start:end].strip()
+
+
+def _fallback_steps(full: str) -> list[str]:
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", full) if p.strip()]
+    if not paragraphs:
+        return [full] if full else ["（模型未返回可解析的解题内容）"]
+    if len(paragraphs) > SOLVE_MAX_STEPS:
+        head = paragraphs[: SOLVE_MAX_STEPS - 1]
+        tail = "\n".join(paragraphs[SOLVE_MAX_STEPS - 1 :])
+        return head + [tail]
+    return paragraphs
+
+
+def _split_steps(body: str) -> list[str]:
+    lines = [p.strip() for p in re.split(r"\n+", body) if p.strip()]
+    cleaned = [_STEP_PREFIX_RE.sub("", p).strip() for p in lines]
+    return [s for s in cleaned if s]
+
+
+def _parse_review_flag(section: str) -> bool:
+    body = section.strip()
+    has_yes = "是" in body
+    has_no = "否" in body
+    if has_yes and not has_no:
+        return True
+    if has_no and not has_yes:
+        return False
+    return True
+
+
+def _parse_solution(text: str, subject_tag: str) -> dict:
+    """四段中文模板解析 + 强兜底：任何字段类型都不许漂移。"""
+    full = (text or "").strip()
+    fallback_used = False
+
+    steps_section = _extract_section(full, SOLVE_STEP_MARK)
+    steps = _split_steps(steps_section) if steps_section else []
+    if not steps:
+        steps = _fallback_steps(full)
+        fallback_used = True
+
+    answer_section = _extract_section(full, SOLVE_ANSWER_MARK)
+    final_answer = answer_section or ""
+    if not final_answer:
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", full) if p.strip()]
+        final_answer = paragraphs[-1] if paragraphs else full
+        fallback_used = True
+
+    tags_section = _extract_section(full, SOLVE_TAGS_MARK)
+    tags = []
+    if tags_section:
+        for part in re.split(r"[、,，;；\s]+", tags_section):
+            p = part.strip()
+            if p and p not in tags:
+                tags.append(p)
+    if not tags:
+        tags = [subject_tag] if subject_tag else []
+        fallback_used = True
+    tags = tags[:SOLVE_MAX_TAGS]
+
+    review_section = _extract_section(full, SOLVE_REVIEW_MARK)
+    if review_section is None:
+        needs_review = True
+        fallback_used = True
+    else:
+        needs_review = _parse_review_flag(review_section)
+        # 关键词只在段内兜底，不看全文
+        if any(word in review_section for word in UNCERTAIN_WORDS):
+            needs_review = True
+    if fallback_used:
+        needs_review = True
+
+    return {
+        "solution_steps": steps,
+        "final_answer": final_answer.strip(),
+        "knowledge_tags": tags,
+        "needs_review": bool(needs_review),
+    }
+
+
+def _build_solve_messages(question_text: str, subject_tag: str) -> list[dict]:
+    hint = f"科目：{subject_tag}\n" if subject_tag else ""
+    return [
+        {"role": "system", "content": SOLVE_SYSTEM_PROMPT},
+        {"role": "user", "content": f"{hint}题目：{question_text}"},
+    ]
+
+
+def _format_size_limit(max_bytes: int) -> str:
+    if max_bytes >= 1024 * 1024 and max_bytes % (1024 * 1024) == 0:
+        return f"{max_bytes // (1024 * 1024)}MB"
+    if max_bytes >= 1024 * 1024:
+        return f"{max_bytes / (1024 * 1024):.1f}MB"
+    return f"{max_bytes} 字节"
+
+
+def _dump_session(rec) -> dict:
+    """详情读 10 键：数组过滤非字符串元素，字符串兜底 or ""。"""
+    return {
+        "id": rec.id,
+        "subject_tag": rec.subject_tag or "",
+        "source": rec.source or "",
+        "question_text": rec.question_text or "",
+        "image_url": rec.image_url or "",
+        "solution_steps": [x for x in (rec.solution_steps or []) if isinstance(x, str)],
+        "final_answer": rec.final_answer or "",
+        "knowledge_tags": [x for x in (rec.knowledge_tags or []) if isinstance(x, str)],
+        "needs_review": bool(rec.needs_review),
+        "created_at": iso_utc(rec.created_at),
+    }
+
+
+def _dump_wrong(rec) -> dict:
+    """错题 10 键：session_id/reviewed_at 可 None，数组过滤，其余字符串同 _dump_session 一律 or ""。"""
+    return {
+        "id": rec.id,
+        "session_id": rec.session_id,
+        "question_text": rec.question_text or "",
+        "subject_tag": rec.subject_tag or "",
+        "answer": rec.answer or "",
+        "knowledge_tags": [x for x in (rec.knowledge_tags or []) if isinstance(x, str)],
+        "wrong_reason": rec.wrong_reason or "",
+        "review_status": rec.review_status,
+        "reviewed_at": iso_utc(rec.reviewed_at),
+        "created_at": iso_utc(rec.created_at),
+    }
+
+
+def ocr(user_id, file_storage, payload):
+    """SLV-01：拍照识题。校验顺序严格照 brain：
+    ensure_active_user → 取 file（无/空文件名 422）→ 扩展名白名单（422）
+    → read(max_bytes + 1) → 空文件 422 → 超限 413 FILE_TOO_LARGE
+    → 验魔数 422 → save_bytes(namespace="solve") 落盘 → 返回占位题干。
+    mock 阶段不写 solve_session、不扣 AI 额度。"""
+    account_service.ensure_active_user(user_id)
+
+    if file_storage is None or not getattr(file_storage, "filename", ""):
+        raise ApiError("VALIDATION_ERROR", "请上传有效的 file 文件", 422)
+
+    filename = file_storage.filename
+    ext = Path(filename or "").suffix.lower()
+    if ext not in OCR_ALLOWED_EXTS:
+        raise ApiError("VALIDATION_ERROR", "仅支持 png、jpg、jpeg 格式", 422)
+
+    max_bytes = solve_settings.solve_max_image_bytes()
+    raw_bytes = file_storage.read(max_bytes + 1)
+    if not raw_bytes:
+        raise ApiError("VALIDATION_ERROR", "上传文件内容不能为空", 422)
+    if len(raw_bytes) > max_bytes:
+        raise ApiError("FILE_TOO_LARGE", f"文件大小不能超过 {_format_size_limit(max_bytes)}", 413)
+
+    if ext == ".png" and not raw_bytes.startswith(OCR_PNG_MAGIC):
+        raise ApiError("VALIDATION_ERROR", "无效的 PNG 图片文件头", 422)
+    if ext in (".jpg", ".jpeg") and not raw_bytes.startswith(OCR_JPEG_MAGIC):
+        raise ApiError("VALIDATION_ERROR", "无效的 JPEG 图片文件头", 422)
+
+    image_url = storage.save_bytes(user_id, filename, raw_bytes, namespace="solve")
+
+    if solve_settings.ocr_provider() != "mock":
+        raise ApiError("NOT_IMPLEMENTED", "OCR 供应商尚未接入", 501)
+
+    subject_tag = (payload.get("subject_tag") or "").strip()
+    label = f"【拍照识题占位 · {subject_tag}】" if subject_tag else "【拍照识题占位】"
+    return {
+        "question_text": f"{label}请核对或补充题干后点击求解",
+        "image_url": image_url,
+        "uncertain_segments": ["当前为占位识别，请手动补充或修改题干"],
+    }
+
+
+def create_session(user_id, payload, client_tz=None):
+    """SLV-03：提交求解（流式）。账号/额度校验与 db.session.remove() 都在首帧前完成；
+    流结束后才解析并单事务落库，断流不落库；commit 成功后发且仅发一次 done。"""
+    account_service.ensure_active_user(user_id)
+    question_text = payload["question_text"]
+    subject_tag = (payload.get("subject_tag") or "").strip()
+    source = payload["source"]
+    image_url = payload.get("image_url") or ""
+    messages = _build_solve_messages(question_text, subject_tag)
+    chosen_model = solve_settings.solve_llm_model()
+
+    db.session.remove()
+
+    chunk_iter = ai_client.stream_chat(
+        messages,
+        user_id=user_id,
+        client_tz=client_tz,
+        mock_reply=SOLVE_MOCK_REPLY,
+        model=chosen_model,
+        max_tokens=solve_settings.solve_llm_max_tokens(),
+        timeout=solve_settings.solve_llm_timeout_seconds(),
+    )
+
+    def _events():
+        collected = []
+        for delta in chunk_iter:
+            if not delta:
+                continue
+            collected.append(delta)
+            yield ndjson_delta(delta)
+
+        full_text = "".join(collected).strip()
+        if not full_text:
+            raise ai_client.AIClientError()
+
+        parsed = _parse_solution(full_text, subject_tag)
+        try:
+            rec = repository.create_solve_session(user_id, {
+                "subject_tag": subject_tag,
+                "source": source,
+                "question_text": question_text,
+                "image_url": image_url,
+                "solution_steps": parsed["solution_steps"],
+                "final_answer": parsed["final_answer"],
+                "knowledge_tags": parsed["knowledge_tags"],
+                "needs_review": parsed["needs_review"],
+                "model": chosen_model,
+                "status": STATUS_SOLVED,
+            })
+            db.session.commit()
+            session_id = rec.id
+        except Exception:
+            db.session.rollback()
+            raise
+
+        yield ndjson_done({"session_id": session_id})
+
+    return _events()
+
 
 def get_session(user_id, session_id):
-    """SLV-03：解题结果。
+    """SLV-03：解题结果详情读。"""
+    account_service.ensure_active_user(user_id)
+    if not isinstance(session_id, int) or session_id < 1 or session_id > MAX_INT64:
+        raise ApiError("NOT_FOUND", "解题记录不存在", 404)
+    rec = repository.get_solve_session(user_id, session_id)
+    if rec is None:
+        raise ApiError("NOT_FOUND", "解题记录不存在", 404)
+    return _dump_session(rec)
 
-    实现步骤：
-    1. 按 user_id + id 查 solve_session，越权 404。
-    2. 返回分步过程/最终答案/知识点标签/状态。
-    """
-    raise NotImplementedError("solve.get_session 待实现（SLV-03）")
+
+def create_wrong(user_id, payload):
+    """SLV-04：一键收入错题本（(user_id, question_hash) 去重，重复 409）。"""
+    account_service.ensure_active_user(user_id)
+    rec = repository.get_solve_session(user_id, payload["session_id"])
+    if rec is None:
+        raise ApiError("NOT_FOUND", "解题记录不存在", 404)
+    h = question_hash(rec.question_text)
+    if repository.get_wrong_by_hash(user_id, h) is not None:
+        raise ApiError("WRONG_DUPLICATE", "该题已在错题本中", 409)
+    try:
+        w = repository.create_wrong_question(user_id, {
+            "session_id": rec.id,
+            "question_text": rec.question_text,
+            "question_hash": h,
+            "subject_tag": rec.subject_tag or "",
+            "answer": rec.final_answer or "",
+            "knowledge_tags": [x for x in (rec.knowledge_tags or []) if isinstance(x, str)],
+            "wrong_reason": (payload.get("wrong_reason") or "").strip(),
+            "review_status": REVIEW_STATUS_NEW,
+        })
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        raise ApiError("WRONG_DUPLICATE", "该题已在错题本中", 409)
+    return {"wrong": _dump_wrong(w)}
+
+
+def list_wrongs(user_id, params):
+    """SLV-05：错题筛选（subject_tag/review_status 空串不筛）。"""
+    account_service.ensure_active_user(user_id)
+    subject_tag = (params.get("subject_tag") or "").strip()
+    review_status = (params.get("review_status") or "").strip()
+    rows = repository.list_wrong_questions(user_id, {
+        "subject_tag": subject_tag,
+        "review_status": review_status,
+    })
+    return {"items": [_dump_wrong(x) for x in rows]}
+
+
+def update_wrong(user_id, wrong_id, payload):
+    """SLV-05：补错因 / 标记掌握（reviewed_at 联动）。"""
+    account_service.ensure_active_user(user_id)
+    if not payload:
+        raise ApiError("VALIDATION_ERROR", "至少传入一项待更新字段", 422)
+    rec = repository.get_wrong_question(user_id, wrong_id)
+    if rec is None:
+        raise ApiError("NOT_FOUND", "错题不存在", 404)
+    if "wrong_reason" in payload:
+        rec.wrong_reason = (payload["wrong_reason"] or "").strip()
+    if "review_status" in payload:
+        new_status = payload["review_status"]
+        if new_status in (REVIEW_STATUS_REVIEWED, REVIEW_STATUS_MASTERED):
+            if rec.reviewed_at is None:
+                rec.reviewed_at = _utcnow()
+        elif new_status == REVIEW_STATUS_NEW:
+            rec.reviewed_at = None
+        rec.review_status = new_status
+    db.session.commit()
+    return {"wrong": _dump_wrong(rec)}
+
+
+def delete_wrong(user_id, wrong_id):
+    """SLV-05：删除错题。"""
+    account_service.ensure_active_user(user_id)
+    rec = repository.get_wrong_question(user_id, wrong_id)
+    if rec is None:
+        raise ApiError("NOT_FOUND", "错题不存在", 404)
+    db.session.delete(rec)
+    db.session.commit()
+    return {}
+
+
+def get_linkable_resource(user_id, resource_type, resource_id):
+    """跨模块只读归属：palace 链接错题用；不校验账号状态，非法/不存在一律 None。"""
+    if not isinstance(resource_id, int) or resource_id < 1 or resource_id > MAX_INT64:
+        return None
+    if resource_type != "wrong":
+        return None
+    rec = repository.get_wrong_question(user_id, resource_id)
+    if rec is None:
+        return None
+    return {"id": rec.id, "type": "wrong", "title": (rec.question_text or "")[:120], "content": rec.answer or ""}
+
 
 def list_sessions(user_id, params):
     """SLV-06：解题历史。
@@ -43,41 +435,6 @@ def list_sessions(user_id, params):
     """
     raise NotImplementedError("solve.list_sessions 待实现（SLV-06）")
 
-def create_wrong(user_id, payload):
-    """SLV-04：一键收入错题本。
-
-    实现步骤：
-    1. 校验会话归属；同题重复收录返回 409。
-    2. 写 wrong_question 并关联知识点标签；错因可后补。
-    """
-    raise NotImplementedError("solve.create_wrong 待实现（SLV-04）")
-
-def list_wrongs(user_id, params):
-    """SLV-05：错题筛选 / 重做。
-
-    实现步骤：
-    1. 按 user_id + 科目/复习状态筛选错题。
-    2. 返回 items（题干/标签/错因/复习状态）。
-    """
-    raise NotImplementedError("solve.list_wrongs 待实现（SLV-05）")
-
-def update_wrong(user_id, wrong_id, payload):
-    """SLV-05：补错因 / 标记掌握。
-
-    实现步骤：
-    1. 按 user_id + id 查错题，越权 404。
-    2. 更新错因/复习状态；标记 mastered 时记录 reviewed_at。
-    """
-    raise NotImplementedError("solve.update_wrong 待实现（SLV-05）")
-
-def delete_wrong(user_id, wrong_id):
-    """SLV-05：删除错题。
-
-    实现步骤：
-    1. 按 user_id + id 校验归属。
-    2. 删除错题，不影响 brain 中其他资料。
-    """
-    raise NotImplementedError("solve.delete_wrong 待实现（SLV-05）")
 
 def hints(user_id, payload):
     """SLV-07：引导式分步求解。
@@ -88,6 +445,7 @@ def hints(user_id, payload):
     3. 最后一步才返回完整过程；V0.1 结果页保留「换种讲法」入口。
     """
     raise NotImplementedError("solve.hints 待实现（SLV-07）")
+
 
 def variants(user_id, payload):
     """SLV-08：变式题推荐。

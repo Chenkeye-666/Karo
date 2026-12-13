@@ -1,0 +1,68 @@
+"""solve 模块内配置读取：优先 current_app.config，其次环境变量，最后内置默认值。
+
+本期不改全局 app/config.py，故 SOLVE_* / OCR_* 收敛在模块内；后续若迁入 app/config.py，
+同名 key 会自动优先命中，本文件无需改动。
+"""
+
+import os
+
+from flask import current_app
+
+DEFAULT_SOLVE_LLM_MODEL = "deepseek-chat"
+DEFAULT_SOLVE_LLM_TIMEOUT_SECONDS = 30.0
+DEFAULT_SOLVE_LLM_MAX_TOKENS = 1200
+DEFAULT_SOLVE_MAX_IMAGE_BYTES = 10 * 1024 * 1024
+DEFAULT_OCR_PROVIDER = "mock"
+
+
+def _config():
+    try:
+        return current_app.config
+    except RuntimeError:
+        return {}
+
+
+def _read(config_key: str, env_key: str, default):
+    cfg = _config()
+    value = cfg.get(config_key) if cfg else None
+    if value is None:
+        raw = os.getenv(env_key)
+        value = default if raw is None or not str(raw).strip() else str(raw).strip()
+    return value
+
+
+def _read_number(config_key: str, env_key: str, default, cast):
+    raw = _read(config_key, env_key, default)
+    try:
+        return cast(raw)
+    except (TypeError, ValueError):
+        return default
+
+
+def solve_llm_model() -> str:
+    """求解模型 id（落库到 solve_session.model，列宽 32，故截断）。"""
+    return str(_read("SOLVE_LLM_MODEL", "SOLVE_LLM_MODEL", DEFAULT_SOLVE_LLM_MODEL))[:32]
+
+
+def solve_llm_timeout_seconds() -> float:
+    return _read_number("SOLVE_LLM_TIMEOUT_SECONDS", "SOLVE_LLM_TIMEOUT_SECONDS", DEFAULT_SOLVE_LLM_TIMEOUT_SECONDS, float)
+
+
+def solve_llm_max_tokens() -> int:
+    return _read_number("SOLVE_LLM_MAX_TOKENS", "SOLVE_LLM_MAX_TOKENS", DEFAULT_SOLVE_LLM_MAX_TOKENS, int)
+
+
+def solve_max_image_bytes() -> int:
+    return _read_number("SOLVE_MAX_IMAGE_BYTES", "SOLVE_MAX_IMAGE_BYTES", DEFAULT_SOLVE_MAX_IMAGE_BYTES, int)
+
+
+def ocr_provider() -> str:
+    return str(_read("OCR_PROVIDER", "OCR_PROVIDER", DEFAULT_OCR_PROVIDER)).strip().lower()
+
+
+def ocr_api_key() -> str:
+    return str(_read("OCR_API_KEY", "OCR_API_KEY", "") or "").strip()
+
+
+def ocr_base_url() -> str:
+    return str(_read("OCR_BASE_URL", "OCR_BASE_URL", "") or "").strip()

@@ -1,6 +1,6 @@
-"""solve 请求 Schema 声明（团队实现端点时在 routes 中 Schema().load() 使用）。"""
+"""solve 请求 Schema 声明：JSON 端点走 get_json_object，multipart 端点走 request.form + request.files。"""
 
-from marshmallow import EXCLUDE, Schema, fields, validate
+from marshmallow import EXCLUDE, Schema, fields, pre_load, validate
 
 
 class BaseSchema(Schema):
@@ -9,8 +9,7 @@ class BaseSchema(Schema):
 
 
 class OcrSchema(BaseSchema):
-    """POST /solve/ocr（SLV-01）：图片文件必填 + 可选科目。"""
-    file = fields.Raw(required=True)
+    """POST /solve/ocr（SLV-01）：图片走 request.files["file"]，表单只校验可选科目。"""
     subject_tag = fields.String(validate=validate.Length(max=32))
 
 class SolveCreateSchema(BaseSchema):
@@ -19,6 +18,12 @@ class SolveCreateSchema(BaseSchema):
     subject_tag = fields.String(validate=validate.Length(max=32))
     question_text = fields.String(required=True, validate=validate.Length(min=1, max=2000))
     image_url = fields.String(validate=validate.Length(max=255))
+
+    @pre_load
+    def _strip_question_text(self, data, **kwargs):
+        if isinstance(data, dict) and isinstance(data.get("question_text"), str):
+            data["question_text"] = data["question_text"].strip()
+        return data
 
 class SolveDetailQuerySchema(BaseSchema):
     """GET /solve/sessions/{id}（SLV-03）：无入参。"""
