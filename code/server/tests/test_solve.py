@@ -1,0 +1,533 @@
+"""solve 错题本 4 端点 + 详情读 + 跨模块归属 + question_hash 工具自测。"""
+
+import io
+import json
+
+import pytest
+from marshmallow import ValidationError
+from sqlalchemy import func, text
+
+from conftest import auth
+from app.common import ai_client
+from app.extensions import db
+from app.modules.solve import repository
+from app.modules.solve import settings as solve_settings
+from app.modules.solve import service as solve_service
+from app.modules.solve.models import SolveSession, WrongQuestion
+from app.modules.solve.schemas import SolveCreateSchema
+from app.modules.solve.service import get_linkable_resource, normalize_question, question_hash
+
+
+@pytest.fixture()
+def seeded(app, _clean_db):
+    from app.modules.account.models import UserAccount
+    with app.app_context():
+        db.session.add(UserAccount(id=1, phone="13800000000", status="active"))
+        db.session.add(UserAccount(id=2, phone="13800000002", status="active"))
+        db.session.commit()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _solve_isolated(app, tmp_path, monkeypatch):
+    monkeypatch.setitem(app.config, "UPLOAD_DIR", str(tmp_path / "uploads"))
+    ai_client.clear_quota_store()
+    yield
+    ai_client.clear_quota_store()
+
+
+def _seed_session(app, user_id=1, question_text="1+1=?", **kwargs):
+    defaults = dict(
+        user_id=user_id,
+        subject_tag="数学",
+        source="manual",
+        question_text=question_text,
+        image_url="",
+        solution_steps=["第一步", "第二步"],
+        final_answer="2",
+        knowledge_tags=["加法"],
+        needs_review=False,
+        model="",
+        status="solved",
+    )
+    defaults.update(kwargs)
+    with app.app_context():
+        s = SolveSession(**defaults)
+        db.session.add(s)
+        db.session.commit()
+        return s.id
+
+
+def test_normalize_fullwidth_and_space():
+    assert question_hash("Ａ") == question_hash("A")
+    assert question_hash("1　2") == question_hash("1 2")
+
+
+def test_normalize_superscript_not_nfkc():
+    assert question_hash("x²") != question_hash("x₂")
+
+
+def test_normalize_case_sensitive():
+    assert question_hash("x") != question_hash("X")
+
+
+def test_question_hash_64_hex():
+    h = question_hash("")
+    assert len(h) == 64
+    assert all(c in "0123456789abcdef" for c in h)
+
+
+def test_schema_strips_blank_question():
+    with pytest.raises(ValidationError):
+        SolveCreateSchema().load({"source": "manual", "question_text": "   "})
+
+
+def test_get_session_shape(client, token, app, seeded):
+    sid = _seed_session(app)
+    resp = client.get(f"/api/v1/solve/sessions/{sid}", headers=auth(token))
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert set(data.keys()) == {
+        "id", "subject_tag", "source", "question_text", "image_url",
+        "solution_steps", "final_answer", "knowledge_tags", "needs_review", "created_at",
+    }
+    assert isinstance(data["needs_review"], bool)
+    assert all(isinstance(x, str) for x in data["solution_steps"])
+    assert all(isinstance(x, str) for x in data["knowledge_tags"])
+    assert data["created_at"].endswith("Z")
+
+
+def test_get_session_null_defaults(client, token, app, seeded):
+    sid = _seed_session(app, solution_steps=None, final_answer=None, knowledge_tags=None)
+    data = client.get(f"/api/v1/solve/sessions/{sid}", headers=auth(token)).get_json()["data"]
+    assert data["solution_steps"] == []
+    assert data["knowledge_tags"] == []
+    assert data["final_answer"] == ""
+
+
+def test_get_session_other_user(client, token, app, seeded):
+    sid = _seed_session(app, user_id=2)
+    resp = client.get(f"/api/v1/solve/sessions/{sid}", headers=auth(token))
+    assert resp.status_code == 404
+    assert resp.get_json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_get_session_locked(client, token, app, seeded):
+    sid = _seed_session(app)
+    with app.app_context():
+        db.session.execute(text("UPDATE user_account SET status='locked' WHERE id=1"))
+        db.session.commit()
+    resp = client.get(f"/api/v1/solve/sessions/{sid}", headers=auth(token))
+    assert resp.status_code == 401
+    assert resp.get_json()["error"]["code"] == "UNAUTHORIZED"
+
+
+def test_create_wrong_ok(client, token, app, seeded):
+    sid = _seed_session(app, question_text="1+1=?", final_answer="2", knowledge_tags=["加法"], subject_tag="数学")
+    resp = client.post("/api/v1/solve/wrongs", json={"session_id": sid}, headers=auth(token))
+    assert resp.status_code == 201
+    w = resp.get_json()["data"]["wrong"]
+    assert w["answer"] == "2"
+    assert w["review_status"] == "new"
+    assert w["reviewed_at"] is None
+    assert w["subject_tag"] == "数学"
+    with app.app_context():
+        wq = db.session.execute(db.select(WrongQuestion).where(WrongQuestion.user_id == 1)).scalar_one()
+        assert len(wq.question_hash) == 64
+
+
+def test_create_wrong_duplicate(client, token, app, seeded):
+    sid = _seed_session(app)
+    r1 = client.post("/api/v1/solve/wrongs", json={"session_id": sid}, headers=auth(token))
+    assert r1.status_code == 201
+    r2 = client.post("/api/v1/solve/wrongs", json={"session_id": sid}, headers=auth(token))
+    assert r2.status_code == 409
+    assert r2.get_json()["error"]["code"] == "WRONG_DUPLICATE"
+
+
+def test_create_wrong_integrity_fallback(client, token, app, seeded, monkeypatch):
+    sid = _seed_session(app, question_text="1+1=?", subject_tag="数学")
+    h = question_hash("1+1=?")
+    with app.app_context():
+        db.session.add(WrongQuestion(user_id=1, session_id=sid, question_text="1+1=?", question_hash=h, subject_tag="数学", answer="2", review_status="new"))
+        db.session.commit()
+    monkeypatch.setattr(repository, "get_wrong_by_hash", lambda user_id, qh: None)
+    resp = client.post("/api/v1/solve/wrongs", json={"session_id": sid}, headers=auth(token))
+    assert resp.status_code == 409
+    assert resp.get_json()["error"]["code"] == "WRONG_DUPLICATE"
+    r2 = client.get("/api/v1/solve/wrongs", headers=auth(token))
+    assert r2.status_code == 200
+
+
+def test_create_wrong_other_session(client, token, app, seeded):
+    sid = _seed_session(app, user_id=2)
+    resp = client.post("/api/v1/solve/wrongs", json={"session_id": sid}, headers=auth(token))
+    assert resp.status_code == 404
+    assert resp.get_json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_create_wrong_reason_rules(client, token, app, seeded):
+    sid = _seed_session(app)
+    r1 = client.post("/api/v1/solve/wrongs", json={"session_id": sid}, headers=auth(token))
+    assert r1.status_code == 201
+    assert r1.get_json()["data"]["wrong"]["wrong_reason"] == ""
+
+    sid2 = _seed_session(app, question_text="2+2=?")
+    r2 = client.post("/api/v1/solve/wrongs", json={"session_id": sid2, "wrong_reason": "x" * 501}, headers=auth(token))
+    assert r2.status_code == 422
+
+
+def test_create_wrong_invalid_session_id(client, token, app, seeded):
+    r1 = client.post("/api/v1/solve/wrongs", json={}, headers=auth(token))
+    assert r1.status_code == 422
+    r2 = client.post("/api/v1/solve/wrongs", json={"session_id": 0}, headers=auth(token))
+    assert r2.status_code == 422
+
+
+def test_list_wrongs_shape_and_order(client, token, app, seeded):
+    sid1 = _seed_session(app, question_text="1+1=?")
+    sid2 = _seed_session(app, question_text="2+2=?")
+    client.post("/api/v1/solve/wrongs", json={"session_id": sid1}, headers=auth(token))
+    client.post("/api/v1/solve/wrongs", json={"session_id": sid2}, headers=auth(token))
+    resp = client.get("/api/v1/solve/wrongs", headers=auth(token))
+    items = resp.get_json()["data"]["items"]
+    assert len(items) == 2
+    expected_keys = {
+        "id", "session_id", "question_text", "subject_tag", "answer",
+        "knowledge_tags", "wrong_reason", "review_status", "reviewed_at", "created_at",
+    }
+    for item in items:
+        assert set(item.keys()) == expected_keys
+    ids = [x["id"] for x in items]
+    assert ids == sorted(ids, reverse=True)
+
+
+def test_list_wrongs_filter_subject(client, token, app, seeded):
+    s1 = _seed_session(app, question_text="1+1=?", subject_tag="数学")
+    s2 = _seed_session(app, question_text="2+2=?", subject_tag="英语")
+    client.post("/api/v1/solve/wrongs", json={"session_id": s1}, headers=auth(token))
+    client.post("/api/v1/solve/wrongs", json={"session_id": s2}, headers=auth(token))
+    r_all = client.get("/api/v1/solve/wrongs?subject_tag=", headers=auth(token))
+    assert len(r_all.get_json()["data"]["items"]) == 2
+    r_math = client.get("/api/v1/solve/wrongs?subject_tag=数学", headers=auth(token))
+    items = r_math.get_json()["data"]["items"]
+    assert len(items) == 1
+    assert items[0]["subject_tag"] == "数学"
+
+
+def test_list_wrongs_filter_review_status(client, token, app, seeded):
+    s1 = _seed_session(app, question_text="1+1=?")
+    s2 = _seed_session(app, question_text="2+2=?")
+    w1 = client.post("/api/v1/solve/wrongs", json={"session_id": s1}, headers=auth(token)).get_json()["data"]["wrong"]
+    client.post("/api/v1/solve/wrongs", json={"session_id": s2}, headers=auth(token))
+    client.patch(f"/api/v1/solve/wrongs/{w1['id']}", json={"review_status": "mastered"}, headers=auth(token))
+    r = client.get("/api/v1/solve/wrongs?review_status=mastered", headers=auth(token))
+    items = r.get_json()["data"]["items"]
+    assert len(items) == 1
+    assert items[0]["review_status"] == "mastered"
+
+
+def test_list_wrongs_locked(client, token, app, seeded):
+    with app.app_context():
+        db.session.execute(text("UPDATE user_account SET status='locked' WHERE id=1"))
+        db.session.commit()
+    resp = client.get("/api/v1/solve/wrongs", headers=auth(token))
+    assert resp.status_code == 401
+
+
+def test_update_wrong_rules(client, token, app, seeded):
+    sid = _seed_session(app)
+    w = client.post("/api/v1/solve/wrongs", json={"session_id": sid, "wrong_reason": "算错了"}, headers=auth(token)).get_json()["data"]["wrong"]
+    wid = w["id"]
+    r_empty = client.patch(f"/api/v1/solve/wrongs/{wid}", json={}, headers=auth(token))
+    assert r_empty.status_code == 422
+    r_clear = client.patch(f"/api/v1/solve/wrongs/{wid}", json={"wrong_reason": ""}, headers=auth(token))
+    assert r_clear.status_code == 200
+    assert r_clear.get_json()["data"]["wrong"]["wrong_reason"] == ""
+    items = client.get("/api/v1/solve/wrongs", headers=auth(token)).get_json()["data"]["items"]
+    assert items[0]["wrong_reason"] == ""
+
+
+def test_update_wrong_reviewed_at(client, token, app, seeded):
+    sid = _seed_session(app)
+    w = client.post("/api/v1/solve/wrongs", json={"session_id": sid}, headers=auth(token)).get_json()["data"]["wrong"]
+    wid = w["id"]
+    r1 = client.patch(f"/api/v1/solve/wrongs/{wid}", json={"review_status": "reviewed"}, headers=auth(token))
+    assert r1.get_json()["data"]["wrong"]["reviewed_at"] is not None
+    r2 = client.patch(f"/api/v1/solve/wrongs/{wid}", json={"review_status": "new"}, headers=auth(token))
+    assert r2.get_json()["data"]["wrong"]["reviewed_at"] is None
+
+
+def test_update_delete_other_user(client, token, app, seeded):
+    from app.common.auth import create_token
+    sid = _seed_session(app, user_id=2)
+    with app.app_context():
+        other_token = create_token(2)
+    w = client.post("/api/v1/solve/wrongs", json={"session_id": sid}, headers=auth(other_token)).get_json()["data"]["wrong"]
+    wid = w["id"]
+    r_patch = client.patch(f"/api/v1/solve/wrongs/{wid}", json={"wrong_reason": "x"}, headers=auth(token))
+    assert r_patch.status_code == 404
+    r_del = client.delete(f"/api/v1/solve/wrongs/{wid}", headers=auth(token))
+    assert r_del.status_code == 404
+
+
+def test_delete_wrong(client, token, app, seeded):
+    sid = _seed_session(app)
+    w = client.post("/api/v1/solve/wrongs", json={"session_id": sid}, headers=auth(token)).get_json()["data"]["wrong"]
+    wid = w["id"]
+    resp = client.delete(f"/api/v1/solve/wrongs/{wid}", headers=auth(token))
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["data"] == {}
+    assert "meta" in body
+
+
+def test_get_linkable_resource(client, token, app, seeded):
+    sid = _seed_session(app, question_text="1+1=?", final_answer="2")
+    w = client.post("/api/v1/solve/wrongs", json={"session_id": sid}, headers=auth(token)).get_json()["data"]["wrong"]
+    wid = w["id"]
+    with app.app_context():
+        res = get_linkable_resource(1, "wrong", wid)
+        assert res is not None
+        assert set(res.keys()) == {"id", "type", "title", "content"}
+        assert res["type"] == "wrong"
+        assert get_linkable_resource(2, "wrong", wid) is None
+        assert get_linkable_resource(1, "wrong", 0) is None
+        assert get_linkable_resource(1, "wrong", -1) is None
+        assert get_linkable_resource(1, "wrong", 1 << 63) is None
+        assert get_linkable_resource(1, "note", wid) is None
+        db.session.execute(text("UPDATE user_account SET status='locked' WHERE id=1"))
+        db.session.commit()
+        res2 = get_linkable_resource(1, "wrong", wid)
+    assert res2 is not None and res2["type"] == "wrong"
+
+
+def test_ocr_placeholder_png(client, token, app, seeded):
+    raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 10
+    resp = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png")}, content_type="multipart/form-data", headers=auth(token))
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert "拍照识题占位" in data["question_text"]
+    assert data["image_url"].startswith("/uploads/solve/1/")
+    assert data["uncertain_segments"] == ["当前为占位识别，请手动补充或修改题干"]
+    with app.app_context():
+        count = db.session.execute(db.select(func.count()).select_from(SolveSession)).scalar_one()
+        assert count == 0
+
+
+def test_ocr_subject_tag_echo(client, token, app, seeded):
+    raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 10
+    resp = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png"), "subject_tag": "数学"}, content_type="multipart/form-data", headers=auth(token))
+    assert resp.status_code == 200
+    assert "数学" in resp.get_json()["data"]["question_text"]
+
+
+def test_ocr_missing_file(client, token, app, seeded):
+    resp = client.post("/api/v1/solve/ocr", data={}, content_type="multipart/form-data", headers=auth(token))
+    assert resp.status_code == 422
+    assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_ocr_empty_file(client, token, app, seeded):
+    resp = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(b""), "q.png")}, content_type="multipart/form-data", headers=auth(token))
+    assert resp.status_code == 422
+    assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_ocr_bad_ext(client, token, app, seeded):
+    resp = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(b"hello"), "q.txt")}, content_type="multipart/form-data", headers=auth(token))
+    assert resp.status_code == 422
+    assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_ocr_magic_mismatch(client, token, app, seeded):
+    resp = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(b"GIF89a......"), "q.png")}, content_type="multipart/form-data", headers=auth(token))
+    assert resp.status_code == 422
+    assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_ocr_too_large(client, token, app, seeded, monkeypatch):
+    monkeypatch.setitem(app.config, "SOLVE_MAX_IMAGE_BYTES", 1024)
+    raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 2000
+    resp = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png")}, content_type="multipart/form-data", headers=auth(token))
+    assert resp.status_code == 413
+    assert resp.get_json()["error"]["code"] == "FILE_TOO_LARGE"
+
+
+def test_ocr_locked(client, token, app, seeded):
+    with app.app_context():
+        db.session.execute(text("UPDATE user_account SET status='locked' WHERE id=1"))
+        db.session.commit()
+    raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 10
+    resp = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png")}, content_type="multipart/form-data", headers=auth(token))
+    assert resp.status_code == 401
+    assert resp.get_json()["error"]["code"] == "UNAUTHORIZED"
+
+
+def test_ocr_no_quota(client, token, app, seeded, monkeypatch):
+    monkeypatch.setattr(ai_client, "check_and_consume_quota", lambda *a, **k: pytest.fail("OCR 不应扣 AI 额度"))
+    raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 10
+    resp = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png")}, content_type="multipart/form-data", headers=auth(token))
+    assert resp.status_code == 200
+
+
+def test_stream_solved_and_detail(client, token, app, seeded, monkeypatch):
+    full_text = (
+        "【解题步骤】\n1. 设 x\n2. 移项得 x=1\n\n"
+        "【最终答案】\nx=1\n\n"
+        "【知识点】\n一元一次方程\n\n"
+        "【是否需核对】\n否\n"
+    )
+    third = len(full_text) // 3
+    chunks = [full_text[i:i + third] for i in range(0, len(full_text), third)]
+    monkeypatch.setattr(ai_client, "stream_chat", lambda *a, **k: iter(chunks))
+    resp = client.post("/api/v1/solve/sessions", json={"source": "manual", "question_text": "x+1=2", "subject_tag": "数学"}, headers=auth(token))
+    assert resp.status_code == 200
+    lines = [json.loads(x) for x in resp.get_data(as_text=True).splitlines() if x.strip()]
+    deltas = [x for x in lines if x["type"] == "delta"]
+    dones = [x for x in lines if x["type"] == "done"]
+    assert len(deltas) >= 1
+    assert len(dones) == 1
+    assert dones[0]["data"]["session_id"] > 0
+    sid = dones[0]["data"]["session_id"]
+    detail = client.get(f"/api/v1/solve/sessions/{sid}", headers=auth(token)).get_json()["data"]
+    assert set(detail.keys()) == {
+        "id", "subject_tag", "source", "question_text", "image_url",
+        "solution_steps", "final_answer", "knowledge_tags", "needs_review", "created_at",
+    }
+    assert detail["solution_steps"] == ["设 x", "移项得 x=1"]
+    assert detail["final_answer"] == "x=1"
+    assert detail["knowledge_tags"] == ["一元一次方程"]
+    assert detail["needs_review"] is False
+    assert detail["subject_tag"] == "数学"
+    assert detail["source"] == "manual"
+    assert detail["created_at"].endswith("Z")
+
+
+def test_stream_mock_default_parseable(client, token, app, seeded):
+    resp = client.post("/api/v1/solve/sessions", json={"source": "manual", "question_text": "1+1=?"}, headers=auth(token))
+    assert resp.status_code == 200
+    lines = [json.loads(x) for x in resp.get_data(as_text=True).splitlines() if x.strip()]
+    dones = [x for x in lines if x["type"] == "done"]
+    assert len(dones) == 1
+    sid = dones[0]["data"]["session_id"]
+    detail = client.get(f"/api/v1/solve/sessions/{sid}", headers=auth(token)).get_json()["data"]
+    assert detail["solution_steps"]
+    assert detail["final_answer"]
+    assert detail["needs_review"] is True
+    with app.app_context():
+        rec = db.session.execute(db.select(SolveSession).where(SolveSession.id == sid)).scalar_one()
+        assert rec.model == solve_settings.solve_llm_model()
+
+
+def test_stream_empty_reply_502(client, token, app, seeded, monkeypatch):
+    monkeypatch.setattr(ai_client, "stream_chat", lambda *a, **k: iter([]))
+    resp = client.post("/api/v1/solve/sessions", json={"source": "manual", "question_text": "1+1=?"}, headers=auth(token))
+    assert resp.status_code == 502
+    assert resp.get_json()["error"]["code"] == "STREAM_INTERRUPTED"
+    with app.app_context():
+        count = db.session.execute(db.select(func.count()).select_from(SolveSession)).scalar_one()
+        assert count == 0
+
+
+def test_stream_interrupt_midway(client, token, app, seeded, monkeypatch):
+    def gen():
+        yield "第一片"
+        raise ai_client.AIClientError()
+    monkeypatch.setattr(ai_client, "stream_chat", lambda *a, **k: gen())
+    resp = client.post("/api/v1/solve/sessions", json={"source": "manual", "question_text": "1+1=?"}, headers=auth(token))
+    assert resp.status_code == 200
+    lines = [json.loads(x) for x in resp.get_data(as_text=True).splitlines() if x.strip()]
+    assert "error" in lines[-1]
+    assert lines[-1]["error"]["code"] == "STREAM_INTERRUPTED"
+    assert not any(x.get("type") == "done" for x in lines)
+    with app.app_context():
+        count = db.session.execute(db.select(func.count()).select_from(SolveSession)).scalar_one()
+        assert count == 0
+
+
+def test_stream_quota_429(client, token, app, seeded):
+    app.config["AI_DAILY_QUOTA_PER_USER"] = 1
+    r1 = client.post("/api/v1/solve/sessions", json={"source": "manual", "question_text": "1+1=?"}, headers=auth(token))
+    assert r1.status_code == 200
+    r2 = client.post("/api/v1/solve/sessions", json={"source": "manual", "question_text": "1+1=?"}, headers=auth(token))
+    assert r2.status_code == 429
+    assert r2.get_json()["error"]["code"] == "AI_QUOTA_EXCEEDED"
+
+
+def test_stream_blank_question_422(client, token, app, seeded):
+    resp = client.post("/api/v1/solve/sessions", json={"source": "manual", "question_text": "   "}, headers=auth(token))
+    assert resp.status_code == 422
+
+
+def test_stream_image_url_relative(client, token, app, seeded, monkeypatch):
+    full_text = "【解题步骤】\n1. 步骤\n\n【最终答案】\n答案\n\n【知识点】\n数学\n\n【是否需核对】\n是\n"
+    monkeypatch.setattr(ai_client, "stream_chat", lambda *a, **k: iter([full_text]))
+    resp = client.post("/api/v1/solve/sessions", json={"source": "manual", "question_text": "1+1=?", "image_url": "/uploads/solve/1/a.png"}, headers=auth(token))
+    lines = [json.loads(x) for x in resp.get_data(as_text=True).splitlines() if x.strip()]
+    sid = lines[-1]["data"]["session_id"]
+    detail = client.get(f"/api/v1/solve/sessions/{sid}", headers=auth(token)).get_json()["data"]
+    assert detail["image_url"] == "/uploads/solve/1/a.png"
+
+
+def test_parse_sections_unit():
+    text = (
+        "【解题步骤】\n1. 读取条件\n2. 代入公式\n\n"
+        "【最终答案】\nx=1\n\n"
+        "【知识点】\n一元一次方程、方程、一元一次方程\n\n"
+        "【是否需核对】\n否\n"
+    )
+    parsed = solve_service._parse_solution(text, "数学")
+    assert parsed["solution_steps"] == ["读取条件", "代入公式"]
+    assert parsed["final_answer"] == "x=1"
+    assert parsed["knowledge_tags"] == ["一元一次方程", "方程"]
+    assert parsed["needs_review"] is False
+
+
+def test_parse_fallback_no_marks():
+    text = "这是第一段。\n\n这是第二段。\n\n这是最后答案。"
+    parsed = solve_service._parse_solution(text, "数学")
+    assert parsed["solution_steps"]
+    assert parsed["final_answer"] == "这是最后答案。"
+    assert parsed["knowledge_tags"] == ["数学"]
+    assert parsed["needs_review"] is True
+
+
+def test_parse_steps_cap_20():
+    paragraphs = [f"第{i}段" for i in range(1, 26)]
+    text = "\n\n".join(paragraphs)
+    parsed = solve_service._parse_solution(text, "")
+    assert len(parsed["solution_steps"]) == 20
+    assert "第25段" in parsed["solution_steps"][-1]
+
+
+def test_parse_tags_dedupe_max5():
+    text = (
+        "【解题步骤】\n1. 步骤\n\n"
+        "【最终答案】\n答案\n\n"
+        "【知识点】\n标签1、标签2、标签3、标签4、标签5、标签6、标签1\n\n"
+        "【是否需核对】\n否\n"
+    )
+    parsed = solve_service._parse_solution(text, "")
+    assert len(parsed["knowledge_tags"]) == 5
+
+
+def test_parse_needs_review_edges():
+    base = "【解题步骤】\n1. 步骤\n\n【最终答案】\n答案\n\n【知识点】\n数学\n\n【是否需核对】\n{review}\n"
+    assert solve_service._parse_solution(base.format(review="是"), "")["needs_review"] is True
+    assert solve_service._parse_solution(base.format(review="否"), "")["needs_review"] is False
+    no_review = "【解题步骤】\n1. 步骤\n\n【最终答案】\n答案\n\n【知识点】\n数学\n"
+    assert solve_service._parse_solution(no_review, "")["needs_review"] is True
+    uncertain = base.format(review="否，但存在不确定条件")
+    assert solve_service._parse_solution(uncertain, "")["needs_review"] is True
+
+
+def test_parse_review_not_fulltext():
+    text = (
+        "【解题步骤】\n1. 步骤\n\n"
+        "【最终答案】\n若信息不足，请补充题干\n\n"
+        "【知识点】\n数学\n\n"
+        "【是否需核对】\n否\n"
+    )
+    parsed = solve_service._parse_solution(text, "")
+    assert parsed["needs_review"] is False
