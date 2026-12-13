@@ -1,6 +1,6 @@
 -- Karo 初版数据库结构（MySQL 8 / InnoDB / utf8mb4）
 -- 对应 功能实现规格书.md 初版范围；建表后可在 app/__init__.py 启用 db.create_all 或执行本文件。
--- 约定：时间存 UTC（DATETIME(3)）、软删除用 deleted_at、所有查询必须带 user_id。
+-- 约定：时间存 UTC（DATETIME(3)）、所有业务查询必须带 user_id 过滤。
 
 CREATE TABLE IF NOT EXISTS user_account (
   id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS timer_checkin (
 CREATE TABLE IF NOT EXISTS twin_profile (
   id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id       BIGINT UNSIGNED NOT NULL,
-  avatar_id     VARCHAR(32) NOT NULL DEFAULT 'avatar_1',
+  avatar_id     VARCHAR(32) NOT NULL DEFAULT 'a1',
   personality   JSON NULL,
   catchphrases  JSON NULL,
   weakness      JSON NULL,
@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS twin_message (
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   KEY idx_msg_user_time (user_id, created_at),
+  KEY idx_msg_user_id (user_id, id),
   CONSTRAINT fk_msg_user FOREIGN KEY (user_id) REFERENCES user_account (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='学伴消息';
 
@@ -183,9 +184,11 @@ CREATE TABLE IF NOT EXISTS solve_session (
   solution_steps  JSON NULL,
   final_answer    TEXT NULL,
   knowledge_tags  JSON NULL,
+  needs_review    TINYINT(1) NOT NULL DEFAULT 0,
   model           VARCHAR(32) NOT NULL DEFAULT '',
   status          VARCHAR(16) NOT NULL DEFAULT 'solving' COMMENT 'solving/solved/failed',
   created_at      DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at      DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   KEY idx_solve_user_time (user_id, created_at),
   CONSTRAINT fk_solve_user FOREIGN KEY (user_id) REFERENCES user_account (id)
@@ -195,7 +198,9 @@ CREATE TABLE IF NOT EXISTS wrong_question (
   id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id         BIGINT UNSIGNED NOT NULL,
   session_id      BIGINT UNSIGNED NULL,
+  subject_tag     VARCHAR(32) NOT NULL DEFAULT '',
   question_text   TEXT NOT NULL,
+  question_hash   VARCHAR(64) NOT NULL DEFAULT '',
   answer          TEXT NULL,
   knowledge_tags  JSON NULL,
   wrong_reason    VARCHAR(500) NOT NULL DEFAULT '',
@@ -204,9 +209,11 @@ CREATE TABLE IF NOT EXISTS wrong_question (
   created_at      DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at      DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
+  UNIQUE KEY uk_wrong_user_hash (user_id, question_hash),
   KEY idx_wrong_user_status (user_id, review_status),
+  KEY idx_wrong_user_subject (user_id, subject_tag),
   CONSTRAINT fk_wrong_user FOREIGN KEY (user_id) REFERENCES user_account (id),
-  CONSTRAINT fk_wrong_session FOREIGN KEY (session_id) REFERENCES solve_session (id)
+  CONSTRAINT fk_wrong_session FOREIGN KEY (session_id) REFERENCES solve_session (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='错题本';
 
 CREATE TABLE IF NOT EXISTS palace_room (
@@ -254,3 +261,20 @@ CREATE TABLE IF NOT EXISTS palace_skin (
   unlock_condition VARCHAR(128) NOT NULL DEFAULT '',
   PRIMARY KEY (skin_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='物品皮肤字典';
+
+-- 迁移版本表与基线预置：新库建表即登记已内置的全部迁移版本，后续新增迁移可直接幂等运行 scripts/migrate.py
+CREATE TABLE IF NOT EXISTS schema_migration (
+  version    VARCHAR(64) NOT NULL,
+  applied_at DATETIME(3) NOT NULL,
+  PRIMARY KEY (version)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='数据库迁移版本记录';
+
+INSERT IGNORE INTO schema_migration (version, applied_at) VALUES
+  ('001_planned_sec', CURRENT_TIMESTAMP(3)),
+  ('002_twin_msg_user_id_idx', CURRENT_TIMESTAMP(3)),
+  ('003_solve_needs_review', CURRENT_TIMESTAMP(3)),
+  ('004_solve_updated_at', CURRENT_TIMESTAMP(3)),
+  ('005_wrong_subject_tag', CURRENT_TIMESTAMP(3)),
+  ('006_wrong_question_hash', CURRENT_TIMESTAMP(3)),
+  ('007_wrong_subject_idx', CURRENT_TIMESTAMP(3)),
+  ('008_wrong_hash_uk', CURRENT_TIMESTAMP(3));

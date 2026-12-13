@@ -1,82 +1,63 @@
 const api = require('../../services/api')
-
-const EMPTY_USER = { nickname: '', phone: '', grade: '', major: '', goal: '' }
-const EMPTY_PROFILE = {
-  personality: [],
-  questionnaire_version: 'v0',
-  privacy: { show_online: true, personalized_rec: true, push_enabled: true }
-}
+const account = require('../../services/account')
+const fields = [
+  { key: 'nickname', label: '昵称', max: 20 }, { key: 'grade', label: '年级', max: 16 },
+  { key: 'major', label: '专业', max: 32 }, { key: 'goal', label: '学习目标', max: 128 },
+  { key: 'avatar_url', label: '头像链接', max: 255 }
+]
+const groups = { personality: '性格', habits: '习惯', aesthetic: '审美', weakness: '想加强的能力', emotion_tendency: '陪伴偏好' }
+function labels(profile) { return Object.keys(groups).filter(k => profile[k].length).map(k => ({ name: groups[k], text: profile[k].join(' · ') })) }
 
 Page({
-  data: {
-    user: EMPTY_USER,
-    profile: EMPTY_PROFILE,
-    initial: 'K',
-    nickname: '',
-    editing: false,
-    saving: false
-  },
-
+  data: { fields, user: null, profile: null, panel: '', draft: {}, devices: null, busy: false, error: '',
+    switches: [{ key: 'show_online', label: '公开在线状态' }, { key: 'personalized_rec', label: '个性化学习建议' }, { key: 'push_enabled', label: '推送通知' }] },
   onShow() {
-    if (!wx.getStorageSync('token')) {
-      wx.reLaunch({ url: '/pages/login/index' })
-      return
-    }
+    if (!wx.getStorageSync('token')) return wx.reLaunch({ url: '/pages/login/index' })
     this.load()
   },
-
-  load() {
-    Promise.all([api.getMe(), api.getProfile()]).then((res) => {
-      const user = res[0]
-      this.setData({
-        user,
-        profile: res[1],
-        nickname: user.nickname,
-        initial: (user.nickname || 'K').slice(0, 1)
-      })
-    }).catch((err) => this.toast(err))
+  async load() {
+    try {
+      const [user, profile] = await Promise.all([api.getMe(), api.getProfile()])
+      this.setData({ user, profile, labels: labels(profile), initial: (user.nickname || 'K').slice(0, 1), error: '' })
+    } catch (err) { this.setData({ error: err.message }) }
   },
-
-  startEdit() {
-    this.setData({ editing: true })
+  open(e) {
+    const panel = e.currentTarget.dataset.panel
+    this.setData({ panel, draft: { ...this.data.user }, error: '' })
+    if (panel === 'devices') this.loadDevices()
   },
-
-  onNicknameInput(e) {
-    this.setData({ nickname: e.detail.value })
+  async loadDevices() {
+    this.setData({ devices: null, error: '' })
+    try { this.setData({ devices: (await account.devices()).items }) }
+    catch (e) { this.setData({ error: e.message }) }
   },
-
-  save() {
-    this.setData({ saving: true })
-    api.updateMe({ nickname: this.data.nickname }).then((user) => {
-      this.setData({
-        user,
-        editing: false,
-        saving: false,
-        initial: (user.nickname || 'K').slice(0, 1)
-      })
-      wx.showToast({ title: '已保存' })
-    }).catch((err) => {
-      this.setData({ saving: false })
-      this.toast(err)
-    })
-  },
-
-  togglePrivacy(e) {
-    const key = e.currentTarget.dataset.key
+  close() { this.setData({ panel: '', error: '' }) },
+  input(e) { this.setData({ ['draft.' + e.currentTarget.dataset.key]: e.detail.value }) },
+  async save() {
+    if (this.data.busy) return
+    this.setData({ busy: true, error: '' })
     const patch = {}
-    patch[key] = e.detail.value
-    api.updatePrivacy(patch).then((privacy) => {
-      this.setData({ 'profile.privacy': privacy })
-    }).catch((err) => this.toast(err))
+    fields.forEach(({ key }) => { if (this.data.user[key] !== this.data.draft[key]) patch[key] = this.data.draft[key] })
+    try {
+      const user = Object.keys(patch).length ? await api.updateMe(patch) : this.data.user
+      this.setData({ user, panel: '', initial: (user.nickname || 'K').slice(0, 1) })
+    } catch (e) { this.setData({ error: e.message }) }
+    finally { this.setData({ busy: false }) }
   },
-
+  questionnaireDone(e) { this.setData({ profile: e.detail, labels: labels(e.detail), panel: '' }) },
+  async privacy(e) {
+    if (this.data.busy) return
+    const key = e.currentTarget.dataset.key
+    const old = this.data.profile.privacy[key]
+    this.setData({ busy: true, ['profile.privacy.' + key]: e.detail.value, error: '' })
+    try { this.setData({ 'profile.privacy': await api.updatePrivacy({ [key]: e.detail.value }) }) }
+    catch (err) { this.setData({ ['profile.privacy.' + key]: old, error: err.message }) }
+    finally { this.setData({ busy: false }) }
+  },
+  timer() { wx.navigateTo({ url: '/pages/timer/index' }) },
   logout() {
     wx.removeStorageSync('token')
     getApp().globalData.token = ''
     wx.reLaunch({ url: '/pages/login/index' })
-  },
-
-  toast(err) {
-    wx.showToast({ title: err.message || '操作失败', icon: 'none' })
   }
 })

@@ -9,16 +9,16 @@
     "pages/me/index"
   ],
   "window": {
-    "navigationBarBackgroundColor": "#111827",
+    "navigationBarBackgroundColor": "#11182b",
     "navigationBarTextStyle": "white",
     "navigationBarTitleText": "Karo",
-    "backgroundColor": "#f5f6fa",
+    "backgroundColor": "#11182b",
     "backgroundTextStyle": "light"
   },
   "tabBar": {
-    "color": "#6b7280",
-    "selectedColor": "#2563eb",
-    "backgroundColor": "#ffffff",
+    "color": "#b0bad0",
+    "selectedColor": "#aaa4f4",
+    "backgroundColor": "#202940",
     "borderStyle": "black",
     "list": [
       { "pagePath": "pages/twin/index", "text": "学伴" },

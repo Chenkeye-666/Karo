@@ -1,4 +1,23 @@
-from conftest import ENDPOINTS
+from pathlib import Path
+import re
+
+import pytest
+
+from app import _WECHAT_PATCH_PATHS
+from conftest import ENDPOINTS, TZ_HEADER, url_of
+
+CONTRACT_PATH = Path(__file__).resolve().parents[2] / "contracts" / "api.md"
+_CONTRACT_LINE_RE = re.compile(
+    r"^- (?:★ )?(?:ACC|TMR|TWN|BRN|SLV|PLS)-\d{2}\s+(GET|POST|PATCH|PUT|DELETE)\s+(/\S+)"
+)
+
+
+def _normalize_flask_rule(rule: str) -> str:
+    return re.sub(r"<int:\w+>", "{id}", rule.removeprefix("/api/v1"))
+
+
+def _normalize_contract_path(path: str) -> str:
+    return re.sub(r"\{[^}]+\}", "{id}", path)
 
 
 def test_contract_endpoints_registered(app):
@@ -15,7 +34,60 @@ def test_contract_endpoints_registered(app):
     assert registered == expected
 
 
+def test_contract_markdown_matches_flask_routes_exactly(app):
+    """直接解析 code/contracts/api.md，校验 53 个 (method, path) 与 Flask 路由完全一致。"""
+    md_endpoints = set()
+    for line in CONTRACT_PATH.read_text(encoding="utf-8").splitlines():
+        m = _CONTRACT_LINE_RE.match(line.strip())
+        if m:
+            md_endpoints.add((m.group(1), _normalize_contract_path(m.group(2))))
+
+    flask_endpoints = set()
+    for rule in app.url_map.iter_rules():
+        if not rule.rule.startswith("/api/v1/"):
+            continue
+        for method in rule.methods:
+            if method in {"HEAD", "OPTIONS"}:
+                continue
+            flask_endpoints.add((method, _normalize_flask_rule(rule.rule)))
+
+    assert len(md_endpoints) == 53
+    assert md_endpoints == flask_endpoints
+
+
+def test_all_patch_routes_covered_by_wechat_override(app):
+    """所有 PATCH 端点均须被微信 POST + X-HTTP-Method-Override: PATCH 白名单覆盖。"""
+    patch_rules = [
+        rule.rule
+        for rule in app.url_map.iter_rules()
+        if rule.rule.startswith("/api/v1/") and "PATCH" in rule.methods
+    ]
+    assert patch_rules
+    for rule in patch_rules:
+        sample = url_of(rule)
+        assert _WECHAT_PATCH_PATHS.fullmatch(sample), f"PATCH 路由未纳入 _WECHAT_PATCH_PATHS 白名单：{rule}"
+
+
 def test_route_count_and_six_blueprints(app):
     rules = [r for r in app.url_map.iter_rules() if r.rule.startswith("/api/v1/")]
     assert len(rules) == 53
     assert set(app.blueprints) == {"account", "timer", "twin", "brain", "solve", "palace"}
+
+
+@pytest.mark.parametrize("endpoint", [e for e in ENDPOINTS if not e[7]], ids=lambda e: f"{e[1]} {e[2]}")
+def test_all_protected_endpoints_require_auth_401(client, endpoint):
+    """全部 51 个非公开端点无 Authorization 头必须返回 401 UNAUTHORIZED。"""
+    _, method, rule, *_ = endpoint
+    resp = client.open(url_of(rule), method=method, headers=TZ_HEADER)
+    assert resp.status_code == 401
+    assert resp.get_json()["error"]["code"] == "UNAUTHORIZED"
+
+
+def test_healthz_probe_requires_no_timezone_or_auth(client):
+    """/healthz 探针不要求 X-Client-Timezone 与 JWT，且透传/生成 X-Request-Id。"""
+    resp = client.get("/healthz", headers={"X-Request-Id": "probe-123"})
+    assert resp.status_code == 200
+    assert resp.headers.get("X-Request-Id") == "probe-123"
+    body = resp.get_json()
+    assert body["data"] == {"status": "ok"}
+    assert body["meta"]["request_id"] == "probe-123"

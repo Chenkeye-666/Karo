@@ -162,7 +162,34 @@ def finalize_session(user_id, session_id, target_status, end_at, paused_sec, dur
     """原子结算：仅当会话仍 ongoing/paused 时置为 target_status 并写结算值；返回受影响行数（0 或 1）。
 
     bulk update 不触发 onupdate，updated_at 必须显式写；status.in_ 条件保证并发下只有一个调用方结算成功。
+    仅 abort 写 interrupted=True；complete/settle 不碰 interrupted，保留库里原值（防覆盖 TMR-05 已上报的 true）。
     """
+    values = {
+        "status": target_status,
+        "end_at": end_at,
+        "paused_sec": paused_sec,
+        "duration_sec": duration_sec,
+        "cutoff_by_max_duration": cutoff,
+        "paused_at": None,
+        "updated_at": updated_at,
+    }
+    if target_status == TimerStatus.ABORTED:
+        values["interrupted"] = True
+    stmt = (
+        update(TimerSession)
+        .where(
+            TimerSession.id == session_id,
+            TimerSession.user_id == user_id,
+            TimerSession.status.in_([TimerStatus.ONGOING, TimerStatus.PAUSED]),
+        )
+        .values(**values)
+    )
+    result = db.session.execute(stmt, execution_options={"synchronize_session": False})
+    return result.rowcount
+
+
+def increment_interrupt(user_id, session_id, count, updated_at):
+    """原子累加 interrupt_count 并置 interrupted=True（仅 ongoing/paused）；返回受影响行数（0 或 1）。（TMR-05）"""
     stmt = (
         update(TimerSession)
         .where(
@@ -171,19 +198,10 @@ def finalize_session(user_id, session_id, target_status, end_at, paused_sec, dur
             TimerSession.status.in_([TimerStatus.ONGOING, TimerStatus.PAUSED]),
         )
         .values(
-            status=target_status,
-            end_at=end_at,
-            paused_sec=paused_sec,
-            duration_sec=duration_sec,
-            cutoff_by_max_duration=cutoff,
-            paused_at=None,
+            interrupted=True,
+            interrupt_count=TimerSession.interrupt_count + count,
             updated_at=updated_at,
         )
     )
     result = db.session.execute(stmt, execution_options={"synchronize_session": False})
     return result.rowcount
-
-
-def increment_interrupt(user_id, session_id, payload):
-    """更新 timer_session.interrupt_count/interrupted；必须带 user_id。（TMR-05，占位）"""
-    raise NotImplementedError("timer.increment_interrupt 待实现（TMR-05）")

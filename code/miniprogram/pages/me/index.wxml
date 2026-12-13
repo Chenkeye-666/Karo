@@ -1,49 +1,32 @@
 <view class="page">
-  <view class="card head">
-    <view class="avatar">{{initial}}</view>
-    <view class="info">
-      <view class="name">{{user.nickname || '未设置昵称'}}</view>
-      <view class="muted">{{user.grade || '未填年级'}}{{user.major ? ' · ' + user.major : ''}}</view>
-      <view class="muted">目标：{{user.goal || '还没设置备考目标'}}</view>
-    </view>
+  <view class="card head" wx:if="{{user}}">
+    <image wx:if="{{user.avatar_url}}" class="avatar" src="{{user.avatar_url}}" mode="aspectFill"/>
+    <view wx:else class="avatar">{{initial}}</view>
+    <view><view class="section-title">{{user.nickname || '学习者'}}</view><view class="muted">{{user.grade}} {{user.major}}</view><view class="accent">{{user.goal}}</view></view>
   </view>
-
-  <view class="card">
-    <view class="row">
-      <text>昵称</text>
-      <text wx:if="{{!editing}}" class="muted" bindtap="startEdit">{{user.nickname || '点击设置'}} 〉</text>
+  <view wx:if="{{error}}" class="notice">{{error}} <text class="link" wx:if="{{!user}}" bindtap="load">重新加载</text></view>
+  <block wx:if="{{user}}">
+    <questionnaire wx:if="{{panel === 'questionnaire'}}" user-id="{{user.id}}" bind:complete="questionnaireDone" bind:close="close"/>
+    <view wx:elif="{{panel === 'edit'}}" class="card">
+      <view class="section-title">编辑资料</view>
+      <view wx:for="{{fields}}" wx:key="key" class="spaced"><text class="muted">{{item.label}}</text><input class="field-input" value="{{draft[item.key]}}" maxlength="{{item.max}}" data-key="{{item.key}}" bindinput="input"/></view>
+      <button class="btn-primary spaced" disabled="{{busy}}" bindtap="save">保存资料</button><button class="btn-ghost spaced" disabled="{{busy}}" bindtap="close">取消</button>
     </view>
-    <view class="edit-row" wx:if="{{editing}}">
-      <input class="input" maxlength="20" value="{{nickname}}" bindinput="onNicknameInput" />
-      <button class="btn-primary mini" loading="{{saving}}" bindtap="save">保存</button>
+    <view wx:elif="{{panel === 'devices'}}" class="card">
+      <view class="section-title">登录设备</view>
+      <view class="row" wx:for="{{devices}}" wx:key="id"><text>{{item.platform || '未知平台'}}</text><text class="muted">{{item.last_active_at}}</text></view>
+      <view class="hint" wx:if="{{devices && !devices.length}}">暂无设备记录</view>
+      <text class="link" wx:if="{{error}}" bindtap="loadDevices">重试</text><button class="btn-ghost spaced" bindtap="close">返回</button>
     </view>
-    <view class="row"><text>手机号</text><text class="muted">{{user.phone}}</text></view>
-  </view>
-
-  <view class="card">
-    <view class="section-title">画像摘要</view>
-    <view class="tags" wx:if="{{profile.personality.length}}">
-      <text class="tag" wx:for="{{profile.personality}}" wx:key="*this">{{item}}</text>
-    </view>
-    <view class="muted" wx:else>画像未完成，完成 25 题问卷后这里会展示性格/习惯标签</view>
-    <view class="muted version">问卷版本：{{profile.questionnaire_version}}</view>
-  </view>
-
-  <view class="card">
-    <view class="section-title">隐私设置</view>
-    <view class="row">
-      <text>公开在线状态</text>
-      <switch checked="{{profile.privacy.show_online}}" data-key="show_online" color="#2563eb" bindchange="togglePrivacy" />
-    </view>
-    <view class="row">
-      <text>个性化推荐</text>
-      <switch checked="{{profile.privacy.personalized_rec}}" data-key="personalized_rec" color="#2563eb" bindchange="togglePrivacy" />
-    </view>
-    <view class="row">
-      <text>推送通知</text>
-      <switch checked="{{profile.privacy.push_enabled}}" data-key="push_enabled" color="#2563eb" bindchange="togglePrivacy" />
-    </view>
-  </view>
-
-  <view class="card logout" bindtap="logout"><text>退出登录</text></view>
+    <block wx:else>
+      <view class="card"><view class="between"><view class="section-title">我的学习偏好</view><text class="link" data-panel="edit" bindtap="open">编辑资料 ›</text></view>
+        <view class="row" wx:for="{{labels}}" wx:key="name"><text>{{item.name}}</text><text class="muted">{{item.text}}</text></view>
+        <view class="hint" wx:if="{{!labels.length}}">填写学习问卷，生成你的偏好标签。</view>
+        <button class="btn-ghost spaced" data-panel="questionnaire" bindtap="open">{{profile.completed_at ? '重新测评 · ' + profile.questionnaire_version : '填写画像问卷'}}</button>
+      </view>
+      <view class="card"><view class="section-title">数据与隐私</view><view class="row" wx:for="{{switches}}" wx:key="key"><text>{{item.label}}</text><switch color="#847cc7" disabled="{{busy}}" checked="{{profile.privacy[item.key]}}" data-key="{{item.key}}" bindchange="privacy"/></view></view>
+      <view class="card"><view class="row" bindtap="timer">专注时钟 <text>›</text></view><view class="row" data-panel="devices" bindtap="open">账号安全与登录设备 <text>›</text></view></view>
+      <button class="btn-ghost" bindtap="logout">退出登录</button>
+    </block>
+  </block>
 </view>

@@ -95,7 +95,7 @@ def test_focus_complete_at_exact_cap(client, token, app):
 
 
 def test_focus_abort_no_cap(client, token, app):
-    """abort 未超时 focus → aborted、cutoff=False、interrupted=False。"""
+    """abort 未超时 focus → aborted、cutoff=False、interrupted=True。"""
     sid = _create(client, token, "focus").get_json()["data"]["session"]["id"]
     _backdate_start_at(app, sid, 2 * 3600)
     resp = _abort(client, token, sid)
@@ -103,11 +103,11 @@ def test_focus_abort_no_cap(client, token, app):
     data = resp.get_json()["data"]
     assert data["session"]["status"] == "aborted"
     assert data["session"]["cutoff_by_max_duration"] is False
-    assert data["session"]["interrupted"] is False
+    assert data["session"]["interrupted"] is True
 
 
 def test_focus_abort_truncated(client, token, app):
-    """abort 超时 focus 5h → aborted、duration=14400、cutoff=True、interrupted=False。"""
+    """abort 超时 focus 5h → aborted、duration=14400、cutoff=True、interrupted=True。"""
     sid = _create(client, token, "focus").get_json()["data"]["session"]["id"]
     _backdate_start_at(app, sid, 5 * 3600)
     resp = _abort(client, token, sid)
@@ -116,4 +116,4 @@ def test_focus_abort_truncated(client, token, app):
     assert data["session"]["status"] == "aborted"
     assert data["session"]["duration_sec"] == 14400
     assert data["session"]["cutoff_by_max_duration"] is True
-    assert data["session"]["interrupted"] is False
+    assert data["session"]["interrupted"] is True

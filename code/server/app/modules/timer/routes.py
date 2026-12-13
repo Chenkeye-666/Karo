@@ -1,26 +1,22 @@
-"""timer 路由：已实现创建/更新/完成/放弃/进行中/历史/统计 7 个端点，其余 2 个占位返回 501。"""
+"""timer 路由：9 个端点全部已实现，无 501 占位。"""
 
 from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
-from app.common.response import failure, success
+from app.common.response import success
 from app.modules.timer.schemas import (
-    SessionCreateSchema,
-    SessionUpdateSchema,
-    SessionOutSchema,
-    SessionListQuerySchema,
-    StatsQuerySchema,
-    MonthStatsQuerySchema,
     CheckinOutSchema,
+    InterruptSchema,
+    MonthStatsQuerySchema,
+    SessionCreateSchema,
+    SessionListQuerySchema,
+    SessionOutSchema,
+    SessionUpdateSchema,
+    StatsQuerySchema,
 )
 from app.modules.timer import service as timer_service
 
 bp = Blueprint("timer", __name__, url_prefix="/api/v1/timer")
-
-
-def _todo(path, func, owner, sprint, spec):
-    message = f"timer {path}：负责人 {owner} / Sprint {sprint} / 功能 {func} / 规格书 {spec}"
-    return failure("NOT_IMPLEMENTED", message, 501)
 
 
 def _dump(session):
@@ -32,7 +28,7 @@ def _dump(session):
 @bp.post("/sessions")
 @auth_required
 def create_session():
-    # countdown 到点懒结算，保证任何入口看到的状态都已收敛；interrupt 是 501 占位，不影响
+    # countdown 到点懒结算，保证任何入口看到的状态都已收敛
     timer_service.settle_expired(g.user_id, g.client_tz)
     payload = SessionCreateSchema().load(request.get_json(silent=True) or {})
     session = timer_service.create_session(g.user_id, payload)
@@ -88,7 +84,9 @@ def get_stats():
 @auth_required
 def report_interrupt(session_id):
     timer_service.settle_expired(g.user_id, g.client_tz)
-    return _todo("POST /sessions/{id}/interrupt", "TMR-05", "C", "W2", "§2 TMR-05")
+    payload = InterruptSchema().load(request.get_json(silent=True) or {})
+    session = timer_service.report_interrupt(g.user_id, session_id, payload)
+    return success({"session": _dump(session)}, status=200)
 
 @bp.get("/stats/month")
 @auth_required

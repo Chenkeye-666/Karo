@@ -5,14 +5,14 @@ const { request } = require('./request')
 // 页面只从这里取 path，禁止手写 URL
 const PATHS = {
   account: {
-    otpSend: { method: 'POST', path: '/account/otp/send', status: '待实现' },
-    login: { method: 'POST', path: '/account/login', status: '待实现' },
-    me: { method: 'GET', path: '/account/me', status: '待实现' },
-    meUpdate: { method: 'PATCH', path: '/account/me', status: '待实现' },
-    profile: { method: 'GET', path: '/account/profile', status: '待实现' },
-    privacy: { method: 'PUT', path: '/account/privacy', status: '待实现' },
-    questionnaire: { method: 'POST', path: '/account/questionnaire', status: '后续' },
-    devices: { method: 'GET', path: '/account/devices', status: '后续' }
+    otpSend: { method: 'POST', path: '/account/otp/send', status: '已实现' },
+    login: { method: 'POST', path: '/account/login', status: '已实现' },
+    me: { method: 'GET', path: '/account/me', status: '已实现' },
+    meUpdate: { method: 'PATCH', path: '/account/me', status: '已实现' },
+    profile: { method: 'GET', path: '/account/profile', status: '已实现' },
+    privacy: { method: 'PUT', path: '/account/privacy', status: '已实现' },
+    questionnaire: { method: 'POST', path: '/account/questionnaire', status: '已实现' },
+    devices: { method: 'GET', path: '/account/devices', status: '已实现' }
   },
   timer: {
     sessions: { method: 'POST', path: '/timer/sessions', status: '已实现' },
@@ -22,29 +22,29 @@ const PATHS = {
     active: { method: 'GET', path: '/timer/sessions/active', status: '已实现' },
     list: { method: 'GET', path: '/timer/sessions', status: '已实现' },
     stats: { method: 'GET', path: '/timer/stats', status: '已实现' },
-    interrupt: { method: 'POST', path: '/timer/sessions/{id}/interrupt', status: '待实现' },
+    interrupt: { method: 'POST', path: '/timer/sessions/{id}/interrupt', status: '已实现' },
     statsMonth: { method: 'GET', path: '/timer/stats/month', status: '已实现' }
   },
   twin: {
-    config: { method: 'POST', path: '/twin/config', status: '待实现' },
-    profile: { method: 'GET', path: '/twin/profile', status: '待实现' },
-    messages: { method: 'GET', path: '/twin/messages', status: '待实现' },
-    messageSend: { method: 'POST', path: '/twin/messages', status: '待实现' },
-    memorySearch: { method: 'POST', path: '/twin/memory/search', status: '待实现' },
+    config: { method: 'POST', path: '/twin/config', status: '已实现' },
+    profile: { method: 'GET', path: '/twin/profile', status: '已实现' },
+    messages: { method: 'GET', path: '/twin/messages', status: '已实现' },
+    messageSend: { method: 'POST', path: '/twin/messages', status: '已实现' },
+    memorySearch: { method: 'POST', path: '/twin/memory/search', status: '后续' },
     proactive: { method: 'GET', path: '/twin/proactive', status: '后续' },
-    intimacy: { method: 'POST', path: '/twin/intimacy', status: '后续' },
+    intimacy: { method: 'POST', path: '/twin/intimacy', status: '已实现' },
     mood: { method: 'GET', path: '/twin/mood', status: '后续' }
   },
   brain: {
-    fileUpload: { method: 'POST', path: '/brain/files', status: '待实现' },
-    fileList: { method: 'GET', path: '/brain/files', status: '待实现' },
-    fileDetail: { method: 'GET', path: '/brain/files/{id}', status: '后续' },
-    noteCreate: { method: 'POST', path: '/brain/notes', status: '待实现' },
-    noteDetail: { method: 'GET', path: '/brain/notes/{id}', status: '待实现' },
+    fileUpload: { method: 'POST', path: '/brain/files', status: '已实现' },
+    fileList: { method: 'GET', path: '/brain/files', status: '已实现' },
+    fileDetail: { method: 'GET', path: '/brain/files/{id}', status: '已实现' },
+    noteCreate: { method: 'POST', path: '/brain/notes', status: '已实现' },
+    noteDetail: { method: 'GET', path: '/brain/notes/{id}', status: '已实现' },
     noteUpdate: { method: 'PATCH', path: '/brain/notes/{id}', status: '后续' },
-    diaryCreate: { method: 'POST', path: '/brain/diaries', status: '后续' },
-    diaryList: { method: 'GET', path: '/brain/diaries', status: '后续' },
-    chat: { method: 'POST', path: '/brain/chat', status: '待实现' }
+    diaryCreate: { method: 'POST', path: '/brain/diaries', status: '已实现' },
+    diaryList: { method: 'GET', path: '/brain/diaries', status: '已实现' },
+    chat: { method: 'POST', path: '/brain/chat', status: '后续' }
   },
   solve: {
     ocr: { method: 'POST', path: '/solve/ocr', status: '待实现' },
@@ -53,8 +53,8 @@ const PATHS = {
     sessionList: { method: 'GET', path: '/solve/sessions', status: '后续' },
     wrongCreate: { method: 'POST', path: '/solve/wrongs', status: '待实现' },
     wrongList: { method: 'GET', path: '/solve/wrongs', status: '待实现' },
-    wrongUpdate: { method: 'PATCH', path: '/solve/wrongs/{id}', status: '后续' },
-    wrongDelete: { method: 'DELETE', path: '/solve/wrongs/{id}', status: '后续' },
+    wrongUpdate: { method: 'PATCH', path: '/solve/wrongs/{id}', status: '待实现' },
+    wrongDelete: { method: 'DELETE', path: '/solve/wrongs/{id}', status: '待实现' },
     hints: { method: 'POST', path: '/solve/hints', status: '后续' },
     variants: { method: 'POST', path: '/solve/variants', status: '后续' }
   },
@@ -62,10 +62,10 @@ const PATHS = {
     room: { method: 'GET', path: '/palace/room', status: '待实现' },
     itemCreate: { method: 'POST', path: '/palace/items', status: '待实现' },
     itemUpdate: { method: 'PATCH', path: '/palace/items/{id}', status: '待实现' },
-    itemDelete: { method: 'DELETE', path: '/palace/items/{id}', status: '后续' },
+    itemDelete: { method: 'DELETE', path: '/palace/items/{id}', status: '待实现' },
     itemLink: { method: 'POST', path: '/palace/items/{id}/link', status: '待实现' },
     itemReview: { method: 'POST', path: '/palace/items/{id}/review', status: '待实现' },
-    itemList: { method: 'GET', path: '/palace/items', status: '后续' },
+    itemList: { method: 'GET', path: '/palace/items', status: '待实现' },
     rewards: { method: 'GET', path: '/palace/rewards', status: '后续' },
     themeUpdate: { method: 'PATCH', path: '/palace/room', status: '后续' }
   }
@@ -83,8 +83,8 @@ module.exports = {
   sendOtp(phone) {
     return request(PATHS.account.otpSend.method, PATHS.account.otpSend.path, { phone })
   },
-  login(phone, code) {
-    return request(PATHS.account.login.method, PATHS.account.login.path, { phone, code })
+  login(phone, code, device = {}) {
+    return request(PATHS.account.login.method, PATHS.account.login.path, { phone, code, ...device })
   },
   getMe() {
     return request(PATHS.account.me.method, PATHS.account.me.path)
@@ -118,6 +118,10 @@ module.exports = {
   },
   getStats(range) {
     return request(PATHS.timer.stats.method, PATHS.timer.stats.path + '?range=' + (range || 'today'))
+  },
+  reportInterrupt(id) {
+    const endpoint = PATHS.timer.interrupt
+    return request(endpoint.method, fill(endpoint.path, { id }), { count: 1 })
   },
   getMonthStats(month) {
     const q = month ? '?month=' + month : ''

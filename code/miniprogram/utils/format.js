@@ -15,4 +15,9 @@ function formatDuration(sec) {
   return Math.floor(minutes / 60) + ' 小时 ' + (minutes % 60) + ' 分钟'
 }
 
-module.exports = { formatClock, formatDuration }
+function localDate(value) {
+  const date = new Date(value)
+  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
+}
+
+module.exports = { formatClock, formatDuration, localDate }
