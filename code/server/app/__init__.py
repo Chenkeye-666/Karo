@@ -44,11 +44,10 @@ def _sync_runtime_env(app, config_object):
     """兼容运行期环境变量变化（如测试 monkeypatch 或容器注入），同时尊重显式 Config 子类覆盖。"""
     cls_dict = getattr(config_object, "__dict__", {})
 
-    env_secret = (os.getenv("SECRET_KEY") or "").strip()
-    if env_secret and app.config.get("SECRET_KEY") in (None, "", DEV_SECRET_KEY):
-        app.config["SECRET_KEY"] = env_secret
+    if config_object is Config or "SECRET_KEY" not in cls_dict:
+        app.config["SECRET_KEY"] = (os.getenv("SECRET_KEY") or "").strip() or DEV_SECRET_KEY
 
-    if "CREATE_ALL" not in cls_dict:
+    if config_object is Config or "CREATE_ALL" not in cls_dict:
         raw_create_all = os.getenv("CREATE_ALL")
         if raw_create_all is not None and raw_create_all.strip():
             app.config["CREATE_ALL"] = raw_create_all.strip().lower() not in ("0", "false", "no", "off")
