@@ -531,3 +531,77 @@ def test_parse_review_not_fulltext():
     )
     parsed = solve_service._parse_solution(text, "")
     assert parsed["needs_review"] is False
+
+
+def test_list_wrongs_empty_review_status(client, token, app, seeded):
+    s1 = _seed_session(app, question_text="1+1=?")
+    s2 = _seed_session(app, question_text="2+2=?")
+    client.post("/api/v1/solve/wrongs", json={"session_id": s1}, headers=auth(token))
+    client.post("/api/v1/solve/wrongs", json={"session_id": s2}, headers=auth(token))
+    resp = client.get("/api/v1/solve/wrongs?review_status=", headers=auth(token))
+    assert resp.status_code == 200
+    assert len(resp.get_json()["data"]["items"]) == 2
+
+
+def test_list_wrongs_blank_filters(client, token, app, seeded):
+    s1 = _seed_session(app, question_text="1+1=?")
+    s2 = _seed_session(app, question_text="2+2=?")
+    client.post("/api/v1/solve/wrongs", json={"session_id": s1}, headers=auth(token))
+    client.post("/api/v1/solve/wrongs", json={"session_id": s2}, headers=auth(token))
+    resp = client.get("/api/v1/solve/wrongs?subject_tag=&review_status=  ", headers=auth(token))
+    assert resp.status_code == 200
+    assert len(resp.get_json()["data"]["items"]) == 2
+
+
+def test_create_wrong_session_id_overflow(client, token, app, seeded):
+    resp = client.post("/api/v1/solve/wrongs", json={"session_id": 2 ** 63}, headers=auth(token))
+    assert resp.status_code == 422
+    assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_wrong_id_overflow_routes(client, token, app, seeded):
+    r1 = client.patch(f"/api/v1/solve/wrongs/{2 ** 63}", json={"wrong_reason": "x"}, headers=auth(token))
+    assert r1.status_code == 404
+    assert r1.get_json()["error"]["code"] == "NOT_FOUND"
+    r2 = client.delete(f"/api/v1/solve/wrongs/{2 ** 63}", headers=auth(token))
+    assert r2.status_code == 404
+    assert r2.get_json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_settings_llm_model_fallback(app, monkeypatch):
+    monkeypatch.delenv("SOLVE_LLM_MODEL", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    monkeypatch.delenv("SOLVE_LLM_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("LLM_TIMEOUT_SECONDS", raising=False)
+    with app.app_context():
+        monkeypatch.setitem(app.config, "LLM_MODEL", "m-global")
+        assert solve_settings.solve_llm_model() == "m-global"
+        monkeypatch.setitem(app.config, "SOLVE_LLM_MODEL", "m-solve")
+        assert solve_settings.solve_llm_model() == "m-solve"
+        monkeypatch.setitem(app.config, "LLM_TIMEOUT_SECONDS", 12)
+        assert solve_settings.solve_llm_timeout_seconds() == 12.0
+
+
+def test_ocr_provider_not_mock_501_no_file(client, token, app, seeded, monkeypatch):
+    from pathlib import Path
+    monkeypatch.setattr(solve_settings, "ocr_provider", lambda: "real")
+    raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 10
+    resp = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png")}, content_type="multipart/form-data", headers=auth(token))
+    assert resp.status_code == 501
+    assert resp.get_json()["error"]["code"] == "NOT_IMPLEMENTED"
+    upload_dir = Path(app.config["UPLOAD_DIR"])
+    files = [p for p in upload_dir.rglob("*") if p.is_file()] if upload_dir.exists() else []
+    assert files == []
+
+
+def test_parse_tags_skip_uncategorized():
+    text = "【解题步骤】\n1. 步骤\n\n【最终答案】\n答案\n\n【是否需核对】\n否\n"
+    parsed = solve_service._parse_solution(text, "未分类")
+    assert parsed["knowledge_tags"] == []
+
+
+def test_parse_steps_cap_20_split():
+    lines = "\n".join(f"{i}. 步骤{i}" for i in range(1, 26))
+    text = f"【解题步骤】\n{lines}\n\n【最终答案】\n答案\n\n【知识点】\n数学\n\n【是否需核对】\n否\n"
+    parsed = solve_service._parse_solution(text, "")
+    assert len(parsed["solution_steps"]) == 20

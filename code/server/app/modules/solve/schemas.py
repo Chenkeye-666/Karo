@@ -1,6 +1,11 @@
-"""solve 请求 Schema 声明：JSON 端点走 get_json_object，multipart 端点走 request.form + request.files。"""
+"""solve 请求 Schema 声明：JSON 端点走 get_json_object，multipart 端点走 request.form + request.files。
+列表筛选项空白串归一为 None（不筛）。
+"""
 
 from marshmallow import EXCLUDE, Schema, fields, pre_load, validate
+
+# 与 service.MAX_INT64 同值：避免 schemas 反向 import service 造成循环依赖
+MAX_INT64 = (1 << 63) - 1
 
 
 class BaseSchema(Schema):
@@ -35,13 +40,30 @@ class SessionListSchema(BaseSchema):
 
 class WrongCreateSchema(BaseSchema):
     """POST /solve/wrongs（SLV-04）：session_id 必填，错因可选。"""
-    session_id = fields.Integer(required=True, validate=validate.Range(min=1))
+    session_id = fields.Integer(required=True, validate=validate.Range(min=1, max=MAX_INT64))
     wrong_reason = fields.String(validate=validate.Length(max=500))
 
 class WrongListSchema(BaseSchema):
-    """GET /solve/wrongs（SLV-05）：科目/复习状态筛选。"""
-    subject_tag = fields.String(validate=validate.Length(max=32))
-    review_status = fields.String(validate=validate.OneOf(["new", "reviewed", "mastered"]))
+    """GET /solve/wrongs（SLV-05）：科目/复习状态筛选（空串不筛）。"""
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
+    review_status = fields.String(load_default=None, allow_none=True, validate=validate.OneOf(["new", "reviewed", "mastered"]))
+
+    @pre_load
+    def clean_empty_filters(self, data, **kwargs):
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        elif isinstance(data, dict):
+            data = dict(data)
+        else:
+            return data
+        for key in ("subject_tag", "review_status"):
+            val = data.get(key)
+            if isinstance(val, str):
+                val = val.strip()
+                data[key] = val if val else None
+            elif val is None:
+                data[key] = None
+        return data
 
 class WrongUpdateSchema(BaseSchema):
     """PATCH /solve/wrongs/{id}（SLV-05）：错因/复习状态可选。"""

@@ -33,12 +33,13 @@ SOLVE_TAGS_MARK = "【知识点】"
 SOLVE_REVIEW_MARK = "【是否需核对】"
 SOLVE_MAX_STEPS = 20
 SOLVE_MAX_TAGS = 5
+SUBJECT_UNCATEGORIZED = "未分类"
 UNCERTAIN_WORDS = ("不确定", "无法确认", "信息不足")
 OCR_ALLOWED_EXTS = (".png", ".jpg", ".jpeg")
 OCR_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 OCR_JPEG_MAGIC = b"\xff\xd8\xff"
 SOLVE_SYSTEM_PROMPT = (
-    "你是一名中学理科辅导老师。请用中文讲解，严格按以下四段固定格式输出，"
+    "你是一名全科备考辅导老师。请用中文讲解，严格按以下四段固定格式输出，"
     "四段标题必须逐字保留，不要输出 JSON、不要加代码块：\n"
     "【解题步骤】\n"
     "每行一步，行首用 1. 2. 3. 编号，只写思路与推导。\n"
@@ -117,7 +118,8 @@ def _fallback_steps(full: str) -> list[str]:
 def _split_steps(body: str) -> list[str]:
     lines = [p.strip() for p in re.split(r"\n+", body) if p.strip()]
     cleaned = [_STEP_PREFIX_RE.sub("", p).strip() for p in lines]
-    return [s for s in cleaned if s]
+    steps = [s for s in cleaned if s]
+    return steps[:SOLVE_MAX_STEPS]
 
 
 def _parse_review_flag(section: str) -> bool:
@@ -154,10 +156,12 @@ def _parse_solution(text: str, subject_tag: str) -> dict:
     if tags_section:
         for part in re.split(r"[、,，;；\s]+", tags_section):
             p = part.strip()
-            if p and p not in tags:
+            if p and p != SUBJECT_UNCATEGORIZED and p not in tags:
                 tags.append(p)
     if not tags:
-        tags = [subject_tag] if subject_tag else []
+        fallback_tag = subject_tag if subject_tag and subject_tag != SUBJECT_UNCATEGORIZED else ""
+        if fallback_tag:
+            tags = [fallback_tag]
         fallback_used = True
     tags = tags[:SOLVE_MAX_TAGS]
 
@@ -233,7 +237,8 @@ def ocr(user_id, file_storage, payload):
     """SLV-01：拍照识题。校验顺序严格照 brain：
     ensure_active_user → 取 file（无/空文件名 422）→ 扩展名白名单（422）
     → read(max_bytes + 1) → 空文件 422 → 超限 413 FILE_TOO_LARGE
-    → 验魔数 422 → save_bytes(namespace="solve") 落盘 → 返回占位题干。
+    → 验魔数 422 → OCR_PROVIDER 非 mock 直接 501（先判后写，不留孤儿文件）
+    → save_bytes(namespace="solve") 落盘 → 返回占位题干。
     mock 阶段不写 solve_session、不扣 AI 额度。"""
     account_service.ensure_active_user(user_id)
 
@@ -257,10 +262,10 @@ def ocr(user_id, file_storage, payload):
     if ext in (".jpg", ".jpeg") and not raw_bytes.startswith(OCR_JPEG_MAGIC):
         raise ApiError("VALIDATION_ERROR", "无效的 JPEG 图片文件头", 422)
 
-    image_url = storage.save_bytes(user_id, filename, raw_bytes, namespace="solve")
-
     if solve_settings.ocr_provider() != "mock":
         raise ApiError("NOT_IMPLEMENTED", "OCR 供应商尚未接入", 501)
+
+    image_url = storage.save_bytes(user_id, filename, raw_bytes, namespace="solve")
 
     subject_tag = (payload.get("subject_tag") or "").strip()
     label = f"【拍照识题占位 · {subject_tag}】" if subject_tag else "【拍照识题占位】"
@@ -386,30 +391,35 @@ def update_wrong(user_id, wrong_id, payload):
     account_service.ensure_active_user(user_id)
     if not payload:
         raise ApiError("VALIDATION_ERROR", "至少传入一项待更新字段", 422)
+    if not isinstance(wrong_id, int) or wrong_id < 1 or wrong_id > MAX_INT64:
+        raise ApiError("NOT_FOUND", "错题不存在", 404)
     rec = repository.get_wrong_question(user_id, wrong_id)
     if rec is None:
         raise ApiError("NOT_FOUND", "错题不存在", 404)
+
+    fields = {}
     if "wrong_reason" in payload:
-        rec.wrong_reason = (payload["wrong_reason"] or "").strip()
+        fields["wrong_reason"] = (payload["wrong_reason"] or "").strip()
     if "review_status" in payload:
         new_status = payload["review_status"]
+        fields["review_status"] = new_status
         if new_status in (REVIEW_STATUS_REVIEWED, REVIEW_STATUS_MASTERED):
             if rec.reviewed_at is None:
-                rec.reviewed_at = _utcnow()
+                fields["reviewed_at"] = _utcnow()
         elif new_status == REVIEW_STATUS_NEW:
-            rec.reviewed_at = None
-        rec.review_status = new_status
+            fields["reviewed_at"] = None
+    updated = repository.update_wrong_question(user_id, wrong_id, fields)
     db.session.commit()
-    return {"wrong": _dump_wrong(rec)}
+    return {"wrong": _dump_wrong(updated)}
 
 
 def delete_wrong(user_id, wrong_id):
     """SLV-05：删除错题。"""
     account_service.ensure_active_user(user_id)
-    rec = repository.get_wrong_question(user_id, wrong_id)
-    if rec is None:
+    if not isinstance(wrong_id, int) or wrong_id < 1 or wrong_id > MAX_INT64:
         raise ApiError("NOT_FOUND", "错题不存在", 404)
-    db.session.delete(rec)
+    if not repository.delete_wrong_question(user_id, wrong_id):
+        raise ApiError("NOT_FOUND", "错题不存在", 404)
     db.session.commit()
     return {}
 
