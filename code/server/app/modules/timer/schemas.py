@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 
-from marshmallow import EXCLUDE, Schema, ValidationError, fields, validate, validates, validates_schema
+from marshmallow import EXCLUDE, Schema, ValidationError, fields, pre_load, validate, validates, validates_schema
 
 from app.modules.timer.models import TimerMode
 
@@ -15,12 +15,31 @@ class UTCDateTimeField(fields.AwareDateTime):
             return None
         if value.tzinfo is None:
             value = value.replace(tzinfo=timezone.utc)
+        value = value.astimezone(timezone.utc)
         return value.isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 class BaseSchema(Schema):
     class Meta:
         unknown = EXCLUDE
+
+
+def _clean_empty_filters(data, keys):
+    """把 query 参数中 keys 指定的空串/空白串改 None（request.args 是 MultiDict，先 to_dict）。"""
+    if hasattr(data, "to_dict"):
+        data = data.to_dict()
+    elif isinstance(data, dict):
+        data = dict(data)
+    else:
+        return data
+    for key in keys:
+        val = data.get(key)
+        if isinstance(val, str):
+            val = val.strip()
+            data[key] = val if val else None
+        elif val is None:
+            data[key] = None
+    return data
 
 
 class SessionOutSchema(BaseSchema):
@@ -106,12 +125,20 @@ class ActiveSessionQuerySchema(BaseSchema):
 class SessionListQuerySchema(BaseSchema):
     """GET /timer/sessions（TMR-08）：limit、subject_tag 可选。"""
     limit = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
-    subject_tag = fields.String(allow_none=True)
+    subject_tag = fields.String(load_default=None, allow_none=True)
+
+    @pre_load
+    def clean_empty_filters(self, data, **kwargs):
+        return _clean_empty_filters(data, ("subject_tag",))
 
 class StatsQuerySchema(BaseSchema):
     """GET /timer/stats（TMR-08）：range=today|week、subject_tag 可选。"""
     range = fields.String(load_default="today", validate=validate.OneOf(["today", "week"]))
-    subject_tag = fields.String(allow_none=True, validate=validate.Length(max=32))
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
+
+    @pre_load
+    def clean_empty_filters(self, data, **kwargs):
+        return _clean_empty_filters(data, ("subject_tag",))
 
 class InterruptSchema(BaseSchema):
     """POST /timer/sessions/{id}/interrupt（TMR-05）：count 可选。"""
@@ -120,14 +147,20 @@ class InterruptSchema(BaseSchema):
 class MonthStatsQuerySchema(BaseSchema):
     """GET /timer/stats/month（TMR-08）：month=YYYY-MM 可选、subject_tag 可选精确筛选。"""
     month = fields.String(load_default=None, allow_none=True, validate=validate.Length(equal=7))
-    subject_tag = fields.String(allow_none=True, validate=validate.Length(max=32))
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
+
+    @pre_load
+    def clean_empty_filters(self, data, **kwargs):
+        return _clean_empty_filters(data, ("month", "subject_tag"))
 
     @validates("month")
     def validate_month(self, value):
         if value is None:
             return value
         try:
-            datetime.strptime(value, "%Y-%m")
+            parsed = datetime.strptime(value, "%Y-%m")
         except ValueError:
             raise ValidationError("month 格式应为 YYYY-MM", "month")
+        if not (2000 <= parsed.year <= 2100):
+            raise ValidationError("month 年份需在 2000-2100 之间", "month")
         return value

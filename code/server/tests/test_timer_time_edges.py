@@ -105,7 +105,7 @@ def test_countdown_pause_cross_target_duration(app, monkeypatch):
     monkeypatch.setattr(service, "_utcnow", lambda: clock["now"])
 
     with app.app_context():
-        s = service.create_session(1, {"mode": "countdown", "target_end_at": target})
+        s = service.create_session(1, {"mode": "countdown", "target_end_at": target}, tz)
         sid = s.id
 
         clock["now"] = _utc(2026, 1, 1, 10, 30)

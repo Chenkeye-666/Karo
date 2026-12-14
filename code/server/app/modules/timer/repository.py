@@ -74,6 +74,21 @@ def has_active_session(user_id):
     return bool(db.session.query(exists).scalar())
 
 
+def lock_active_sessions(user_id) -> list:
+    """MySQL 下对 (user_id, status) 索引区间加间隙锁并返回命中行；
+    SQLite 不支持 FOR UPDATE（等价普通查询，写操作本身串行）。
+    调用方以「返回列表是否为空」作为唯一判据，不要再叠加 has_active_session。"""
+    return (
+        TimerSession.query
+        .filter(
+            TimerSession.user_id == user_id,
+            TimerSession.status.in_([TimerStatus.ONGOING, TimerStatus.PAUSED]),
+        )
+        .with_for_update()
+        .all()
+    )
+
+
 def list_timer_sessions(user_id, limit, subject_tag=None):
     """查 completed/aborted 历史：subject_tag 可选精确匹配，按 id desc 限 limit。（TMR-08）"""
     query = TimerSession.query.filter(
@@ -156,6 +171,23 @@ def count_checkins_between(user_id, start_date, end_date):
         TimerCheckin.checkin_date >= start_date,
         TimerCheckin.checkin_date < end_date,
     ).count()
+
+
+def transition_session(user_id, session_id, expected_statuses, values) -> int:
+    """原子状态迁移：仅当会话处于 expected_statuses 之一时按 values 更新；返回受影响行数（0 或 1）。
+
+    bulk update 不触发 onupdate，updated_at 必须由调用方放进 values。
+    """
+    stmt = (
+        update(TimerSession)
+        .where(
+            TimerSession.id == session_id,
+            TimerSession.user_id == user_id,
+            TimerSession.status.in_(expected_statuses),
+        )
+        .values(**values)
+    )
+    return db.session.execute(stmt, execution_options={"synchronize_session": False}).rowcount
 
 
 def finalize_session(user_id, session_id, target_status, end_at, paused_sec, duration_sec, cutoff, updated_at):
