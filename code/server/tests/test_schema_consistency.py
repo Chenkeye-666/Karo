@@ -1,4 +1,4 @@
-"""已落地表（account 3 表 + timer 2 表 + twin 2 表 + brain 4 表）的模型 DDL 与 schema.sql 一致性测试。
+"""已落地表（account 3 表 + timer 2 表 + twin 2 表 + brain 4 表 + solve 2 表）的模型 DDL 与 schema.sql 一致性测试。
 
 比对：列名集合、类型族（沿用 _norm）、可空性、索引（名称 + 列顺序）、唯一约束（名称 + 列顺序）。
 不比对：列默认值（server_default 与 Python default 并存，语义不同）、ENUM(...) 与 VARCHAR(16) 字面差异
@@ -15,6 +15,7 @@ from sqlalchemy.schema import CreateTable
 
 from app.modules.account.models import UserAccount, UserDevice, UserProfile
 from app.modules.brain.models import BrainChunk, BrainDiary, BrainFile, BrainNote
+from app.modules.solve.models import SolveSession, WrongQuestion
 from app.modules.timer.models import TimerSession, TimerCheckin
 from app.modules.twin.models import TwinMessage, TwinProfile
 
@@ -30,6 +31,8 @@ TESTED_MODELS = {
     "brain_chunk": BrainChunk,
     "timer_session": TimerSession,
     "timer_checkin": TimerCheckin,
+    "solve_session": SolveSession,
+    "wrong_question": WrongQuestion,
 }
 
 # 基础设施表（不属于 16 张业务表）
@@ -37,7 +40,6 @@ INFRA_TABLES = {"schema_migration"}
 
 # 只有 schema.sql 没有 Model 的表，待各模块 Model 落地后纳入（不要用静默 skip）
 SKIPPED_TABLES = [
-    "solve_session", "wrong_question",
     "palace_room", "palace_item", "palace_skin",
 ]
 
@@ -236,6 +238,14 @@ def test_timer_session_consistency():
 
 def test_timer_checkin_consistency():
     _assert_consistent("timer_checkin", TimerCheckin)
+
+
+def test_solve_session_consistency():
+    _assert_consistent("solve_session", SolveSession)
+
+
+def test_wrong_question_consistency():
+    _assert_consistent("wrong_question", WrongQuestion)
 
 
 def test_timer_session_indexes_match():
