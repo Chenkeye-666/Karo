@@ -1,6 +1,6 @@
 # 接口框架
 
-> account（8 端点）、timer（9 端点）、twin（5 端点，后续 3 端点返回 501）与 brain（7 端点，后续 2 端点返回 501）共 29 个端点已实现，其余 24 个端点返回 501。开发依据：`../功能实现规格书.md`。
+> `account`（8 端点）、`timer`（9 端点）、`twin`（5 端点，后续 3 端点返回 501）、`brain`（7 端点，后续 2 端点返回 501）与 `solve`（7 端点，后续 3 端点返回 501）共 36 个 V0.1 端点已实现；剩余 `palace` 本期 7 个待实现（连同 10 个后续版本端点共 17 个当前返回 501）。开发依据：`../功能实现规格书.md`。
 
 ## 目录
 
@@ -12,7 +12,7 @@ code/
 │   ├── app/__init__.py     应用工厂 + X-Client-Timezone 校验
 │   ├── app/common/         信封 / 错误 / JWT / 501 兜底
 │   ├── app/modules/<m>/    routes(接口) schemas(入参) service(签名) repository(查询) models(表注释)
-│   └── tests/              pytest 用例 158 条（路由/501/401/400/信封 + 公共底座 + account/timer/twin/brain 业务与表结构一致性）
+│   └── tests/              pytest 用例 281 条（路由/501/401/400/信封 + 公共底座 + 迁移 + account/timer/twin/brain/solve 业务与 13/16 表结构一致性）
 └── miniprogram/            小程序 7 页
 ```
 
