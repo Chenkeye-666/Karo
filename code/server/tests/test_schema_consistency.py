@@ -15,6 +15,7 @@ from sqlalchemy.schema import CreateTable
 
 from app.modules.account.models import UserAccount, UserDevice, UserProfile
 from app.modules.brain.models import BrainChunk, BrainDiary, BrainFile, BrainNote
+from app.modules.palace.models import PalaceItem, PalaceRoom
 from app.modules.solve.models import SolveSession, WrongQuestion
 from app.modules.timer.models import TimerSession, TimerCheckin
 from app.modules.twin.models import TwinMessage, TwinProfile
@@ -33,6 +34,8 @@ TESTED_MODELS = {
     "timer_checkin": TimerCheckin,
     "solve_session": SolveSession,
     "wrong_question": WrongQuestion,
+    "palace_room": PalaceRoom,
+    "palace_item": PalaceItem,
 }
 
 # 基础设施表（不属于 16 张业务表）
@@ -40,7 +43,7 @@ INFRA_TABLES = {"schema_migration"}
 
 # 只有 schema.sql 没有 Model 的表，待各模块 Model 落地后纳入（不要用静默 skip）
 SKIPPED_TABLES = [
-    "palace_room", "palace_item", "palace_skin",
+    "palace_skin",
 ]
 
 LOOSE_STRING_TABLES = set()
@@ -245,6 +248,14 @@ def test_solve_session_consistency():
 
 def test_wrong_question_consistency():
     _assert_consistent("wrong_question", WrongQuestion)
+
+
+def test_palace_room_consistency():
+    _assert_consistent("palace_room", PalaceRoom)
+
+
+def test_palace_item_consistency():
+    _assert_consistent("palace_item", PalaceItem)
 
 
 def test_timer_session_indexes_match():

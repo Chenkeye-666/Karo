@@ -1,41 +1,85 @@
-"""palace 数据访问层声明：函数签名 + 查询目标，业务待团队实现。
+"""palace 数据访问层：查询、构造并 add ORM 对象。
 
-约定：每个查询都必须带 user_id 过滤；禁止跨模块查表；事务在 service 层提交。
+约定：
+1. 只做数据访问，不写业务；避让/上限/复习规则一律在 service。
+2. 事务在 service：本层禁止 commit / rollback。
+3. 每个查询必须带 user_id 过滤，禁止跨模块查表。
+4. 不抛 ApiError；返回 ORM 对象或标量，禁止把 Query 对象返回出去。
 """
 
+from sqlalchemy import update
 
-def get_or_create_room(user_id):
-    """查/插入 palace_room（user_id 唯一）；必须带 user_id。（PLS-01）"""
-    raise NotImplementedError("palace.get_or_create_room 待实现（PLS-01）")
+from app.extensions import db
+from app.modules.palace.models import MAX_INT64, PalaceItem, PalaceRoom
 
-def create_palace_item(user_id, payload):
-    """插入 palace_item（room 归属校验）；必须带 user_id。（PLS-02）"""
-    raise NotImplementedError("palace.create_palace_item 待实现（PLS-02）")
 
-def update_palace_item(user_id, item_id, payload):
-    """更新 palace_item 坐标/名称；必须带 user_id。（PLS-05）"""
-    raise NotImplementedError("palace.update_palace_item 待实现（PLS-05）")
+def get_room_by_user(user_id):
+    """按 user_id 查 palace_room；无则 None。（PLS-01）"""
+    return PalaceRoom.query.filter_by(user_id=user_id).first()
 
-def delete_palace_item(user_id, item_id):
-    """删除 palace_item；必须带 user_id，不级联删源内容。（PLS-05）"""
-    raise NotImplementedError("palace.delete_palace_item 待实现（PLS-05）")
 
-def link_palace_item(user_id, item_id, payload):
-    """更新 palace_item.link_type/link_id/name；必须带 user_id，跨模块内容按 id 校验归属（不 JOIN 别的模块表）。（PLS-03）"""
-    raise NotImplementedError("palace.link_palace_item 待实现（PLS-03）")
+def create_room(user_id):
+    """构造 palace_room 并 add + flush（不 commit）。（PLS-01）"""
+    room = PalaceRoom(user_id=user_id)
+    db.session.add(room)
+    db.session.flush()
+    return room
 
-def record_item_review(user_id, item_id, payload):
-    """更新 palace_item.review_count/last_review_at；必须带 user_id。（PLS-04）"""
-    raise NotImplementedError("palace.record_item_review 待实现（PLS-04）")
 
-def list_palace_items(user_id):
-    """查 palace_item（room + user_id）。（PLS-05）"""
-    raise NotImplementedError("palace.list_palace_items 待实现（PLS-05）")
+def get_item(user_id, item_id):
+    """按 id + user_id 查 palace_item；无则 None。（PLS-05）"""
+    if not isinstance(item_id, int) or item_id <= 0 or item_id > MAX_INT64:
+        return None
+    return PalaceItem.query.filter_by(id=item_id, user_id=user_id).first()
 
-def list_palace_rewards(user_id):
-    """查 palace_item（is_reward=true + user_id）。（PLS-06）"""
-    raise NotImplementedError("palace.list_palace_rewards 待实现（PLS-06）")
 
-def update_room_theme(user_id, payload):
-    """更新 palace_room.theme；必须带 user_id。（PLS-07）"""
-    raise NotImplementedError("palace.update_room_theme 待实现（PLS-07）")
+def list_items(user_id):
+    """按 user_id 查全部物品，id 升序。（PLS-05）"""
+    return PalaceItem.query.filter_by(user_id=user_id).order_by(PalaceItem.id.asc()).all()
+
+
+def count_items(room_id):
+    """按 room_id 统计物品数。（PLS-02）"""
+    return PalaceItem.query.filter_by(room_id=room_id).count()
+
+
+def occupied_slots(room_id):
+    """返回 room_id 下已占用的 (grid_x, grid_y) 集合。（PLS-02）"""
+    rows = PalaceItem.query.filter_by(room_id=room_id).with_entities(PalaceItem.grid_x, PalaceItem.grid_y).all()
+    return {(x, y) for x, y in rows}
+
+
+def add_item(room_id, user_id, item_type, grid_x, grid_y, skin_id, z_index, name):
+    """构造 palace_item 并 add + flush（不 commit）。（PLS-02）"""
+    item = PalaceItem(
+        room_id=room_id,
+        user_id=user_id,
+        item_type=item_type,
+        skin_id=skin_id,
+        grid_x=grid_x,
+        grid_y=grid_y,
+        z_index=z_index,
+        name=name,
+    )
+    db.session.add(item)
+    db.session.flush()
+    return item
+
+
+def delete_item(item):
+    """删除单条物品（不 commit，不删关联源内容）。（PLS-05）"""
+    db.session.delete(item)
+
+
+def bump_review(item_id, user_id, now):
+    """原子累加 review_count 并写 last_review_at；返回 rowcount。（PLS-04）"""
+    stmt = (
+        update(PalaceItem)
+        .where(PalaceItem.id == item_id, PalaceItem.user_id == user_id)
+        .values(
+            review_count=PalaceItem.review_count + 1,
+            last_review_at=now,
+        )
+    )
+    result = db.session.execute(stmt, execution_options={"synchronize_session": False})
+    return result.rowcount
