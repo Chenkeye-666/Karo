@@ -49,7 +49,7 @@ def complete_session(session_id):
 @bp.post("/sessions/<int:session_id>/abort")
 @auth_required
 def abort_session(session_id):
-    session, _ = timer_service.abort_session(g.user_id, session_id, {})
+    session, _ = timer_service.abort_session(g.user_id, session_id, {}, g.client_tz)
     return success({"session": _dump(session)}, status=200)
 
 @bp.get("/sessions/active")
@@ -82,9 +82,6 @@ def report_interrupt(session_id):
 @bp.get("/stats/month")
 @auth_required
 def get_month_stats():
-    args = request.args.to_dict()
-    if not args.get("month"):
-        args.pop("month", None)
-    params = MonthStatsQuerySchema().load(args)
+    params = MonthStatsQuerySchema().load(request.args)
     data = timer_service.get_month_stats(g.user_id, params, g.client_tz)
     return success(data)

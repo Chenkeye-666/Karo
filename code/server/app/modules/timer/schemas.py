@@ -125,7 +125,7 @@ class ActiveSessionQuerySchema(BaseSchema):
 class SessionListQuerySchema(BaseSchema):
     """GET /timer/sessions（TMR-08）：limit、subject_tag 可选。"""
     limit = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
-    subject_tag = fields.String(load_default=None, allow_none=True)
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
 
     @pre_load
     def clean_empty_filters(self, data, **kwargs):

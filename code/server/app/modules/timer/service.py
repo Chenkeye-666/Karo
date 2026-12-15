@@ -1,12 +1,11 @@
-"""timer 服务层：TMR-01 会话生命周期 + TMR-07 完成结算 + TMR-08 查询/统计。
+"""timer 服务层：TMR-01 会话生命周期 + TMR-05 中断上报 + TMR-07 完成结算 + TMR-08 查询/统计。
 
-create_session / update_session / complete_session / abort_session / active_session / list_sessions / get_stats / get_month_stats 已实现；
-report_interrupt 沿用 stub，待 TMR-05 迭代实现。
+9 个公开入口：create / update / complete / abort / active / list / get_stats / report_interrupt / get_month_stats。
 """
 
 from datetime import datetime, timedelta, time
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.common.errors import ApiError
 from app.extensions import db
@@ -22,6 +21,13 @@ from app.modules.timer.models import (
 )
 
 MAX_DURATION_SEC = 4 * 3600  # focus 模式单次专注 4 小时封顶上限
+MYSQL_DEADLOCK_ERRNO = 1213
+
+
+def _is_mysql_deadlock(exc) -> bool:
+    """MySQL 1213：并发插入撞插入意向锁；其余 OperationalError 原样上抛，不掩盖真故障。"""
+    args = getattr(getattr(exc, "orig", None), "args", ()) or ()
+    return bool(args) and args[0] == MYSQL_DEADLOCK_ERRNO
 
 
 def _apply_duration_cap(mode, raw):
@@ -70,6 +76,11 @@ def create_session(user_id: int, payload: dict, client_tz) -> TimerSession:
     )
     try:
         db.session.commit()
+    except OperationalError as exc:
+        db.session.rollback()
+        if _is_mysql_deadlock(exc) and repo.has_active_session(user_id):
+            raise ApiError("SESSION_ACTIVE", "已有进行中的计时会话", 409) from None
+        raise
     except Exception:
         db.session.rollback()
         raise
@@ -152,6 +163,10 @@ def _maybe_checkin(session, end_at, client_tz):
     if session.duration_sec is None or session.duration_sec < 60:
         return None
     checkin_date = end_at.astimezone(client_tz).date()
+    latest = repo.get_latest_checkin(session.user_id)
+    if latest is not None and checkin_date < latest.checkin_date:
+        # 客户端切时区导致本地日期倒退：拒绝补签更早日期，避免 total_checkin_days 虚增
+        return None
     try:
         with db.session.begin_nested():
             if repo.get_checkin(session.user_id, checkin_date) is not None:
@@ -247,10 +262,12 @@ def settle_expired(user_id, client_tz):
     return None
 
 
-def abort_session(user_id: int, session_id: int, payload: dict) -> tuple[TimerSession, datetime]:
+def abort_session(user_id: int, session_id: int, payload: dict, client_tz) -> tuple[TimerSession, datetime]:
     """TMR-01：放弃本次专注（payload 保留但本期不读取）。"""
     now = _utcnow()
     ensure_active_user(user_id)
+    # 已到点 countdown 先收敛为 completed，随后状态守卫返 409
+    settle_expired(user_id, client_tz)
     session = repo.get_timer_session(user_id, session_id)
     if session is None:
         db.session.rollback()

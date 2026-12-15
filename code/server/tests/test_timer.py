@@ -10,11 +10,21 @@ from app.modules.timer.models import TimerCheckin, TimerSession, TimerStatus, _u
 from app.modules.timer.schemas import UTCDateTimeField
 
 TZ_NAME = "Asia/Shanghai"
+TZ_EAST = "Pacific/Kiritimati"   # UTC+14
+TZ_WEST = "Pacific/Honolulu"     # UTC-10
 
 
 def _headers(token):
     return {
         "X-Client-Timezone": TZ_NAME,
+        "Authorization": "Bearer " + token,
+        "Content-Type": "application/json",
+    }
+
+
+def _headers_tz(token, tz_name):
+    return {
+        "X-Client-Timezone": tz_name,
         "Authorization": "Bearer " + token,
         "Content-Type": "application/json",
     }
@@ -191,3 +201,64 @@ def test_complete_idempotent_no_dup_checkin(client, token, app):
 
     with app.app_context():
         assert db.session.query(TimerCheckin).filter_by(user_id=1).count() == 1
+
+
+def test_checkin_refuses_backdated_date(client, token, app):
+    """客户端切时区导致本地日期倒退时，拒绝给更早日期补签。"""
+    future = _utcnow().astimezone(ZoneInfo(TZ_EAST)).date() + timedelta(days=1)
+    with app.app_context():
+        db.session.add(TimerCheckin(user_id=1, checkin_date=future, streak=1, total_days=1))
+        db.session.commit()
+
+    created = client.post("/api/v1/timer/sessions", json={"mode": "focus"}, headers=_headers_tz(token, TZ_WEST))
+    sid = created.get_json()["data"]["session"]["id"]
+    _backdate_start_at(app, sid, 120)
+    done = client.post(f"/api/v1/timer/sessions/{sid}/complete", json={}, headers=_headers_tz(token, TZ_WEST))
+    assert done.status_code == 200
+    assert done.get_json()["data"]["checkin"] is None
+    with app.app_context():
+        assert db.session.query(TimerCheckin).filter_by(user_id=1).count() == 1
+
+
+def test_abort_expired_countdown_returns_409(client, token, app):
+    """已到点 ongoing countdown 调 abort → 先 settle 成 completed，再 409。"""
+    target = _utcnow() + timedelta(seconds=30)
+    created = _create(client, token, {"mode": "countdown", "target_end_at": target.isoformat()})
+    sid = created.get_json()["data"]["session"]["id"]
+    with app.app_context():
+        s = db.session.get(TimerSession, sid)
+        now = _utcnow()
+        s.start_at = now - timedelta(seconds=300)
+        s.target_end_at = now - timedelta(seconds=60)
+        db.session.commit()
+
+    resp = _abort(client, token, sid)
+    assert resp.status_code == 409
+    assert resp.get_json()["error"]["code"] == "SESSION_STATE_INVALID"
+    with app.app_context():
+        s = db.session.get(TimerSession, sid)
+        assert s.status == TimerStatus.COMPLETED
+        assert s.end_at == s.target_end_at
+
+
+def test_abort_paused_countdown_truncates(client, token, app):
+    """paused 过期 countdown 调 abort → 正常 aborted，时长按 target_end_at 截断，不签到。"""
+    target = _utcnow() + timedelta(seconds=30)
+    created = _create(client, token, {"mode": "countdown", "target_end_at": target.isoformat()})
+    sid = created.get_json()["data"]["session"]["id"]
+    _patch(client, token, sid, "pause")
+    with app.app_context():
+        s = db.session.get(TimerSession, sid)
+        now = _utcnow()
+        s.start_at = now - timedelta(seconds=600)
+        s.paused_at = now - timedelta(seconds=120)
+        s.target_end_at = now - timedelta(seconds=60)
+        db.session.commit()
+
+    resp = _abort(client, token, sid)
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["session"]["status"] == "aborted"
+    assert data["session"]["duration_sec"] == 480
+    with app.app_context():
+        assert db.session.query(TimerCheckin).filter_by(user_id=1).count() == 0

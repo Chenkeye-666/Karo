@@ -12,6 +12,8 @@ from sqlalchemy import func, update
 from app.extensions import db
 from app.modules.timer.models import TimerCheckin, TimerMode, TimerSession, TimerStatus
 
+MAX_INT64 = (1 << 63) - 1
+
 
 def create_timer_session(user_id, mode, subject_tag, start_at, target_end_at, planned_sec=None):
     """构造 TimerSession 并 add（不 commit）；user_id 来自 JWT。planned_sec 仅番茄模式有值，focus / countdown 传 None。（TMR-01）"""
@@ -36,6 +38,8 @@ def create_timer_session(user_id, mode, subject_tag, start_at, target_end_at, pl
 
 def get_timer_session(user_id, session_id):
     """按 id + user_id 查 timer_session；无则 None。（TMR-01）"""
+    if not isinstance(session_id, int) or session_id < 1 or session_id > MAX_INT64:
+        return None
     return TimerSession.query.filter_by(id=session_id, user_id=user_id).first()
 
 
