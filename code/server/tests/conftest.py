@@ -100,20 +100,26 @@ MYSQL_WIPE_TABLES = (
 
 @pytest.fixture(autouse=True)
 def _clean_db(app, request):
-    """用例前清库：sqlite 内存库每次 create_all 已隔离，直通；
-    MySQL（CI）由 schema.sql 建表且带外键，需整库清空以保证用例可重复。
-    timer 用例的签名固定为 user 1，且 timer 表对 user_account 有外键，
-    故仅 timer 模块补种 user 1；account 用例会统计全表用户数，不为它造行。"""
+    """用例前清库：sqlite 内存库每次 create_all 已隔离；MySQL（CI）由 schema.sql 建表且带外键，需整库清空以保证用例可重复。
+    timer 用例与 test_auth 的签名/请求固定为 user 1，且 timer 表对 user_account 有外键，故仅这两类补种 user 1；
+    account 用例会统计全表用户数，不为它造行。"""
     db_url = app.config["SQLALCHEMY_DATABASE_URI"]
-    if not db_url.startswith("sqlite"):
-        module = getattr(request.node, "module", None)
-        module_name = getattr(module, "__name__", "")
-        with app.app_context():
+    module = getattr(request.node, "module", None)
+    module_name = getattr(module, "__name__", "")
+    need_user1 = "timer" in module_name or module_name == "test_auth"
+    with app.app_context():
+        if db_url.startswith("sqlite"):
+            if need_user1:
+                from app.modules.account.models import UserAccount  # 延迟导入，避免顶层循环
+                if db.session.get(UserAccount, 1) is None:
+                    db.session.add(UserAccount(id=1, phone="13800000000", status="active"))
+                    db.session.commit()
+        else:
             db.session.execute(text("SET FOREIGN_KEY_CHECKS=0"))
             for table in MYSQL_WIPE_TABLES:
                 db.session.execute(text(f"DELETE FROM {table}"))
             db.session.execute(text("SET FOREIGN_KEY_CHECKS=1"))
-            if "timer" in module_name:
+            if need_user1:
                 db.session.execute(text(
                     "INSERT INTO user_account (id, phone) VALUES (1, '13800000000')"
                 ))
@@ -125,9 +131,15 @@ def _clean_db(app, request):
 
 @pytest.fixture()
 def other_user(app):
-    """确保 user_account 存在 id=2（MySQL 外键需要），结束时清理该用户及其会话。"""
+    """确保 user_account 存在 id=2；SQLite 内存库同样需要（跨用户用例要用 other_token 真实建会话）。"""
     db_url = app.config["SQLALCHEMY_DATABASE_URI"]
-    if not db_url.startswith("sqlite"):
+    if db_url.startswith("sqlite"):
+        with app.app_context():
+            from app.modules.account.models import UserAccount
+            if db.session.get(UserAccount, 2) is None:
+                db.session.add(UserAccount(id=2, phone="13800000002", status="active"))
+                db.session.commit()
+    else:
         with app.app_context():
             db.session.execute(text(
                 "INSERT INTO user_account (id, phone) VALUES (2, '13800000002') "

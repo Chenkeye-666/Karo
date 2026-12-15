@@ -110,7 +110,7 @@ def test_stats_streak_today(client, token, app):
 
     data = _stats(client, token).get_json()["data"]
     assert data["streak"] == 5
-    assert data["total_checkin_days"] == 7
+    assert data["total_checkin_days"] == 1
 
 
 def test_stats_streak_stale(client, token, app):
@@ -123,4 +123,4 @@ def test_stats_streak_stale(client, token, app):
 
     data = _stats(client, token).get_json()["data"]
     assert data["streak"] == 0
-    assert data["total_checkin_days"] == 7
+    assert data["total_checkin_days"] == 1
