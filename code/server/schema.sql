@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS timer_session (
   PRIMARY KEY (id),
   KEY idx_session_user_status (user_id, status),
   KEY idx_session_user_start (user_id, start_at),
+  KEY idx_session_user_status_end (user_id, status, end_at),
   CONSTRAINT fk_session_user FOREIGN KEY (user_id) REFERENCES user_account (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='专注会话';
 
@@ -277,4 +278,5 @@ INSERT IGNORE INTO schema_migration (version, applied_at) VALUES
   ('005_wrong_subject_tag', CURRENT_TIMESTAMP(3)),
   ('006_wrong_question_hash', CURRENT_TIMESTAMP(3)),
   ('007_wrong_subject_idx', CURRENT_TIMESTAMP(3)),
-  ('008_wrong_hash_uk', CURRENT_TIMESTAMP(3));
+  ('008_wrong_hash_uk', CURRENT_TIMESTAMP(3)),
+  ('009_timer_status_end_idx', CURRENT_TIMESTAMP(3));

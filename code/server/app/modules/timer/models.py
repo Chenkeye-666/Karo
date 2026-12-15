@@ -36,6 +36,30 @@ class UTCDateTime(TypeDecorator):
         return value
 
 
+class EnumString(TypeDecorator):
+    """VARCHAR(16) 存枚举 .value、读回还原成枚举成员；替代 db.Enum 让 DDL 渲染为 VARCHAR(16)。"""
+
+    impl = db.String(16)
+    cache_ok = True
+
+    def __init__(self, enum_cls, *args, **kwargs):
+        self.enum_cls = enum_cls
+        super().__init__(*args, **kwargs)
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        return value.value if isinstance(value, enum.Enum) else str(value)
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        try:
+            return self.enum_cls(value)
+        except ValueError:
+            raise ValueError("未知的 %s 取值: %r" % (self.enum_cls.__name__, value))
+
+
 class TimerMode(str, enum.Enum):
     """timer 会话模式（数据库存小写字符串值）。"""
 
@@ -74,23 +98,18 @@ class TimerSession(db.Model):
     __table_args__ = (
         db.Index("idx_session_user_status", "user_id", "status"),
         db.Index("idx_session_user_start", "user_id", "start_at"),
+        db.Index("idx_session_user_status_end", "user_id", "status", "end_at"),
     )
 
     # id/user_id：MySQL 下编译出 BIGINT UNSIGNED 与 schema 一致；SQLite 下退化为 INTEGER，保留 INTEGER PRIMARY KEY 的 rowid 自增
     id = db.Column(mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite"), primary_key=True, autoincrement=True)
     user_id = db.Column(mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite"), nullable=False)
 
-    mode = db.Column(
-        db.Enum(TimerMode, values_callable=lambda e: [m.value for m in e], name="timer_session_mode"),
-        nullable=False,
-    )
+    mode = db.Column(EnumString(TimerMode), nullable=False, default=TimerMode.POMODORO)
     planned_sec = db.Column(db.Integer, nullable=True)
     subject_tag = db.Column(db.String(32), nullable=False, default=DEFAULT_SUBJECT_TAG)
 
-    status = db.Column(
-        db.Enum(TimerStatus, values_callable=lambda e: [m.value for m in e], name="timer_session_status"),
-        nullable=False,
-    )
+    status = db.Column(EnumString(TimerStatus), nullable=False, default=TimerStatus.ONGOING)
 
     start_at = db.Column(UTCDateTime(), nullable=False)
     end_at = db.Column(UTCDateTime(), nullable=True)
