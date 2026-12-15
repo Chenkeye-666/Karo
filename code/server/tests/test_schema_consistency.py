@@ -43,8 +43,7 @@ SKIPPED_TABLES = [
     "palace_room", "palace_item", "palace_skin",
 ]
 
-# timer 仍使用 db.Enum（后续由 C 统一改 String(16)），其字符串族保留宽容比对；其余表精确核对 VARCHAR 长度与 TEXT/MEDIUMTEXT
-LOOSE_STRING_TABLES = {"timer_session", "timer_checkin"}
+LOOSE_STRING_TABLES = set()
 
 # 外键豁免：schema.sql 引用 user_account(id)，但 user_account 无 ORM 模型（account 模块 models.py 是占位注释），
 # 模型侧声明 ForeignKey 会让 create_all 抛 NoReferencedTableError；故外键以 schema.sql 为准，模型侧不声明。

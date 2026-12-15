@@ -55,13 +55,13 @@ def test_countdown_auto_settles_on_active(client, token, app):
 
 
 def test_countdown_expired_complete_is_idempotent(client, token, app):
-    """已过点 countdown 再 complete → 幂等 200，checkin=None，duration 仍 3540。"""
+    """已过点 countdown 再 complete → complete 自己结算并签到（checkin 非 None），duration 仍 3540。"""
     sid = _create_countdown(client, token)
     _expire(app, sid)
 
     resp = client.post(f"/api/v1/timer/sessions/{sid}/complete", json={}, headers=_headers(token))
     assert resp.status_code == 200
-    assert resp.get_json()["data"]["checkin"] is None
+    assert resp.get_json()["data"]["checkin"] is not None
 
     with app.app_context():
         s = db.session.get(TimerSession, sid)

@@ -15,13 +15,15 @@ def _db_url(tmp_path):
 
 
 def _create_old_schema(engine):
-    """构造未应用 001~008 迁移的初始旧库表结构。"""
+    """构造未应用 001~009 迁移的初始旧库表结构。"""
     with engine.begin() as conn:
         conn.exec_driver_sql(
             "CREATE TABLE timer_session ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "user_id INTEGER NOT NULL, "
-            "mode VARCHAR(16) NOT NULL DEFAULT 'pomodoro'"
+            "mode VARCHAR(16) NOT NULL DEFAULT 'pomodoro', "
+            "status VARCHAR(16) NOT NULL DEFAULT 'ongoing', "
+            "end_at DATETIME NULL"
             ")"
         )
         conn.exec_driver_sql(
@@ -87,6 +89,7 @@ def test_migrate_applies_all_sqlite_migrations(tmp_path):
     assert {"needs_review", "updated_at"}.issubset(_columns(db_url, "solve_session"))
     assert {"subject_tag", "question_hash"}.issubset(_columns(db_url, "wrong_question"))
     assert {"idx_wrong_user_subject", "uk_wrong_user_hash"}.issubset(_indexes(db_url, "wrong_question"))
+    assert "idx_session_user_status_end" in _indexes(db_url, "timer_session")
 
 
 def test_migrate_idempotent(tmp_path):
