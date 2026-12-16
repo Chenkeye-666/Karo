@@ -2,7 +2,7 @@
 
 ![CI](https://github.com/Chenkeye-666/Karo/actions/workflows/ci.yml/badge.svg)
 
-备考学生的 AI 学习 OS：微信小程序（原生）+ Flask 3.0 + MySQL 8 / SQLite。当前 V0.1 后端已实现 36/43 个核心端点（`account`/`timer`/`twin`/`brain`/`solve` 已合入 `main`，仅 `palace` 7 个核心端点待实现，另 10 个后续版本端点保留 501）；小程序 7 页已接入并进入联调收尾阶段。
+备考学生的 AI 学习 OS：微信小程序（原生）+ Flask 3.0 + MySQL 8 / SQLite。当前 V0.1 后端 6 个模块共 43/43 个核心端点及 16/16 张业务表已全部合入 `main`（另 10 个后续版本端点保留 501）；小程序 7 页已接入并进入全链路真机验收收尾阶段。
 
 ## 项目结构
 
@@ -14,7 +14,7 @@ Karo/
 ├── 协作规范.md              仓库、分支、提测审查、注意事项
 └── code/
     ├── contracts/api.md     53 个端点契约
-    ├── server/              Flask 6 模块（36/43 V0.1 端点已实现）+ schema.sql（16 张表）+ migrations/
+    ├── server/              Flask 6 模块（43/43 V0.1 端点已实现）+ schema.sql（16 张表全闭环）+ migrations/
     └── miniprogram/         小程序 7 页（5 Tab）
 ```
 
@@ -26,7 +26,7 @@ Karo/
 cd code/server
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python run.py          # http://127.0.0.1:5000
-.venv/bin/python -m pytest -q     # 后端测试 281 条（契约/公共底座/业务/迁移/表结构一致性）
+.venv/bin/python -m pytest -q     # 后端测试 325 条（契约/公共底座/业务/迁移/16 表结构一致性）
 ```
 
 默认使用 SQLite（`code/server/karo.db`）；改用 MySQL：`DATABASE_URL="mysql+pymysql://user:pass@127.0.0.1:3306/karo?charset=utf8mb4" .venv/bin/python run.py`（先执行 `schema.sql` 建表）。
