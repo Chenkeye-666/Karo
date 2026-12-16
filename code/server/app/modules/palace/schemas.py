@@ -1,6 +1,10 @@
-"""palace 请求 Schema 声明（团队实现端点时在 routes 中 Schema().load() 使用）。"""
+"""palace 请求 Schema 声明。"""
 
-from marshmallow import EXCLUDE, Schema, fields, validate
+from marshmallow import EXCLUDE, Schema, ValidationError, fields, pre_load, validate, validates_schema
+
+from app.modules.palace.models import ITEM_TYPES, LINK_TYPES
+
+MAX_INT64 = (1 << 63) - 1
 
 
 class BaseSchema(Schema):
@@ -8,40 +12,66 @@ class BaseSchema(Schema):
         unknown = EXCLUDE
 
 
-class RoomQuerySchema(BaseSchema):
-    """GET /palace/room（PLS-01）：无入参。"""
-
 class ItemCreateSchema(BaseSchema):
     """POST /palace/items（PLS-02）：摆放物品。"""
-    item_type = fields.String(required=True, validate=validate.OneOf(["bookshelf", "desk", "box", "frame", "plant", "lamp"]))
-    skin_id = fields.String(validate=validate.Length(max=32))
-    grid_x = fields.Integer(required=True, validate=validate.Range(min=0, max=99))
-    grid_y = fields.Integer(required=True, validate=validate.Range(min=0, max=99))
-    z_index = fields.Integer(load_default=0)
+
+    item_type = fields.String(required=True, validate=validate.OneOf(ITEM_TYPES))
+    skin_id = fields.String(load_default="", validate=validate.Length(max=32))
+    grid_x = fields.Integer(required=True, validate=validate.Range(min=0, max=999))
+    grid_y = fields.Integer(required=True, validate=validate.Range(min=0, max=999))
+    z_index = fields.Integer(load_default=0, validate=validate.Range(min=0, max=999))
+    name = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=64))
+
+    @pre_load
+    def strip_name(self, data, **kwargs):
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        elif isinstance(data, dict):
+            data = dict(data)
+        else:
+            return data
+        name = data.get("name")
+        if isinstance(name, str):
+            name = name.strip()
+            data["name"] = name if name else None
+        return data
+
 
 class ItemUpdateSchema(BaseSchema):
     """PATCH /palace/items/{id}（PLS-05）：移动 / 重命名。"""
-    grid_x = fields.Integer(validate=validate.Range(min=0, max=99))
-    grid_y = fields.Integer(validate=validate.Range(min=0, max=99))
-    name = fields.String(validate=validate.Length(max=64))
 
-class ItemDeleteQuerySchema(BaseSchema):
-    """DELETE /palace/items/{id}（PLS-05）：无入参（前端二次确认）。"""
+    name = fields.String(load_default=None, allow_none=True, validate=validate.Length(min=1, max=64))
+    grid_x = fields.Integer(load_default=None, allow_none=True, validate=validate.Range(min=0, max=999))
+    grid_y = fields.Integer(load_default=None, allow_none=True, validate=validate.Range(min=0, max=999))
 
-class LinkSchema(BaseSchema):
+    @pre_load
+    def strip_name(self, data, **kwargs):
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        elif isinstance(data, dict):
+            data = dict(data)
+        else:
+            return data
+        name = data.get("name")
+        if isinstance(name, str):
+            data["name"] = name.strip()
+        return data
+
+    @validates_schema
+    def validate_update(self, data, **kwargs):
+        has_x = data.get("grid_x") is not None
+        has_y = data.get("grid_y") is not None
+        has_name = data.get("name") is not None
+        if has_x != has_y:
+            raise ValidationError("grid_x 与 grid_y 必须成对传入", "grid_x")
+        if not has_name and not (has_x and has_y):
+            raise ValidationError("至少传入 name 或成对的 grid_x/grid_y", "name")
+        if has_name and not data["name"].strip():
+            raise ValidationError("name 不能为空", "name")
+
+
+class ItemLinkSchema(BaseSchema):
     """POST /palace/items/{id}/link（PLS-03）：链接文件/笔记/错题。"""
-    link_type = fields.String(required=True, validate=validate.OneOf(["file", "note", "wrong"]))
-    link_id = fields.Integer(required=True, validate=validate.Range(min=1))
 
-class ReviewQuerySchema(BaseSchema):
-    """POST /palace/items/{id}/review（PLS-04）：无入参。"""
-
-class ItemListQuerySchema(BaseSchema):
-    """GET /palace/items（PLS-05）：无入参。"""
-
-class RewardListQuerySchema(BaseSchema):
-    """GET /palace/rewards（PLS-06）：无入参。"""
-
-class RoomUpdateSchema(BaseSchema):
-    """PATCH /palace/room（PLS-07）：主题切换。"""
-    theme = fields.String(required=True, validate=validate.OneOf(["library", "japanese", "cyber", "forest"]))
+    link_type = fields.String(required=True, validate=validate.OneOf(LINK_TYPES))
+    link_id = fields.Integer(required=True, validate=validate.Range(min=1, max=MAX_INT64))

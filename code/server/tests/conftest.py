@@ -60,13 +60,13 @@ ENDPOINTS = [
     ("solve", "DELETE", "/api/v1/solve/wrongs/<int:wrong_id>", "SLV-05", "C", "W3", "§5 SLV-05", False, "done"),
     ("solve", "POST", "/api/v1/solve/hints", "SLV-07", "C", "后续", "后续版本", False, "todo"),
     ("solve", "POST", "/api/v1/solve/variants", "SLV-08", "C", "后续", "后续版本", False, "todo"),
-    ("palace", "GET", "/api/v1/palace/room", "PLS-01", "C", "W4", "§6 PLS-01", False, "todo"),
-    ("palace", "POST", "/api/v1/palace/items", "PLS-02", "C", "W4", "§6 PLS-02", False, "todo"),
-    ("palace", "PATCH", "/api/v1/palace/items/<int:item_id>", "PLS-05", "C", "W4", "§6 PLS-05", False, "todo"),
-    ("palace", "DELETE", "/api/v1/palace/items/<int:item_id>", "PLS-05", "C", "W4", "§6 PLS-05", False, "todo"),
-    ("palace", "POST", "/api/v1/palace/items/<int:item_id>/link", "PLS-03", "C", "W4", "§6 PLS-03", False, "todo"),
-    ("palace", "POST", "/api/v1/palace/items/<int:item_id>/review", "PLS-04", "C", "W4", "§6 PLS-04", False, "todo"),
-    ("palace", "GET", "/api/v1/palace/items", "PLS-05", "C", "W4", "§6 PLS-05", False, "todo"),
+    ("palace", "GET", "/api/v1/palace/room", "PLS-01", "C", "W4", "§6 PLS-01", False, "done"),
+    ("palace", "POST", "/api/v1/palace/items", "PLS-02", "C", "W4", "§6 PLS-02", False, "done"),
+    ("palace", "PATCH", "/api/v1/palace/items/<int:item_id>", "PLS-05", "C", "W4", "§6 PLS-05", False, "done"),
+    ("palace", "DELETE", "/api/v1/palace/items/<int:item_id>", "PLS-05", "C", "W4", "§6 PLS-05", False, "done"),
+    ("palace", "POST", "/api/v1/palace/items/<int:item_id>/link", "PLS-03", "C", "W4", "§6 PLS-03", False, "done"),
+    ("palace", "POST", "/api/v1/palace/items/<int:item_id>/review", "PLS-04", "C", "W4", "§6 PLS-04", False, "done"),
+    ("palace", "GET", "/api/v1/palace/items", "PLS-05", "C", "W4", "§6 PLS-05", False, "done"),
     ("palace", "GET", "/api/v1/palace/rewards", "PLS-06", "C", "后续", "后续版本", False, "todo"),
     ("palace", "PATCH", "/api/v1/palace/room", "PLS-07", "C", "后续", "后续版本", False, "todo"),
 ]
@@ -106,7 +106,7 @@ def _clean_db(app, request):
     db_url = app.config["SQLALCHEMY_DATABASE_URI"]
     module = getattr(request.node, "module", None)
     module_name = getattr(module, "__name__", "")
-    need_user1 = "timer" in module_name or module_name == "test_auth"
+    need_user1 = "timer" in module_name or module_name == "test_auth" or "palace" in module_name
     with app.app_context():
         if db_url.startswith("sqlite"):
             if need_user1:
@@ -151,6 +151,8 @@ def other_user(app):
         with app.app_context():
             db.session.execute(text("DELETE FROM timer_checkin WHERE user_id = 2"))
             db.session.execute(text("DELETE FROM timer_session WHERE user_id = 2"))
+            db.session.execute(text("DELETE FROM palace_item WHERE user_id = 2"))
+            db.session.execute(text("DELETE FROM palace_room WHERE user_id = 2"))
             db.session.execute(text("DELETE FROM user_account WHERE id = 2"))
             db.session.commit()
             db.session.remove()
