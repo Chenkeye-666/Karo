@@ -18,6 +18,11 @@ def get_room_by_user(user_id):
     return PalaceRoom.query.filter_by(user_id=user_id).first()
 
 
+def get_room_by_user_for_update(user_id):
+    """按 user_id 查 palace_room 并加行锁（SELECT ... FOR UPDATE）；无则 None。（PLS-02 并发上限）"""
+    return PalaceRoom.query.filter_by(user_id=user_id).with_for_update().first()
+
+
 def create_room(user_id):
     """构造 palace_room 并 add + flush（不 commit）。（PLS-01）"""
     room = PalaceRoom(user_id=user_id)

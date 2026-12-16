@@ -1,4 +1,4 @@
-"""palace 模块 ORM 模型：palace_room 与 palace_item（DDL 以 schema.sql 为准）。"""
+"""palace 模块 ORM 模型：palace_room、palace_item 与 palace_skin（DDL 以 schema.sql 为准）。"""
 
 from datetime import datetime, timezone
 
@@ -102,3 +102,17 @@ class PalaceItem(db.Model):
             "review_count": self.review_count,
             "last_review_at": iso_utc(self.last_review_at),
         }
+
+
+class PalaceSkin(db.Model):
+    """物品皮肤字典（全局字典表，无 user_id；4 列闭环，DDL 以 schema.sql 为准）。
+
+    主键为 skin_id（VARCHAR(32)），非自增整型，故不使用 BIGINT_ID。
+    """
+
+    __tablename__ = "palace_skin"
+
+    skin_id = db.Column(db.String(32), primary_key=True)
+    item_type = db.Column(db.String(32), nullable=False)
+    image_url = db.Column(db.String(255), nullable=False, default="")
+    unlock_condition = db.Column(db.String(128), nullable=False, default="")

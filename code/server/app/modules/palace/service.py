@@ -74,19 +74,30 @@ def create_item(user_id, payload):
     if not (0 <= target_x < room.grid_w) or not (0 <= target_y < room.grid_h):
         raise ApiError("VALIDATION_ERROR", "坐标超出房间边界", 422)
 
-    if repository.count_items(room.id) >= MAX_ITEMS:
-        raise ApiError("PALACE_SLOT_LIMIT", "房间物品数量已达上限", 409)
-
     item_type = payload["item_type"]
     skin_id = payload.get("skin_id") or ""
     z_index = payload.get("z_index", 0)
     name = payload.get("name") or ""
 
+    # 结束 _ensure_room 可能开启的只读事务：让「房间行锁 + 计数 + 插入」落在一个新事务里。
+    # MySQL REPEATABLE READ 下，快照在拿到行锁之后的首次普通 SELECT 才建立，count_items 才能读到
+    # 并发方已提交的插入，避免 19 件时两请求并发各插一件变 21 件。
+    db.session.rollback()
+
     for _ in range(2):
+        # 对已存在的 palace_room 主键行加 Record Lock（非 Gap Lock），同一用户的摆放请求由此串行。
+        room = repository.get_room_by_user_for_update(user_id)
+        if room is None:
+            raise ApiError("NOT_FOUND", "房间不存在", 404)
+        if repository.count_items(room.id) >= MAX_ITEMS:
+            db.session.rollback()
+            raise ApiError("PALACE_SLOT_LIMIT", "房间物品数量已达上限", 409)
+
         occupied = repository.occupied_slots(room.id)
         if (target_x, target_y) in occupied:
             picked = _pick_slot(room, occupied, target_x, target_y)
             if picked is None:
+                db.session.rollback()
                 raise ApiError("PALACE_SLOT_LIMIT", "房间已无空位", 409)
             grid_x, grid_y = picked
         else:
@@ -163,8 +174,9 @@ def link_item(user_id, item_id, payload):
 
     item.link_type = link_type
     item.link_id = link_id
-    if not item.name and resource.get("title"):
-        item.name = resource["title"][:64]
+    title = (resource.get("title") or "").strip()
+    if not item.name and title:
+        item.name = title[:64]
 
     db.session.commit()
     return item.to_dict()
@@ -189,15 +201,20 @@ def review_item(user_id, item_id):
     rowcount = repository.bump_review(item.id, user_id, now)
     if rowcount == 0:
         raise ApiError("NOT_FOUND", "物品不存在", 404)
+
+    # 仍在行锁保护内重读最新值（UPDATE 持 X 锁至提交），提交后不再访问已过期的 ORM 对象，
+    # 避免并发删除后 get_item() 返回 None 抛 AttributeError 500。
+    db.session.refresh(item)
+    review_count = item.review_count
+    last_review_at = item.last_review_at
     db.session.commit()
 
-    item = repository.get_item(user_id, item_id)
     return {
-        "item_id": item.id,
+        "item_id": item_id,
         "title": (resource.get("title") or "")[:120],
         "content": (resource.get("content") or "")[:2000],
-        "review_count": item.review_count,
-        "last_review_at": iso_utc(item.last_review_at),
+        "review_count": review_count,
+        "last_review_at": iso_utc(last_review_at),
     }
 
 

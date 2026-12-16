@@ -1,4 +1,4 @@
-"""已落地表（account 3 表 + timer 2 表 + twin 2 表 + brain 4 表 + solve 2 表）的模型 DDL 与 schema.sql 一致性测试。
+"""已落地表（account 3 表 + timer 2 表 + twin 2 表 + brain 4 表 + solve 2 表 + palace 3 表）的模型 DDL 与 schema.sql 一致性测试。
 
 比对：列名集合、类型族（沿用 _norm）、可空性、索引（名称 + 列顺序）、唯一约束（名称 + 列顺序）。
 不比对：列默认值（server_default 与 Python default 并存，语义不同）、ENUM(...) 与 VARCHAR(16) 字面差异
@@ -15,7 +15,7 @@ from sqlalchemy.schema import CreateTable
 
 from app.modules.account.models import UserAccount, UserDevice, UserProfile
 from app.modules.brain.models import BrainChunk, BrainDiary, BrainFile, BrainNote
-from app.modules.palace.models import PalaceItem, PalaceRoom
+from app.modules.palace.models import PalaceItem, PalaceRoom, PalaceSkin
 from app.modules.solve.models import SolveSession, WrongQuestion
 from app.modules.timer.models import TimerSession, TimerCheckin
 from app.modules.twin.models import TwinMessage, TwinProfile
@@ -36,15 +36,14 @@ TESTED_MODELS = {
     "wrong_question": WrongQuestion,
     "palace_room": PalaceRoom,
     "palace_item": PalaceItem,
+    "palace_skin": PalaceSkin,
 }
 
 # 基础设施表（不属于 16 张业务表）
 INFRA_TABLES = {"schema_migration"}
 
-# 只有 schema.sql 没有 Model 的表，待各模块 Model 落地后纳入（不要用静默 skip）
-SKIPPED_TABLES = [
-    "palace_skin",
-]
+# 只有 schema.sql 没有 Model 的表（已清空：16 张业务表全部闭环；新增表不得静默 skip）
+SKIPPED_TABLES = []
 
 LOOSE_STRING_TABLES = set()
 
@@ -256,6 +255,10 @@ def test_palace_room_consistency():
 
 def test_palace_item_consistency():
     _assert_consistent("palace_item", PalaceItem)
+
+
+def test_palace_skin_consistency():
+    _assert_consistent("palace_skin", PalaceSkin)
 
 
 def test_timer_session_indexes_match():

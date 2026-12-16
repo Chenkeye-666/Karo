@@ -3,6 +3,8 @@
 import json
 
 from app.extensions import db
+from app.modules.account.models import UserAccount
+from app.modules.brain.models import BrainFile, BrainNote
 from app.modules.palace.models import PalaceItem
 from app.modules.solve.models import WrongQuestion
 
@@ -300,3 +302,83 @@ def test_unimplemented_endpoints_501(client, token):
     """GET /rewards、PATCH /room 仍 501。"""
     assert client.get("/api/v1/palace/rewards", headers=_headers(token)).status_code == 501
     assert client.patch("/api/v1/palace/room", json={"theme": "library"}, headers=_headers(token)).status_code == 501
+
+
+def test_link_brain_note(client, token, app):
+    """link brain 笔记：name 取标题 strip 后前 64 字（长标题截断、带空白去空白）。"""
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    long_title = "笔" * 70
+    resp = client.post(
+        "/api/v1/brain/notes",
+        json={"title": long_title, "content_md": "# 笔记正文"},
+        headers=_headers(token),
+    )
+    assert resp.status_code == 201
+    note_id = resp.get_json()["data"]["id"]
+    resp = _link_item(client, token, item_id, {"link_type": "note", "link_id": note_id})
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["link_type"] == "note"
+    assert data["link_id"] == note_id
+    assert data["name"] == long_title[:64]
+
+    # 标题带首尾空白（直接播种，绕开 brain 创建时的 strip）：自动填名去空白
+    item2_id = _create_item(client, token, {"item_type": "frame", "grid_x": 3, "grid_y": 0}).get_json()["data"]["id"]
+    with app.app_context():
+        note = BrainNote(user_id=1, title="  带空白的笔记  ", content_md="正文")
+        db.session.add(note)
+        db.session.commit()
+        note2_id = note.id
+    resp = _link_item(client, token, item2_id, {"link_type": "note", "link_id": note2_id})
+    assert resp.status_code == 200
+    assert resp.get_json()["data"]["name"] == "带空白的笔记"
+
+
+def test_link_brain_file(client, token, app):
+    """link brain 文件：解析失败 409 PALACE_LINK_UNAVAILABLE；解析成功可链接并自动填名。"""
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    with app.app_context():
+        failed = BrainFile(user_id=1, title="损坏资料.pdf", file_type="pdf", hash="palace-fail", parse_status="failed")
+        ok = BrainFile(user_id=1, title="  正常资料.pdf  ", file_type="pdf", hash="palace-ok", parse_status="ok", summary="已解析摘要")
+        db.session.add_all([failed, ok])
+        db.session.commit()
+        failed_id, ok_id = failed.id, ok.id
+
+    resp = _link_item(client, token, item_id, {"link_type": "file", "link_id": failed_id})
+    assert resp.status_code == 409
+    assert resp.get_json()["error"]["code"] == "PALACE_LINK_UNAVAILABLE"
+
+    resp = _link_item(client, token, item_id, {"link_type": "file", "link_id": ok_id})
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["link_type"] == "file"
+    assert data["link_id"] == ok_id
+    assert data["name"] == "正常资料.pdf"
+
+    resp = _review_item(client, token, item_id)
+    assert resp.status_code == 200
+    review = resp.get_json()["data"]
+    assert review["review_count"] == 1
+    assert review["content"] == "已解析摘要"
+
+
+def test_locked_user_401(client, token, app):
+    """锁定用户访问 palace 各入口 → 401 UNAUTHORIZED。"""
+    room = _get_room(client, token).get_json()["data"]
+    item_id = next(i["id"] for i in room["items"] if i["item_type"] == "desk")
+    with app.app_context():
+        db.session.get(UserAccount, 1).status = "locked"
+        db.session.commit()
+
+    calls = [
+        _get_room(client, token),
+        client.get("/api/v1/palace/items", headers=_headers(token)),
+        _create_item(client, token, {"item_type": "box", "grid_x": 5, "grid_y": 5}),
+        _patch_item(client, token, item_id, {"name": "x"}),
+        _delete_item(client, token, item_id),
+        _link_item(client, token, item_id, {"link_type": "wrong", "link_id": 1}),
+        _review_item(client, token, item_id),
+    ]
+    for resp in calls:
+        assert resp.status_code == 401
+        assert resp.get_json()["error"]["code"] == "UNAUTHORIZED"
