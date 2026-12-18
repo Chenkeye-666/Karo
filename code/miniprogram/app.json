@@ -9,23 +9,48 @@
     "pages/me/index"
   ],
   "window": {
-    "navigationBarBackgroundColor": "#11182b",
+    "navigationBarBackgroundColor": "#171b39",
     "navigationBarTextStyle": "white",
     "navigationBarTitleText": "Karo",
-    "backgroundColor": "#11182b",
+    "backgroundColor": "#f4f5fb",
     "backgroundTextStyle": "light"
   },
   "tabBar": {
-    "color": "#b0bad0",
-    "selectedColor": "#aaa4f4",
-    "backgroundColor": "#202940",
+    "color": "#9fa5c3",
+    "selectedColor": "#ffdda6",
+    "backgroundColor": "#171b39",
     "borderStyle": "black",
     "list": [
-      { "pagePath": "pages/twin/index", "text": "学伴" },
-      { "pagePath": "pages/brain/index", "text": "大脑" },
-      { "pagePath": "pages/solve/index", "text": "解题" },
-      { "pagePath": "pages/palace/index", "text": "宫殿" },
-      { "pagePath": "pages/me/index", "text": "我的" }
+      {
+        "pagePath": "pages/twin/index",
+        "text": "学伴",
+        "iconPath": "assets/Sparkles.png",
+        "selectedIconPath": "assets/Sparkles-on.png"
+      },
+      {
+        "pagePath": "pages/timer/index",
+        "text": "专注",
+        "iconPath": "assets/Timer.png",
+        "selectedIconPath": "assets/Timer-on.png"
+      },
+      {
+        "pagePath": "pages/brain/index",
+        "text": "智脑",
+        "iconPath": "assets/LibraryBig.png",
+        "selectedIconPath": "assets/LibraryBig-on.png"
+      },
+      {
+        "pagePath": "pages/solve/index",
+        "text": "解题",
+        "iconPath": "assets/ScanLine.png",
+        "selectedIconPath": "assets/ScanLine-on.png"
+      },
+      {
+        "pagePath": "pages/palace/index",
+        "text": "宫殿",
+        "iconPath": "assets/Castle.png",
+        "selectedIconPath": "assets/Castle-on.png"
+      }
     ]
   },
   "style": "v2"

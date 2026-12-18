@@ -44,6 +44,17 @@ Page({
     this.setData({ agreed: e.detail.value.length > 0 })
   },
 
+  terms(e) {
+    const privacy = e.currentTarget.dataset.type === 'privacy'
+    wx.showModal({
+      title: privacy ? '隐私政策（测试版）' : '用户协议（测试版）',
+      content: privacy
+        ? '手机号、设备标识用于登录和设备管理。学习资料、问卷、对话及学习记录会传至测试服务器，学伴和解题输入可能交由第三方模型处理。请勿上传敏感或他人的个人信息。可在个人页管理隐私偏好。'
+        : '当前版本仅用于团队学习功能测试。请使用有权使用的学习材料，勿上传违法或侵权内容。AI 生成的解释和答案可能有误，请自行核对。测试期间数据可能被重置。',
+      showCancel: false, confirmText: '我知道了'
+    })
+  },
+
   sendCode() {
     if (!/^1[3-9]\d{9}$/.test(this.data.phone)) {
       return wx.showToast({ title: '请输入正确的手机号', icon: 'none' })
@@ -52,7 +63,10 @@ Page({
     this.setData({ sending: true })
     api.sendOtp(this.data.phone).then((data) => {
       // dev 环境后端会把验证码一起返回，正式环境走短信
-      this.setData({ devCode: data.dev_code || '', countdown: COUNTDOWN_SEC })
+      let release = true
+      try { release = wx.getAccountInfoSync().miniProgram.envVersion === 'release' }
+      catch (e) { /* 无法确认版本时不展示测试码 */ }
+      this.setData({ devCode: release ? '' : data.dev_code || '', countdown: COUNTDOWN_SEC })
       wx.showToast({ title: '验证码已发送', icon: 'none' })
       this.setData({ sending: false })
       this.timer = setInterval(() => {
@@ -84,7 +98,8 @@ Page({
       wx.setStorageSync('token', data.access_token)
       getApp().globalData.token = data.access_token
       wx.showToast({ title: data.is_new ? '注册成功' : '欢迎回来', icon: 'none' })
-      wx.switchTab({ url: data.is_new ? '/pages/me/index' : '/pages/twin/index' })
+      if (data.is_new) wx.reLaunch({ url: '/pages/me/index?welcome=1' })
+      else wx.switchTab({ url: '/pages/twin/index' })
     }).catch((err) => {
       this.setData({ loading: false })
       wx.showToast({ title: err.message, icon: 'none' })

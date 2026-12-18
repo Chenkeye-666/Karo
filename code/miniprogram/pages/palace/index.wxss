@@ -1,7 +1,16 @@
-.room-hero { position:relative; height:340rpx; border-radius:36rpx; overflow:hidden; margin-bottom:24rpx; }
-.room-hero image { width:100%; height:100%; }
-.room-title { position:absolute; bottom:0; left:0; right:0; padding:48rpx 28rpx 24rpx; background:linear-gradient(transparent,#141b30); }
-.grid { display:grid; gap:4rpx; }
-.cell { min-height:46rpx; display:flex; align-items:center; justify-content:center; font-size:22rpx; background:#29334d; border-radius:6rpx; }
-.cell.filled { background:#526458; color:#d8f2e7; }
-.cell.active { outline:3rpx solid #aaa4f4; }
+page {background:#241e42}
+.page {background:linear-gradient(#241e42,#241e42 650rpx,#171b39 1300rpx)}
+.room-title {color:#fff;padding:0 10rpx}
+.room-title .title {margin-top:8rpx}
+.room-title text,.gold {font-size:25rpx;color:#ffdda6}
+.room-hero {width:750rpx;height:562rpx;margin:18rpx -36rpx}
+.shelf {display:flex;justify-content:space-between;margin:0 0 34rpx;gap:10rpx}
+.object {flex:1;text-align:center;border:1rpx solid #ffffff24;border-radius:22rpx;padding:19rpx 0;color:#e9eaf9;font-size:23rpx;background:#ffffff0c}
+.chosen {border-color:#ffdea0;background:#ffdda622;color:#ffdda6}
+.object image {display:block;width:46rpx;height:46rpx;margin:0 auto 12rpx}
+.grid {display:grid;gap:6rpx}
+.cell {height:54rpx;line-height:54rpx;background:#f1f0fb;border-radius:13rpx;text-align:center;font-size:25rpx;color:#5c4cbb}
+.filled {background:#dad5ff}
+.active {background:#6757d8;color:#fff}
+.card .spaced text {display:block;white-space:pre-wrap}
+.row .muted {flex-shrink:0}

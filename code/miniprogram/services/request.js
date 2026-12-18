@@ -1,6 +1,14 @@
 function timezone() {
-  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai' }
-  catch (e) { return 'Asia/Shanghai' }
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    if (tz === 'UTC') return tz
+    if (typeof tz === 'string' && tz !== 'Asia/Beijing' && tz !== 'Etc/Unknown' &&
+        /^(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)(\/[A-Za-z0-9_+-]+){1,2}$/.test(tz)) {
+      new Intl.DateTimeFormat('en', { timeZone: tz }) // RangeError 表示当前运行时不认识该时区
+      return tz
+    }
+  } catch (e) { /* 部分旧版 WebView 缺少 Intl */ }
+  return 'Asia/Shanghai'
 }
 
 function options(path) {
@@ -50,7 +58,9 @@ function upload(path, filePath, formData) {
   return new Promise((resolve, reject) => {
     wx.uploadFile({ ...opts, timeout: 60000, filePath, name: 'file', formData, success(res) {
       try {
-        res.data = JSON.parse(res.data)
+        if (typeof res.data === 'string') {
+          try { res.data = JSON.parse(res.data) } catch (e) { res.data = {} }
+        }
         resolve(unpack(res, opts))
       } catch (e) { reject(e) }
     }, fail: () => reject(networkError()) })
@@ -67,11 +77,11 @@ function stream(path, data, onDelta) {
   const opts = options(path)
   opts.header['Content-Type'] = 'application/json'
   opts.header.Accept = 'application/x-ndjson'
-  let task, pending = [], result, finished = false, received = false, parseError, errorBody
+  let aborted = false, rejectRequest, task, pending = [], result, finished = false, received = false, parseError, errorBody
   // 首行前错误可能是带缩进的普通 JSON，保留有限的原始字节以便按 HTTP 状态解析。
   const prefix = []
-  function record() {
-    const line = decode(pending).trim()
+  function record(text) {
+    const line = (typeof text === 'string' ? text : decode(pending)).trim()
     pending = []
     if (!line) return
     const event = JSON.parse(line)
@@ -91,9 +101,12 @@ function stream(path, data, onDelta) {
     }
   }
   const promise = new Promise((resolve, reject) => {
+    rejectRequest = reject
     task = wx.request({ ...opts, method: 'POST', data, dataType: 'text', enableChunked: true, responseType: 'arraybuffer', timeout: 90000,
       success(res) {
         try {
+          if (aborted) return
+          if (!received && typeof res.data === 'string') res.data.split('\n').forEach(line => record(line))
           if (!received && res.data instanceof ArrayBuffer) consume(res.data)
           if (pending.length) record()
         } catch (e) { parseError = e }
@@ -112,12 +125,18 @@ function stream(path, data, onDelta) {
           resolve(result)
         } catch (e) { reject(e) }
       }, fail: () => reject(networkError()) })
-    if (task.onChunkReceived) task.onChunkReceived(({ data: chunk }) => {
+    if (task && typeof task.onChunkReceived === 'function') task.onChunkReceived(({ data: chunk }) => {
+      if (aborted || !chunk || !chunk.byteLength) return
       received = true
       try { consume(chunk) } catch (e) { parseError = e }
     })
   })
-  return { promise, abort: () => task && task.abort() }
+  return { promise, abort() {
+    if (aborted) return
+    aborted = true
+    rejectRequest(Object.assign(new Error('已停止生成'), { code: 'ABORTED' }))
+    if (task && typeof task.abort === 'function') task.abort()
+  } }
 }
 
 module.exports = { request, upload, stream }

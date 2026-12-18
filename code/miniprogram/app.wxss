@@ -1,27 +1,39 @@
-page { background:#11182b; color:#f1f2f8; font:30rpx/1.55 "Noto Sans SC","Microsoft YaHei",sans-serif; }
-.page { padding:32rpx 32rpx calc(48rpx + env(safe-area-inset-bottom)); }
-.card { background:#202940; border:1rpx solid #34405c; border-radius:36rpx; padding:32rpx; margin-bottom:24rpx; }
-.row,.between { display:flex; align-items:center; justify-content:space-between; gap:16rpx; }
-.row { min-height:80rpx; border-bottom:1rpx solid #354059; }
-.row:last-child { border:0; }
-.title { font-size:48rpx; font-weight:600; line-height:1.3; }
-.section-title { font-size:32rpx; font-weight:600; margin-bottom:16rpx; }
-.muted,.hint { color:#b0bad0; font-size:25rpx; }
-.hint { padding:20rpx 0; }
-.notice { color:#e4bf87; padding:16rpx 0; overflow-wrap:break-word; }
-.accent,.link { color:#c2bdfb; }
-.link { padding:15rpx 0; }
-.btn-primary,.btn-ghost { min-height:86rpx; line-height:86rpx; font-size:29rpx; border-radius:24rpx; }
-.btn-primary { background:#aaa4f4; color:#141a2f; font-weight:600; }
-.btn-ghost { background:#29334d; color:#e1defb; }
-button::after { border:0; }
-button[disabled] { opacity:.6; }
-.field-input,textarea { box-sizing:border-box; background:#151e33; color:#f1f2f8; border-radius:18rpx; padding:18rpx; width:100%; }
-.field-input { height:84rpx; }
-textarea { min-height:138rpx; }
-.spaced { margin-top:24rpx; }
-.chips { display:flex; gap:12rpx; flex-wrap:wrap; }
-.chip { padding:14rpx 20rpx; border-radius:20rpx; background:#29334d; color:#cad1e3; }
-.chip.selected { background:#aaa4f4; color:#151a30; }
-.header { margin:12rpx 0 32rpx; }
-.header .muted { margin-top:8rpx; }
+page { background:linear-gradient(154deg,#e9e7ff,#f5f6fc 620rpx); color:#252640; font-size:29rpx; line-height:1.6; min-height:100vh }
+.page { padding:30rpx 36rpx calc(52rpx + env(safe-area-inset-bottom)); word-break:break-all }
+.card { background:#fff; color:#252640; border:1rpx solid rgba(49,40,98,.04); border-radius:38rpx; box-shadow:0 10rpx 32rpx rgba(40,38,82,.04); padding:32rpx; margin-bottom:24rpx }
+.row,.between { display:flex; align-items:center; justify-content:space-between; gap:16rpx }
+.row { min-height:92rpx; border-bottom:1rpx solid #eeeef7 }
+.row:last-child { border:0 }
+.row .muted { max-width:68%; text-align:right }
+.title { font-size:48rpx; font-weight:650; line-height:1.3 }
+.section-title { font-size:33rpx; font-weight:600; margin-bottom:16rpx }
+.between .section-title { margin:0 }
+.muted,.hint { color:#727891; font-size:25rpx }
+.hint { padding:20rpx 0 }
+.notice { background:#fff1df; color:#944913; border-radius:20rpx; padding:20rpx; margin:16rpx 0; word-break:break-all }
+.accent,.link { color:#6355cc }
+.link { padding:15rpx 0; font-size:27rpx }
+button.btn-primary,button.btn-ghost { width:100%; min-height:90rpx; padding:0 24rpx; line-height:90rpx; font-size:29rpx; border-radius:27rpx; font-weight:600 }
+button.btn-primary { background:#695ae3; color:#fff }
+button.btn-ghost,button[size=mini] { background:#efedff; color:#594eb2 }
+button::after { border:0 }
+button[disabled] { opacity:.6 }
+.field-input,textarea { box-sizing:border-box; background:#f5f5fc; color:#242541; border:1rpx solid #ececf6; border-radius:22rpx; padding:18rpx 22rpx; width:100% }
+.field-input { height:88rpx }
+textarea { min-height:158rpx }
+.spaced { margin-top:24rpx }
+.chips { display:flex; gap:12rpx; flex-wrap:wrap }
+.chip { padding:13rpx 20rpx; border-radius:20rpx; background:#efedff; color:#6659c6; font-size:26rpx }
+.chip.selected { background:#6757d8; color:#fff }
+.tabs { border-radius:28rpx; background:#e2e1f5; padding:8rpx; margin:18rpx 0 24rpx }
+.tabs .chip { flex:1; text-align:center; background:transparent; color:#656784; font-size:28rpx }
+.tabs .selected { background:#fff; color:#6355d5; box-shadow:0 4rpx 14rpx rgba(30,30,76,.08); font-weight:600 }
+.header { margin:8rpx 6rpx 30rpx }
+.header .muted { margin-top:10rpx }
+.orbit { width:235rpx; height:198rpx; flex-shrink:0 }
+.icon { width:38rpx; height:38rpx; vertical-align:middle; margin-right:12rpx }
+.options .chip { width:100%; padding:22rpx 26rpx; font-size:28rpx }
+.wall { position:absolute; top:0; left:0; width:100%; height:100%; pointer-events:none }
+.gold { color:#ffdda6 }
+button.sun { background:linear-gradient(110deg,#ffedc9,#f6cc96); color:#453324; border-radius:60rpx }
+button.glass { background:rgba(255,255,255,.11); border:1rpx solid rgba(255,255,255,.28); color:#fff; border-radius:55rpx }
