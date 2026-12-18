@@ -64,7 +64,7 @@ Page({
       const items = append ? this.data[tab].concat(rows) : rows
       this.pageNumber = page
       this.setData({ [tab]: items, more: rows.length > 0 && items.length < data.total, loaded: true })
-    } catch (err) { if (serial === this.serial && this.data.tab === tab) this.setData({ error: err.message }) }
+    } catch (err) { if (serial === this.serial && this.data.tab === tab) this.setData({ error: err.message, more: append, loaded: append }) }
   },
   async upload() {
     if (this.data.busy) return
@@ -74,11 +74,14 @@ Page({
         count: 1, type: 'all', success: resolve, fail: reject
       }))
       const selected = res.tempFiles[0]
-      if (!extensions.includes((selected.name || selected.path || '').split('.').pop().toLowerCase())) {
+      const filename = selected.name || (selected.path || '').split('/').pop()
+      const match = /\.([a-z0-9]+)$/i.exec(filename)
+      if (Array.from(filename).length > 128) throw new Error('文件名不能超过 128 字，请改名后上传')
+      if (!match || !extensions.includes(match[1].toLowerCase())) {
         throw new Error('请选择 PDF、PNG、JPG、JPEG、DOC、DOCX 或 TXT 文件')
       }
       if (selected.size > 20 * 1024 * 1024) throw new Error('文件超过 20 MB')
-      const record = await brain.upload(selected.path, this.data.subject.trim())
+      const record = await brain.upload(selected.path, this.data.subject.trim(), filename)
       this.setData({ keyword: '', type: 0, file: null })
       await this.list()
       wx.showToast({ title: parseLabels[record.parse_status] || '已上传', icon: 'none' })

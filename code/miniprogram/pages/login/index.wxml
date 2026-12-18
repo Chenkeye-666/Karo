@@ -1,8 +1,9 @@
 <view class="login">
+  <image class="wall" src="/assets/library.jpg" mode="aspectFill"/>
   <view class="brand">
-    <view class="logo">K</view>
+    <view class="logo">✦</view>
     <view class="title">Karo</view>
-    <view class="muted">专注学习，从这里开始</view>
+    <view class="muted">让每一次学习，都有回应。</view>
   </view>
 
   <view class="card">
@@ -19,10 +20,10 @@
     </view>
     <view class="dev muted" wx:if="{{devCode}}">开发环境验证码：{{devCode}}</view>
     <button class="btn-primary submit" disabled="{{loading}}" loading="{{loading}}" bindtap="login">登录 / 注册</button>
-    <checkbox-group bindchange="onAgreeChange">
+    <checkbox-group class="agree-row" bindchange="onAgreeChange">
       <label class="agree muted">
-        <checkbox value="1" checked="{{agreed}}" color="#aaa4f4" />已阅读并同意《用户协议》与《隐私政策》
-      </label>
+        <checkbox value="1" checked="{{agreed}}" color="#aaa4f4" />已阅读并同意</label><text class="link" catchtap="terms">《用户协议》</text>与<text class="link" data-type="privacy" catchtap="terms">《隐私政策》</text>
+
     </checkbox-group>
   </view>
 </view>

@@ -1,2 +1,5 @@
-.head { display:flex; align-items:center; gap:24rpx; }
-.avatar { background:#383b5c; color:#ded9ff; border-radius:50%; width:112rpx; height:112rpx; line-height:112rpx; text-align:center; font-size:46rpx; flex-shrink:0; }
+.head {display:flex;align-items:center;gap:26rpx;background:linear-gradient(116deg,#f3f1ff,#d7d5ff);padding:42rpx 32rpx;min-height:135rpx}
+.avatar {width:128rpx;height:128rpx;line-height:128rpx;text-align:center;border-radius:50%;border:5rpx solid #fff;color:#895036;background:linear-gradient(150deg,#fff2d9,#ffc391);font-size:52rpx;font-weight:600;flex-shrink:0}
+.head .section-title {font-size:40rpx;margin:0 0 6rpx}
+.head .accent {font-size:26rpx;margin-top:9rpx}
+switch {transform:scale(.86)}

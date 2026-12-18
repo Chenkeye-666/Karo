@@ -1,7 +1,23 @@
-.modes,.actions { display:flex; gap:10rpx; }
-.modes { padding:8rpx; border-radius:28rpx; background:#202940; }
-.mode { flex:1; padding:16rpx 0; text-align:center; color:#b0bad0; border-radius:22rpx; }
-.mode.selected { background:#aaa4f4; color:#141a2f; }
-.dial { width:360rpx; height:360rpx; border-radius:50%; border:10rpx solid #aaa4f4; box-shadow:0 0 0 16rpx #252d47; margin:56rpx auto; display:flex; flex-direction:column; align-items:center; justify-content:center; background:#1a2239; }
-.clock { color:#f1f2f8; font:600 78rpx/1.4 Inter,sans-serif; font-variant-numeric:tabular-nums; }
-.actions button { flex:1; }
+page {background:#171b39}
+.sky {position:relative;box-sizing:border-box;min-height:1070rpx;height:100vh;text-align:center;color:#fff;padding:50rpx 52rpx 28rpx;display:flex;flex-direction:column;justify-content:space-between}
+.modes {display:flex;padding:8rpx;background:#12183e55;border:1rpx solid #ffffff33;border-radius:56rpx;position:relative}
+.mode {flex:1;color:#d5d8f0;padding:14rpx 0;border-radius:45rpx;font-size:28rpx}
+.mode.selected {background:#ffffff29;color:#fff;border:1rpx solid #ffffff33}
+.dial {width:76vw;height:76vw;position:absolute;left:12vw;top:40%;transform:translateY(-50%);display:flex;align-items:center;justify-content:center;flex-direction:column}
+.clock {font-size:138rpx;font-weight:300;letter-spacing:-4rpx;line-height:1.35;font-variant-numeric:tabular-nums}
+.clock.long {font-size:98rpx}
+.dial picker {position:relative;color:#fff6db;font-size:28rpx}
+.footer {position:relative;text-shadow:0 2rpx 10rpx #171b39}
+.footer .sun {margin:24rpx 0;line-height:104rpx;font-size:33rpx}
+.actions {display:flex;align-items:center;gap:14rpx}
+.actions button {flex:1;margin:22rpx 0;padding:0}
+.tools {padding:0 20rpx;color:#eeeefc;font-size:27rpx}
+.tools text {padding:12rpx}
+.history {background:linear-gradient(148deg,#e9e7ff,#f5f6fc 600rpx);min-height:100vh;box-sizing:border-box}
+.bars {display:flex;height:225rpx;align-items:flex-end;gap:20rpx;margin:30rpx 0}
+.bar {flex:1;text-align:center;font-size:21rpx;color:#777d97}
+.col {width:40rpx;border-radius:12rpx 12rpx 4rpx 4rpx;background:linear-gradient(#bfb8ff,#7666ed);margin:10rpx auto}
+.sheet {background:white;color:#252640;border-radius:40rpx 40rpx 0 0;position:fixed;bottom:0;left:0;right:0;padding:38rpx 44rpx calc(48rpx + env(safe-area-inset-bottom));box-shadow:0 -2000rpx 0 2000rpx #11132a77;z-index:5}
+.sheet slider {margin:50rpx 24rpx}
+.footer .notice {text-shadow:none;font-size:25rpx}
+.streak {font-size:27rpx}

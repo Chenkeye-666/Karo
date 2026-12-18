@@ -1,3 +1,4 @@
+const streamText = require('../../utils/streamText')
 const twin = require('../../services/twin')
 const { localDate } = require('../../utils/format')
 
@@ -19,13 +20,16 @@ function timeline(items) {
 }
 
 Page({
-  data: { avatars, presets: ['我卡住了', '帮我规划', '陪我学一会儿'], avatar: '', intimacy: null,
+  data: { avatars, panel: '', pictures: { a1: '/assets/companion.png', a2: '/assets/mochi.png', a3: '/assets/owl.png' }, presets: ['我卡住了', '帮我规划', '陪我学一会儿'], avatar: '', intimacy: null,
     messages: [], next: null, draft: '', partial: '', sending: false, loading: false, error: '', profileError: '', historyError: '' },
   onLoad() {
     if (!wx.getStorageSync('token')) return wx.reLaunch({ url: '/pages/login/index' })
     this.history()
   },
   onShow() {
+    const now = new Date()
+    this.setData({ date: (now.getMonth() + 1) + ' 月 ' + now.getDate() + ' 日　星期' + '日一二三四五六'[now.getDay()],
+      welcome: now.getHours() < 6 ? '夜深了' : now.getHours() < 12 ? '早上好' : now.getHours() < 18 ? '下午好' : '晚上好' })
     if (wx.getStorageSync('token')) this.profile()
   },
   onUnload() { this.closed = true; if (this.task) this.task.abort() },
@@ -64,17 +68,22 @@ Page({
   },
   input(e) { this.setData({ draft: e.detail.value }) },
   preset(e) { if (!this.data.sending) this.setData({ draft: e.currentTarget.dataset.text }) },
-  timer() { wx.navigateTo({ url: '/pages/timer/index' }) },
+  me() { wx.navigateTo({ url: '/pages/me/index' }) },
+  panel(e) {
+    this.setData({ panel: e.currentTarget.dataset.panel || '' })
+    wx.pageScrollTo({ scrollTop: 0, duration: 0 })
+  },
+  timer() { wx.switchTab({ url: '/pages/timer/index' }) },
   async send() {
     const content = this.data.draft.trim()
     if (this.data.sending || this.data.loading || this.data.configuring || !content) return
     if (content.length > 500) return this.setData({ error: '请将消息缩短到 500 字以内' })
     this.setData({ sending: true, outgoing: content, partial: '', error: '' })
-    this.task = twin.send(content, delta => {
-      if (!this.closed) this.setData({ partial: this.data.partial + delta })
-    })
+    const output = streamText(this)
+    this.task = twin.send(content, output.append)
     try {
       const data = await this.task.promise
+      output.finish()
       if (this.closed) return
       if (!isMessage(data.user_message, 'user') || !isMessage(data.message, 'assistant') ||
           data.user_message.id === data.message.id) throw new Error('回复数据不完整，请刷新对话')
@@ -90,6 +99,7 @@ Page({
     } catch (err) {
       if (!this.closed) this.setData({ error: err.message, outgoing: '', partial: '' })
     } finally {
+      output.cancel()
       this.task = null
       if (!this.closed) this.setData({ sending: false })
     }
