@@ -129,3 +129,40 @@ def test_elapsed_sec_ongoing(client, token, app):
     with app.app_context():
         s = db.session.get(TimerSession, sid)
         assert 118 <= timer_service.elapsed_sec(s) <= 122
+
+
+def test_create_session_deadlock_returns_409(client, token, monkeypatch):
+    """commit 抛 1213 死锁且加锁回读有活跃会话 → 409 SESSION_ACTIVE。"""
+    from sqlalchemy.exc import OperationalError
+    from app.modules.timer import repository
+
+    calls = {"n": 0}
+
+    def fake_lock(user_id):
+        calls["n"] += 1
+        return [object()] if calls["n"] > 1 else []
+
+    def raise_deadlock():
+        raise OperationalError("COMMIT", {}, Exception(1213, "Deadlock found"))
+
+    monkeypatch.setattr(repository, "lock_active_sessions", fake_lock)
+    monkeypatch.setattr(db.session, "commit", raise_deadlock)
+
+    resp = client.post("/api/v1/timer/sessions", json={"mode": "focus"}, headers=_headers(token))
+    assert resp.status_code == 409
+    assert resp.get_json()["error"]["code"] == "SESSION_ACTIVE"
+
+
+def test_create_session_deadlock_no_active_reraises(client, token, monkeypatch):
+    """commit 抛 1213 死锁但加锁回读无活跃会话 → 原异常不被吞（500）。"""
+    from sqlalchemy.exc import OperationalError
+    from app.modules.timer import repository
+
+    def raise_deadlock():
+        raise OperationalError("COMMIT", {}, Exception(1213, "Deadlock found"))
+
+    monkeypatch.setattr(repository, "lock_active_sessions", lambda user_id: [])
+    monkeypatch.setattr(db.session, "commit", raise_deadlock)
+
+    resp = client.post("/api/v1/timer/sessions", json={"mode": "focus"}, headers=_headers(token))
+    assert resp.status_code == 500

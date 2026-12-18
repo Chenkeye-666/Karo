@@ -418,11 +418,15 @@ def test_review_refreshes_updated_at(client, token, app):
         ok_id = ok.id
     _link_item(client, token, item_id, {"link_type": "file", "link_id": ok_id})
 
+    # 把 updated_at 回拨到 2020-01-01，让「刷新」可被严格断言
+    from datetime import datetime, timezone
     with app.app_context():
-        before = db.session.get(PalaceItem, item_id).updated_at
+        item = db.session.get(PalaceItem, item_id)
+        item.updated_at = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        db.session.commit()
+        before = item.updated_at
     resp = _review_item(client, token, item_id)
     assert resp.status_code == 200
     with app.app_context():
         after = db.session.get(PalaceItem, item_id).updated_at
-    assert after is not None
-    assert after >= before
+    assert after > before

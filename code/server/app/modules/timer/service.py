@@ -77,13 +77,12 @@ def create_session(user_id: int, payload: dict, client_tz) -> TimerSession:
     try:
         db.session.commit()
     except OperationalError as exc:
+        db.session.rollback()
         if _is_mysql_deadlock(exc):
             locked = bool(repo.lock_active_sessions(user_id))
             db.session.rollback()
             if locked:
                 raise ApiError("SESSION_ACTIVE", "已有进行中的计时会话", 409) from None
-            raise
-        db.session.rollback()
         raise
     except Exception:
         db.session.rollback()
