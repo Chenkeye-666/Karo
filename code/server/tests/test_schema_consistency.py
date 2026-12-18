@@ -47,10 +47,10 @@ SKIPPED_TABLES = []
 
 LOOSE_STRING_TABLES = set()
 
-# 外键豁免：schema.sql 引用 user_account(id)，但 user_account 无 ORM 模型（account 模块 models.py 是占位注释），
-# 模型侧声明 ForeignKey 会让 create_all 抛 NoReferencedTableError；故外键以 schema.sql 为准，模型侧不声明。
+# 外键豁免：timer_session / timer_checkin 为历史早期落地模型，暂未在 ORM 侧补齐 ForeignKey("user_account.id")
+# （其余 14 张业务表均已在模型侧声明对应 ForeignKey 并由下方测试强制比对）；后续由 backend-b 补齐后清空本表。
 FOREIGN_KEY_EXEMPT = {
-    "timer_session": "fk_session_user -> user_account(id)：user_account 无 ORM 模型，模型侧声明 ForeignKey 会让 create_all 抛 NoReferencedTableError",
+    "timer_session": "fk_session_user -> user_account(id)：timer 早期 ORM 未声明 ForeignKey，待 backend-b 补齐",
     "timer_checkin": "fk_checkin_user -> user_account(id)：同上",
 }
 

@@ -113,6 +113,11 @@ jobs:
             CREATE TABLE twin_message (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, role VARCHAR(16) NOT NULL, content TEXT NOT NULL, created_at DATETIME(3) NOT NULL) ENGINE=InnoDB;
             CREATE TABLE solve_session (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, question_text TEXT NOT NULL, knowledge_tags JSON NULL, created_at DATETIME(3) NOT NULL) ENGINE=InnoDB;
             CREATE TABLE wrong_question (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, session_id BIGINT UNSIGNED NULL, question_text TEXT NOT NULL) ENGINE=InnoDB;
+            INSERT INTO wrong_question (user_id, session_id, question_text) VALUES
+              (1, NULL, '1 + 1 = ?'),
+              (1, NULL, '2 + 2 = ?'),
+              (1, NULL, '1 + 1 = ?'),
+              (2, NULL, '1 + 1 = ?');
           "
           python scripts/migrate.py --db-url "mysql+pymysql://root:ci-local-only@127.0.0.1:3306/karo_mig_test?charset=utf8mb4"
           python scripts/migrate.py --db-url "mysql+pymysql://root:ci-local-only@127.0.0.1:3306/karo_mig_test?charset=utf8mb4"
