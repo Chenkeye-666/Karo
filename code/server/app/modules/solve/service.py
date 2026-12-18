@@ -65,8 +65,10 @@ SOLVE_MOCK_REPLY = (
 
 
 def normalize_question(text: str) -> str:
-    """定向全半角归一化：全角空格转半角、全角 ASCII 区间减 0xFEE0，其余原样，再去掉所有空白。
+    """定向全半角归一化：全角空格转半角、全角 ASCII 区间减 0xFEE0，其余原样。
 
+    空白归一为单个空格后，删除「两侧至少一侧非字母数字」的空格（压掉符号/中文与字母数字
+    之间的空格），但保留「两侧都是字母数字」的空格（区分 1 2/3 vs 12/3、every day vs everyday）。
     刻意不用 NFKC（避免 x² 与 x₂ 被兼容分解成 x2 而误判重复），也不做 lower。
     """
     result = []
@@ -77,7 +79,10 @@ def normalize_question(text: str) -> str:
             result.append(chr(ord(ch) - 0xFEE0))
         else:
             result.append(ch)
-    return re.sub(r"\s+", "", "".join(result))
+    s = "".join(result)
+    s = re.sub(r"\s+", " ", s).strip()
+    s = re.sub(r"(?<![A-Za-z0-9]) | (?![A-Za-z0-9])", "", s)
+    return s
 
 
 def question_hash(text: str) -> str:
@@ -90,18 +95,30 @@ _STEP_PREFIX_RE = re.compile(r"^\s*(?:\d{1,2}\s*[.、)．]|[(（]\s*\d{1,2}\s*[)
 
 
 def _extract_section(text: str, mark: str):
-    start = text.find(mark)
-    if start < 0:
-        return None
-    start += len(mark)
+    """提取 mark 标题到下一标题之间的内容；返回 (body, anchored)。
+
+    anchored=True 表示 mark 独占行首（正常段落标题）；False 表示全文无行首匹配、
+    回退 text.find 命中（正文复述标题，可能误切），调用方据此强制 needs_review。
+    无该 mark 时返回 (None, True)。
+    """
+    m = re.search(r"(?m)^\s*" + re.escape(mark), text)
+    if m:
+        start = m.end()
+        anchored = True
+    else:
+        pos = text.find(mark)
+        if pos < 0:
+            return None, True
+        start = pos + len(mark)
+        anchored = False
     end = len(text)
     for other in _MARKS:
         if other == mark:
             continue
-        pos = text.find(other, start)
-        if 0 <= pos < end:
-            end = pos
-    return text[start:end].strip()
+        p = text.find(other, start)
+        if 0 <= p < end:
+            end = p
+    return text[start:end].strip(), anchored
 
 
 def _fallback_steps(full: str) -> list[str]:
@@ -137,21 +154,33 @@ def _parse_solution(text: str, subject_tag: str) -> dict:
     """四段中文模板解析 + 强兜底：任何字段类型都不许漂移。"""
     full = (text or "").strip()
     fallback_used = False
+    unanchored = False
 
-    steps_section = _extract_section(full, SOLVE_STEP_MARK)
+    steps_section, anchored = _extract_section(full, SOLVE_STEP_MARK)
+    if not anchored:
+        unanchored = True
     steps = _split_steps(steps_section) if steps_section else []
     if not steps:
         steps = _fallback_steps(full)
         fallback_used = True
 
-    answer_section = _extract_section(full, SOLVE_ANSWER_MARK)
+    answer_section, anchored = _extract_section(full, SOLVE_ANSWER_MARK)
+    if not anchored:
+        unanchored = True
     final_answer = answer_section or ""
     if not final_answer:
-        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", full) if p.strip()]
-        final_answer = paragraphs[-1] if paragraphs else full
-        fallback_used = True
+        if steps_section is not None:
+            # 有步骤但无答案：禁止「最后一段」兜底（会含【解题步骤】原文）
+            final_answer = "（解答生成未完整，请核对步骤或重新求解）"
+            fallback_used = True
+        else:
+            paragraphs = [p.strip() for p in re.split(r"\n\s*\n", full) if p.strip()]
+            final_answer = paragraphs[-1] if paragraphs else full
+            fallback_used = True
 
-    tags_section = _extract_section(full, SOLVE_TAGS_MARK)
+    tags_section, anchored = _extract_section(full, SOLVE_TAGS_MARK)
+    if not anchored:
+        unanchored = True
     tags = []
     if tags_section:
         for part in re.split(r"[、,，;；\s]+", tags_section):
@@ -165,7 +194,9 @@ def _parse_solution(text: str, subject_tag: str) -> dict:
         fallback_used = True
     tags = tags[:SOLVE_MAX_TAGS]
 
-    review_section = _extract_section(full, SOLVE_REVIEW_MARK)
+    review_section, anchored = _extract_section(full, SOLVE_REVIEW_MARK)
+    if not anchored:
+        unanchored = True
     if review_section is None:
         needs_review = True
         fallback_used = True
@@ -174,7 +205,7 @@ def _parse_solution(text: str, subject_tag: str) -> dict:
         # 关键词只在段内兜底，不看全文
         if any(word in review_section for word in UNCERTAIN_WORDS):
             needs_review = True
-    if fallback_used:
+    if fallback_used or unanchored:
         needs_review = True
 
     return {
@@ -284,6 +315,8 @@ def create_session(user_id, payload, client_tz=None):
     subject_tag = (payload.get("subject_tag") or "").strip()
     source = payload["source"]
     image_url = payload.get("image_url") or ""
+    if image_url and not re.fullmatch(rf"/uploads/solve/{user_id}/[A-Za-z0-9_-]{{1,64}}\.(?:png|jpg|jpeg)", image_url):
+        raise ApiError("VALIDATION_ERROR", "非法的题目图片路径", 422)
     messages = _build_solve_messages(question_text, subject_tag)
     chosen_model = solve_settings.solve_llm_model()
 

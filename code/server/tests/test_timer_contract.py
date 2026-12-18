@@ -101,6 +101,20 @@ def test_abort_returns_session_no_checkin(client, token):
     assert data["session"]["status"] == "aborted"
 
 
+def test_complete_empty_body_200(client, token):
+    """complete 空 body（裸请求）仍 200。"""
+    sid = _create(client, token, "focus").get_json()["data"]["session"]["id"]
+    resp = client.post(f"/api/v1/timer/sessions/{sid}/complete", data="", headers=_headers(token))
+    assert resp.status_code == 200
+
+
+def test_abort_empty_body_200(client, token):
+    """abort 空 body（裸请求）仍 200。"""
+    sid = _create(client, token, "focus").get_json()["data"]["session"]["id"]
+    resp = client.post(f"/api/v1/timer/sessions/{sid}/abort", data="", headers=_headers(token))
+    assert resp.status_code == 200
+
+
 def test_active_empty_returns_session_null(client, token):
     """GET active 无会话时返回 {session:null}，不是 data 为 null。"""
     resp = _active(client, token)

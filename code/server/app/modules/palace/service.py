@@ -89,11 +89,11 @@ def create_item(user_id, payload):
         room = repository.get_room_by_user_for_update(user_id)
         if room is None:
             raise ApiError("NOT_FOUND", "房间不存在", 404)
-        if repository.count_items(room.id) >= MAX_ITEMS:
+        if repository.count_items(user_id, room.id) >= MAX_ITEMS:
             db.session.rollback()
             raise ApiError("PALACE_SLOT_LIMIT", "房间物品数量已达上限", 409)
 
-        occupied = repository.occupied_slots(room.id)
+        occupied = repository.occupied_slots(user_id, room.id)
         if (target_x, target_y) in occupied:
             picked = _pick_slot(room, occupied, target_x, target_y)
             if picked is None:
@@ -130,7 +130,7 @@ def update_item(user_id, item_id, payload):
         if not (0 <= grid_x < room.grid_w) or not (0 <= grid_y < room.grid_h):
             raise ApiError("VALIDATION_ERROR", "坐标超出房间边界", 422)
         if (grid_x, grid_y) != (item.grid_x, item.grid_y):
-            occupied = repository.occupied_slots(item.room_id)
+            occupied = repository.occupied_slots(user_id, item.room_id)
             if (grid_x, grid_y) in occupied:
                 raise ApiError("PALACE_SLOT_OCCUPIED", "目标网格已被占用", 409)
         item.grid_x = grid_x
@@ -169,7 +169,7 @@ def link_item(user_id, item_id, payload):
     resource = _get_resource(user_id, link_type, link_id)
     if resource is None:
         raise ApiError("NOT_FOUND", "关联内容不存在或无权访问", 404)
-    if resource.get("type") == "file" and resource.get("parse_status") == "failed":
+    if resource.get("type") == "file" and resource.get("parse_status") != "ok":
         raise ApiError("PALACE_LINK_UNAVAILABLE", "关联文件解析失败，暂不可链接", 409)
 
     item.link_type = link_type
@@ -195,7 +195,7 @@ def review_item(user_id, item_id):
     resource = _get_resource(user_id, item.link_type, item.link_id)
     if resource is None:
         raise ApiError("NOT_FOUND", "关联内容不存在或无权访问", 404)
-    if resource.get("type") == "file" and resource.get("parse_status") == "failed":
+    if resource.get("type") == "file" and resource.get("parse_status") != "ok":
         raise ApiError("PALACE_LINK_UNAVAILABLE", "关联文件解析失败，暂不可复习", 409)
 
     rowcount = repository.bump_review(item.id, user_id, now)

@@ -605,3 +605,47 @@ def test_parse_steps_cap_20_split():
     text = f"【解题步骤】\n{lines}\n\n【最终答案】\n答案\n\n【知识点】\n数学\n\n【是否需核对】\n否\n"
     parsed = solve_service._parse_solution(text, "")
     assert len(parsed["solution_steps"]) == 20
+
+
+def test_parse_recite_title_needs_review():
+    """正文复述标题（非行首、无真正段落标题）→ 回退 find 命中，needs_review=True。"""
+    text = "下面按【解题步骤】和【最终答案】解答：\n1. 第一步\n2. 第二步\n\n最终答案是 x=1"
+    parsed = solve_service._parse_solution(text, "数学")
+    assert parsed["needs_review"] is True
+
+
+def test_parse_steps_without_answer():
+    """有【解题步骤】但无【最终答案】→ final_answer 为提示语且 needs_review=True。"""
+    text = "【解题步骤】\n1. 第一步\n2. 第二步\n\n【知识点】\n数学\n\n【是否需核对】\n否\n"
+    parsed = solve_service._parse_solution(text, "数学")
+    assert parsed["final_answer"] == "（解答生成未完整，请核对步骤或重新求解）"
+    assert parsed["needs_review"] is True
+
+
+def test_normalize_space_negative_cases():
+    """空格归一化：区分 1 2/3 vs 12/3、every day vs everyday、print("a b") vs print("ab")；x² + 1 = 0 仍相等。"""
+    assert question_hash("求 1 2/3 的倒数") != question_hash("求 12/3 的倒数")
+    assert question_hash("every day") != question_hash("everyday")
+    assert question_hash('print("a b")') != question_hash('print("ab")')
+    assert question_hash("求 x² + 1 = 0") == question_hash("求x²+1=0")
+
+
+def test_stream_image_url_invalid_422(client, token, app, seeded):
+    """image_url 跨用户 / 外部地址 / 路径穿越 → 422。"""
+    for bad in (
+        "/uploads/solve/2/a.png",
+        "http://evil.com/a.png",
+        "/uploads/solve/1/../../etc/passwd",
+    ):
+        resp = client.post("/api/v1/solve/sessions", json={"source": "manual", "question_text": "1+1=?", "image_url": bad}, headers=auth(token))
+        assert resp.status_code == 422, bad
+        assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_update_wrong_empty_object_422(client, token, app, seeded):
+    """PATCH /solve/wrongs/{id} 空对象 → 422。"""
+    sid = _seed_session(app, question_text="1+1=?")
+    w = client.post("/api/v1/solve/wrongs", json={"session_id": sid}, headers=auth(token)).get_json()["data"]["wrong"]
+    resp = client.patch(f"/api/v1/solve/wrongs/{w['id']}", json={}, headers=auth(token))
+    assert resp.status_code == 422
+    assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"

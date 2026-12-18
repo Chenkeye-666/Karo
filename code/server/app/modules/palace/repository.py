@@ -43,14 +43,14 @@ def list_items(user_id):
     return PalaceItem.query.filter_by(user_id=user_id).order_by(PalaceItem.id.asc()).all()
 
 
-def count_items(room_id):
-    """按 room_id 统计物品数。（PLS-02）"""
-    return PalaceItem.query.filter_by(room_id=room_id).count()
+def count_items(user_id, room_id):
+    """按 user_id + room_id 统计物品数。（PLS-02）"""
+    return PalaceItem.query.filter_by(user_id=user_id, room_id=room_id).count()
 
 
-def occupied_slots(room_id):
-    """返回 room_id 下已占用的 (grid_x, grid_y) 集合。（PLS-02）"""
-    rows = PalaceItem.query.filter_by(room_id=room_id).with_entities(PalaceItem.grid_x, PalaceItem.grid_y).all()
+def occupied_slots(user_id, room_id):
+    """返回 user_id + room_id 下已占用的 (grid_x, grid_y) 集合。（PLS-02）"""
+    rows = PalaceItem.query.filter_by(user_id=user_id, room_id=room_id).with_entities(PalaceItem.grid_x, PalaceItem.grid_y).all()
     return {(x, y) for x, y in rows}
 
 
@@ -77,13 +77,14 @@ def delete_item(item):
 
 
 def bump_review(item_id, user_id, now):
-    """原子累加 review_count 并写 last_review_at；返回 rowcount。（PLS-04）"""
+    """原子累加 review_count 并写 last_review_at / updated_at；返回 rowcount。（PLS-04）"""
     stmt = (
         update(PalaceItem)
         .where(PalaceItem.id == item_id, PalaceItem.user_id == user_id)
         .values(
             review_count=PalaceItem.review_count + 1,
             last_review_at=now,
+            updated_at=now,
         )
     )
     result = db.session.execute(stmt, execution_options={"synchronize_session": False})
