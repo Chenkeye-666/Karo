@@ -67,6 +67,23 @@ _ANXIOUS_KEYWORDS = (
 )
 _HAPPY_KEYWORDS = ("搞定", "做出来了", "开心", "太棒", "进步", "满分", "拿捏", "学会了", "通过", "完成了")
 
+# 直接修饰关键词的否定前缀（不跨标点），防止“绝不放弃”“没做错”“不开心”等否定句误触发情绪分类
+_NEGATION_PREFIX_RE = re.compile(r"(?:绝不|决不|毫不|并不|不会|不想|不要|不用|不必|不再|没有|未曾|别|没|未|非|无|不)$")
+
+
+def _has_unnegated_keyword(content: str, keywords: tuple[str, ...]) -> bool:
+    for kw in keywords:
+        start = 0
+        while True:
+            pos = content.find(kw, start)
+            if pos < 0:
+                break
+            prefix = content[max(0, pos - 4) : pos].rstrip()
+            if not _NEGATION_PREFIX_RE.search(prefix):
+                return True
+            start = pos + len(kw)
+    return False
+
 _EMOTION_GUIDANCE = {
     "crushed": "用户当前情绪低落或疲惫：先共情安抚，绝对不要催促或施压，只给一个极低门槛的 5 分钟小动作。",
     "anxious": "用户当前有些焦虑或卡壳：先稳住情绪，把问题拆成 2–3 个清晰可执行的小步骤。",
@@ -90,13 +107,13 @@ def compute_level(intimacy: int) -> tuple[int, str]:
 
 
 def detect_emotion(text: str) -> tuple[str, str]:
-    """TWN-05：轻量情绪识别与语气策略（低置信度默认 calm）。"""
+    """TWN-05：轻量情绪识别与语气策略（忽略直接否定前缀，低置信度默认 calm）。"""
     content = (text or "").strip()
-    if any(k in content for k in _CRUSHED_KEYWORDS):
+    if _has_unnegated_keyword(content, _CRUSHED_KEYWORDS):
         return "crushed", _EMOTION_GUIDANCE["crushed"]
-    if any(k in content for k in _ANXIOUS_KEYWORDS):
+    if _has_unnegated_keyword(content, _ANXIOUS_KEYWORDS):
         return "anxious", _EMOTION_GUIDANCE["anxious"]
-    if any(k in content for k in _HAPPY_KEYWORDS):
+    if _has_unnegated_keyword(content, _HAPPY_KEYWORDS):
         return "happy", _EMOTION_GUIDANCE["happy"]
     return "calm", _EMOTION_GUIDANCE["calm"]
 

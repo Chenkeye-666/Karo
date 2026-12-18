@@ -13,7 +13,9 @@
 """
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import hashlib
 from pathlib import Path
 import re
 import sys
@@ -23,6 +25,8 @@ from sqlalchemy import create_engine, inspect, text
 SERVER_DIR = Path(__file__).resolve().parents[1]
 MIGRATIONS_DIR = SERVER_DIR / "migrations"
 MAX_VERSION_LEN = 64
+MYSQL_MIGRATION_LOCK = "karo_schema_migration"
+MYSQL_MIGRATION_LOCK_TIMEOUT = 30
 
 
 def _detect_dialect(db_url):
@@ -125,6 +129,74 @@ def stamp_migrations(db_url, target="head"):
         engine.dispose()
 
 
+def _compute_wrong_question_hash(raw_text: str) -> str:
+    """与 solve.service.question_hash 对齐的轻量纯标准库指纹，供 008 唯一索引前安全回填存量行。"""
+    chars = []
+    for ch in raw_text or "":
+        if ch == "\u3000":
+            chars.append(" ")
+        elif "\uff01" <= ch <= "\uff5e":
+            chars.append(chr(ord(ch) - 0xFEE0))
+        else:
+            chars.append(ch)
+    normalized = re.sub(r"\s+", "", "".join(chars))
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _backfill_wrong_question_hash(conn) -> int:
+    """在 008_wrong_hash_uk 建唯一索引前，为存量 question_hash='' 的错题回填 64 位 SHA-256 指纹。
+
+    若历史库中同一用户已存在重复题干，为后续重复行生成确定性防冲突指纹（不删数据），
+    保证 CREATE UNIQUE INDEX uk_wrong_user_hash 绝不会因 Duplicate entry 中断升级。
+    """
+    rows = conn.execute(
+        text("SELECT id, user_id, question_text, question_hash FROM wrong_question ORDER BY id ASC")
+    ).fetchall()
+    if not rows:
+        return 0
+
+    seen = {(int(r[1]), r[3]) for r in rows if r[3]}
+    updated = 0
+    for row_id, user_id, question_text, current_hash in rows:
+        if current_hash:
+            continue
+        uid = int(user_id)
+        h = _compute_wrong_question_hash(question_text or "")
+        if (uid, h) in seen:
+            h = hashlib.sha256(f"{h}:dup:{row_id}".encode("utf-8")).hexdigest()
+        seen.add((uid, h))
+        conn.execute(
+            text("UPDATE wrong_question SET question_hash = :h WHERE id = :id"),
+            {"h": h, "id": row_id},
+        )
+        updated += 1
+    return updated
+
+
+_PRE_MIGRATION_HOOKS = {
+    "008_wrong_hash_uk": _backfill_wrong_question_hash,
+}
+
+
+@contextmanager
+def _migration_lock(engine, dialect):
+    """MySQL 下通过命名建议锁串行化并发迁移，SQLite 依赖文件锁直接放行。"""
+    if dialect != "mysql":
+        yield
+        return
+    with engine.connect() as lock_conn:
+        acquired = lock_conn.execute(
+            text("SELECT GET_LOCK(:name, :timeout)"),
+            {"name": MYSQL_MIGRATION_LOCK, "timeout": MYSQL_MIGRATION_LOCK_TIMEOUT},
+        ).scalar()
+        if acquired != 1:
+            raise RuntimeError(f"获取 MySQL 迁移锁超时：{MYSQL_MIGRATION_LOCK}")
+        try:
+            yield
+        finally:
+            lock_conn.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": MYSQL_MIGRATION_LOCK})
+
+
 def run_migrations(db_url, dry_run=False):
     """执行待应用迁移，返回 (applied, skipped)。
 
@@ -141,37 +213,42 @@ def run_migrations(db_url, dry_run=False):
                 print(f"将执行 {v}")
             return 0, len(applied_versions)
 
-        _ensure_version_table(engine, dialect)
-        applied_versions = _applied_versions(engine)
+        with _migration_lock(engine, dialect):
+            _ensure_version_table(engine, dialect)
+            applied_versions = _applied_versions(engine)
 
-        applied = 0
-        skipped = 0
-        for version, path in migrations:
-            if version in applied_versions:
-                print(f"跳过 {version}（已应用）")
-                skipped += 1
-                continue
-            sql = path.read_text(encoding="utf-8").strip()
-            if not sql:
-                continue
-            try:
-                with engine.begin() as conn:
-                    conn.exec_driver_sql(sql)
-                    conn.execute(
-                        text("INSERT INTO schema_migration (version, applied_at) VALUES (:v, :t)"),
-                        {"v": version, "t": _utc_now_str()},
-                    )
-            except Exception as e:
-                # MySQL DDL 隐式提交，失败后无法回滚；只登记成功的版本，此处直接停。
-                raise RuntimeError(f"迁移失败：{path.name}") from e
-            print(f"应用 {version}")
-            applied += 1
+            applied = 0
+            skipped = 0
+            for version, path in migrations:
+                if version in applied_versions:
+                    print(f"跳过 {version}（已应用）")
+                    skipped += 1
+                    continue
+                sql = path.read_text(encoding="utf-8").strip()
+                if not sql:
+                    continue
+                pre_hook = _PRE_MIGRATION_HOOKS.get(version)
+                try:
+                    if pre_hook is not None:
+                        with engine.begin() as hook_conn:
+                            pre_hook(hook_conn)
+                    with engine.begin() as conn:
+                        conn.exec_driver_sql(sql)
+                        conn.execute(
+                            text("INSERT INTO schema_migration (version, applied_at) VALUES (:v, :t)"),
+                            {"v": version, "t": _utc_now_str()},
+                        )
+                except Exception as e:
+                    # MySQL DDL 隐式提交，失败后无法回滚；只登记成功的版本，此处直接停。
+                    raise RuntimeError(f"迁移失败：{path.name}") from e
+                print(f"应用 {version}")
+                applied += 1
 
-        if applied == 0:
-            print("无待执行迁移")
-        else:
-            print(f"应用 {applied} 个、跳过 {skipped} 个")
-        return applied, skipped
+            if applied == 0:
+                print("无待执行迁移")
+            else:
+                print(f"应用 {applied} 个、跳过 {skipped} 个")
+            return applied, skipped
     finally:
         engine.dispose()
 

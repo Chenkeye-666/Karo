@@ -251,13 +251,25 @@ def test_future_twin_endpoints_stay_501(client):
 
 
 def test_twin_emotion_false_positive_and_huge_before_id_validation(client):
-    """含“不错”的正向表达不再误判为 anxious；超大 before_id 返回 422 而非 500。"""
+    """含“不错”及否定前缀的正向表达不再误判为消极情绪；超大 before_id 返回 422 而非 500。"""
+    from app.modules.twin.service import detect_emotion
+
     tok = _login_user(client, "13910000010")["access_token"]
 
     r = client.post("/api/v1/twin/messages", json={"content": "今天状态不错，终于搞定了！"}, headers=auth(tok))
     assert r.status_code == 200
     assert _parse_ndjson(r)[-1]["type"] == "done"
     assert client.get("/api/v1/twin/profile", headers=auth(tok)).get_json()["data"]["emotion"] == "happy"
+
+    # 否定前缀屏蔽：正向坚持与未出错不误标 crushed / anxious；否定开心不误标 happy
+    assert detect_emotion("我绝不放弃考研，一定要上岸！")[0] == "calm"
+    assert detect_emotion("不要放弃，今天终于搞定一套卷子！")[0] == "happy"
+    assert detect_emotion("今天一套题都没做错，好开心！")[0] == "happy"
+    assert detect_emotion("一点都不慌，也不用担心，完全不焦虑")[0] == "calm"
+    assert detect_emotion("今天完全没搞定这题，一点都不开心")[0] == "calm"
+    # 同一句前否定后肯定时仍正确识别真实消极情绪
+    assert detect_emotion("本来不想放弃，但现在真的放弃了")[0] == "crushed"
+    assert detect_emotion("我不是不想学，就是真的学不进去")[0] == "crushed"
 
     overflow = client.get("/api/v1/twin/messages?before_id=99999999999999999999999", headers=auth(tok))
     assert overflow.status_code == 422 and overflow.get_json()["error"]["code"] == "VALIDATION_ERROR"
