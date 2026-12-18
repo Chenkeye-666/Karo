@@ -1,6 +1,6 @@
 const api = require('../../services/api')
 const { formatDuration, formatClock, localDate } = require('../../utils/format')
-const modes = [{ key: 'pomodoro', label: '番茄钟' }, { key: 'countdown', label: '倒计时' }, { key: 'focus', label: '正计时' }]
+const modes = [{ key: 'pomodoro', label: '番茄钟' }, { key: 'countdown', label: '倒计时' }, { key: 'focus', label: '自由专注' }]
 const subjects = ['未分类', '高数', '英语', '编程', '其他']
 
 function localMonth() {
@@ -8,10 +8,31 @@ function localMonth() {
   return now.getFullYear() + '-' + ('0' + (now.getMonth() + 1)).slice(-2)
 }
 
+function weekBars(history) {
+  const days = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date()
+    day.setDate(day.getDate() + index - 6)
+    const seconds = history.reduce((sum, s) => s.status === 'completed' && s.date === localDate(day) ? sum + s.duration_sec : sum, 0)
+    return { day: (day.getMonth() + 1) + '/' + day.getDate(), minutes: Math.floor(seconds / 60) }
+  })
+  const max = Math.max(1, ...days.map(d => d.minutes))
+  return days.map(d => ({ ...d, height: 5 + Math.round(140 * d.minutes / max) }))
+}
+
 Page({
-  data: { modes, subjects, mode: 'pomodoro', subject: '未分类', minutes: 25, session: null, clock: '25:00',
+  data: { modes, subjects, filterSubjects: ['全部科目'].concat(subjects), filter: 0, records: false, mode: 'pomodoro', subject: '未分类', subjectIndex: 0, minutes: 25, session: null, clock: '25:00',
     month: '', history: [], stats: null, busy: false, ready: false, error: '', monthError: '' },
   onLoad() { this.setData({ month: localMonth() }) },
+  records(e) {
+    this.setData({ records: !!e.currentTarget.dataset.show })
+    if (this.data.records) this.loadStats()
+    wx.pageScrollTo({ scrollTop: 0, duration: 0 })
+  },
+  settings() { this.setData({ setting: !this.data.setting }) },
+  filterChange(e) {
+    const filter = Number(e.detail.value)
+    this.setData({ filter, filtered: this.data.history.filter(s => !filter || s.subject_tag === subjects[filter - 1]) })
+  },
   onShow() {
     if (!wx.getStorageSync('token')) return wx.reLaunch({ url: '/pages/login/index' })
     if (this.visible) return
@@ -65,8 +86,9 @@ Page({
     this.loadMonth()
     try {
       const [stats, history] = await Promise.all([api.getStats('today'), api.listSessions()])
+      const rows = history.items.map(s => ({ ...s, duration: formatDuration(s.duration_sec), date: localDate(s.start_at) }))
       this.setData({ stats, today: formatDuration(stats.today_duration_sec), week: formatDuration(stats.week_duration_sec),
-        history: history.items.map(s => ({ ...s, duration: formatDuration(s.duration_sec), date: localDate(s.start_at) })) })
+        history: rows, bars: weekBars(rows), filtered: rows.filter(s => !this.data.filter || s.subject_tag === subjects[this.data.filter - 1]) })
     } catch (err) { this.setData({ error: err.message }) }
   },
   async loadMonth() {
@@ -80,12 +102,19 @@ Page({
   monthChange(e) { this.setData({ month: e.detail.value }); this.loadMonth() },
   adopt(session) {
     clearInterval(this.ticker)
+    this.ticker = null
+    if (session && !['ongoing', 'paused'].includes(session.status)) {
+      const completed = session.status === 'completed'
+      session = null
+      this.loadStats()
+      if (completed) wx.showToast({ title: '专注已完成', icon: 'none' })
+    }
     this.syncedAt = Date.now()
     const values = { session }
-    if (session) Object.assign(values, { mode: session.mode, subject: session.subject_tag || '未分类' })
+    if (session) Object.assign(values, { mode: session.mode, subjectIndex: Math.max(0, subjects.indexOf(session.subject_tag)), subject: session.subject_tag || '未分类' })
     this.setData(values)
     this.tick()
-    if (session && this.visible) this.ticker = setInterval(() => this.tick(), 1000)
+    if (session && session.status === 'ongoing' && this.visible) this.ticker = setInterval(() => this.tick(), 1000)
   },
   tick() {
     const { session, mode, minutes } = this.data
@@ -95,27 +124,56 @@ Page({
     if (mode === 'countdown') seconds = session ? Math.ceil((Date.parse(session.target_end_at) - Date.now()) / 1000) : minutes * 60
     const clock = formatClock(seconds)
     this.setData({ clock: clock.startsWith('00:') ? clock.slice(3) : clock, rest: elapsed >= 7200 })
-    if (session && mode === 'countdown' && seconds <= 0 && !this.data.busy && this.visible && Date.now() - (this.lastExpiryCheck || 0) > 5000) {
+    if (session && session.status === 'ongoing' && mode === 'pomodoro' && seconds <= 0 &&
+        !this.data.busy && this.visible && !this.expiring && this.notified !== session.id) {
+      this.notified = session.id
+      this.finishPomodoro(session.id)
+    }
+    if (!this.checking && session && session.status === 'ongoing' && mode === 'countdown' && seconds <= 0 && !this.data.busy && this.visible && Date.now() - (this.lastExpiryCheck || 0) > 5000) {
       this.lastExpiryCheck = Date.now()
       this.refreshActive()
     }
   },
+  async finishPomodoro(id) {
+    this.expiring = true
+    this.setData({ busy: true })
+    try {
+      await api.completeSession(id)
+      if (this.closed || !this.data.session || this.data.session.id !== id) return
+      this.adopt(null)
+      this.loadStats()
+      wx.showModal({ title: '本轮专注完成', content: '放松眼睛，休息 5 分钟吧。', showCancel: false })
+    } catch (err) {
+      if (!this.closed) this.setData({ error: '自动结算未确认，请刷新或手动完成' })
+    } finally {
+      this.expiring = false
+      if (!this.closed) this.setData({ busy: false })
+    }
+  },
   async refreshActive() {
+    if (this.checking) return
+    this.checking = true
     const id = this.data.session && this.data.session.id
     try {
       const { session } = await api.getActiveSession()
-      if (!this.data.busy && this.data.session && this.data.session.id === id) {
+      if (!this.closed && this.visible && !this.data.busy && this.data.session && this.data.session.id === id) {
         this.adopt(session)
-        if (!session) this.loadStats()
+        if (!session) {
+          this.loadStats()
+          wx.showToast({ title: '倒计时已完成', icon: 'none' })
+        }
       }
     } catch (err) { this.setData({ error: err.message }) }
+    finally { this.checking = false }
   },
   modeTap(e) {
     if (this.data.session || this.data.busy) return
-    this.setData({ mode: e.currentTarget.dataset.key }); this.tick()
+    const mode = e.currentTarget.dataset.key
+    this.setData({ mode, minutes: mode === 'pomodoro' ? Math.min(this.data.minutes, 120) : this.data.minutes })
+    this.tick()
   },
   minutesChange(e) { this.setData({ minutes: Number(e.detail.value) }); this.tick() },
-  subjectChange(e) { this.setData({ subject: subjects[e.detail.value] }) },
+  subjectChange(e) { this.setData({ subjectIndex: Number(e.detail.value), subject: subjects[e.detail.value] }) },
   async act(e) {
     if (this.data.busy || !this.data.ready) return
     const action = e.currentTarget.dataset.action

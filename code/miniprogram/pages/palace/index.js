@@ -13,7 +13,7 @@ function grid(room, items) {
 
 Page({
   data: { room: null, cells: [], items: [], selected: null, moving: false, pending: null, name: '',
-    typeLabels: Object.values(types), type: 0, busy: false, error: '', review: null },
+    icons: ['BookOpen', 'LampDesk', 'Box', 'Frame', 'Sprout', 'Lamp'], typeLabels: Object.values(types), type: 0, busy: false, error: '', review: null },
   onShow() {
     if (!wx.getStorageSync('token')) return wx.reLaunch({ url: '/pages/login/index' })
     const pending = takeLink()
@@ -22,20 +22,27 @@ Page({
   },
   async load() {
     const serial = this.serial = (this.serial || 0) + 1
+    this.setData({ busy: true })
     try {
       const { room, items } = await palace.room()
       if (serial !== this.serial) return
       this.setData({ room, items, cells: grid(room, items), selected: null, moving: false, error: '' })
     } catch (e) { if (serial === this.serial) this.setData({ error: e.message }) }
+    finally { if (serial === this.serial) this.setData({ busy: false }) }
   },
   choose(e) {
     if (this.data.busy) return
     const cell = this.data.cells[e.currentTarget.dataset.index]
+    if (!cell) return
     if (this.data.moving) {
       if (cell.item) return this.setData({ error: '请选择空格' })
       return this.mutate(() => palace.edit(this.data.selected.item.id, { grid_x: cell.x, grid_y: cell.y }))
     }
-    this.setData({ selected: cell, name: cell.item ? cell.item.name : '', review: null, error: '' })
+    this.setData({ selected: cell, name: cell.item ? cell.item.name : '', review: null, error: '' }, () => wx.pageScrollTo({ selector: '#editor', duration: 200 }))
+  },
+  pick(e) {
+    if (this.data.busy) return
+    this.setData({ type: e.currentTarget.dataset.index, moving: false, selected: null, review: null })
   },
   typeChange(e) { this.setData({ type: Number(e.detail.value) }) },
   input(e) { this.setData({ name: e.detail.value }) },
@@ -52,12 +59,15 @@ Page({
     this.mutate(() => palace.place({ item_type: Object.keys(types)[this.data.type], grid_x: cell.x, grid_y: cell.y }))
   },
   rename() {
-    if (this.data.name.trim()) this.mutate(() => palace.edit(this.data.selected.item.id, { name: this.data.name.trim() }))
+    if (this.data.selected && this.data.selected.item && this.data.name.trim()) this.mutate(() => palace.edit(this.data.selected.item.id, { name: this.data.name.trim() }))
   },
-  move() { this.setData({ moving: !this.data.moving, review: null }) },
+  move() {
+    if (this.data.busy || !this.data.selected || !this.data.selected.item) return
+    this.setData({ moving: !this.data.moving, review: null })
+  },
   bindSource() {
     const link = this.data.pending
-    if (!link) return
+    if (!link || !this.data.selected || !this.data.selected.item) return
     this.mutate(async () => {
       await palace.link(this.data.selected.item.id, { link_type: link.type, link_id: link.id })
       this.setData({ pending: null })
@@ -65,27 +75,37 @@ Page({
   },
   cancelLink() { this.setData({ pending: null }) },
   async review() {
-    if (this.data.busy) return
+    if (this.data.busy || !this.data.selected || !this.data.selected.item) return
+    const serial = this.serial
     this.setData({ busy: true, error: '' })
     try {
       const review = await palace.review(this.data.selected.item.id)
-      this.setData({ review })
+      if (this.serial !== serial) return
+      const items = this.data.items.map(item => item.id === review.item_id
+        ? { ...item, review_count: review.review_count, last_review_at: review.last_review_at } : item)
+      const cells = grid(this.data.room, items)
+      this.setData({ review, items, cells, selected: cells[this.data.selected.index] })
     } catch (e) { this.setData({ error: e.message }) }
     finally { this.setData({ busy: false }) }
   },
   remove() {
+    if (this.data.busy || !this.data.selected || !this.data.selected.item) return
+    this.setData({ busy: true })
     const item = this.data.selected.item
     wx.showModal({ title: '移除这个物品？', content: '绑定的学习资料会保留。', success: r => {
+      this.setData({ busy: false })
       if (r.confirm) this.mutate(() => palace.remove(item.id))
-    } })
+    }, fail: () => this.setData({ busy: false }) })
   },
   async refreshItems() {
     if (!this.data.room || this.data.busy) return
+    const serial = this.serial = (this.serial || 0) + 1
     this.setData({ busy: true })
     try {
       const { items } = await palace.items()
+      if (serial !== this.serial) return
       this.setData({ items, cells: grid(this.data.room, items), selected: null, moving: false, error: '', review: null })
-    } catch (e) { this.setData({ error: e.message }) }
-    finally { this.setData({ busy: false }) }
+    } catch (e) { if (serial === this.serial) this.setData({ error: e.message }) }
+    finally { if (serial === this.serial) this.setData({ busy: false }) }
   }
 })

@@ -1,6 +1,6 @@
 <view class="page">
   <view class="card head" wx:if="{{user}}">
-    <image wx:if="{{user.avatar_url}}" class="avatar" src="{{user.avatar_url}}" mode="aspectFill"/>
+    <image wx:if="{{user.avatar_url && !avatarFailed}}" binderror="avatarError" class="avatar" src="{{user.avatar_url}}" mode="aspectFill"/>
     <view wx:else class="avatar">{{initial}}</view>
     <view><view class="section-title">{{user.nickname || '学习者'}}</view><view class="muted">{{user.grade}} {{user.major}}</view><view class="accent">{{user.goal}}</view></view>
   </view>
@@ -10,11 +10,11 @@
     <view wx:elif="{{panel === 'edit'}}" class="card">
       <view class="section-title">编辑资料</view>
       <view wx:for="{{fields}}" wx:key="key" class="spaced"><text class="muted">{{item.label}}</text><input class="field-input" value="{{draft[item.key]}}" maxlength="{{item.max}}" data-key="{{item.key}}" bindinput="input"/></view>
-      <button class="btn-primary spaced" disabled="{{busy}}" bindtap="save">保存资料</button><button class="btn-ghost spaced" disabled="{{busy}}" bindtap="close">取消</button>
+      <button class="btn-primary spaced" disabled="{{busy}}" bindtap="save">{{onboarding ? '保存并填写画像问卷' : '保存资料'}}</button><button class="btn-ghost spaced" disabled="{{busy}}" bindtap="close">取消</button>
     </view>
     <view wx:elif="{{panel === 'devices'}}" class="card">
       <view class="section-title">登录设备</view>
-      <view class="row" wx:for="{{devices}}" wx:key="id"><text>{{item.platform || '未知平台'}}</text><text class="muted">{{item.last_active_at}}</text></view>
+      <view class="row" wx:for="{{devices}}" wx:key="id"><text>{{item.platform || '未知平台'}}</text><text class="muted">{{item.activeTime}}</text></view>
       <view class="hint" wx:if="{{devices && !devices.length}}">暂无设备记录</view>
       <text class="link" wx:if="{{error}}" bindtap="loadDevices">重试</text><button class="btn-ghost spaced" bindtap="close">返回</button>
     </view>
@@ -26,7 +26,7 @@
       </view>
       <view class="card"><view class="section-title">数据与隐私</view><view class="row" wx:for="{{switches}}" wx:key="key"><text>{{item.label}}</text><switch color="#847cc7" disabled="{{busy}}" checked="{{profile.privacy[item.key]}}" data-key="{{item.key}}" bindchange="privacy"/></view></view>
       <view class="card"><view class="row" bindtap="timer">专注时钟 <text>›</text></view><view class="row" data-panel="devices" bindtap="open">账号安全与登录设备 <text>›</text></view></view>
-      <button class="btn-ghost" bindtap="logout">退出登录</button>
+      <button class="btn-primary" bindtap="companion">回到我的学伴</button><button class="btn-ghost spaced" bindtap="logout">退出登录</button>
     </block>
   </block>
 </view>

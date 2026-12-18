@@ -1,5 +1,11 @@
-.tabs { margin:0 0 24rpx; }
-.tabs .chip { flex:1; text-align:center; }
-.step { display:flex; gap:20rpx; padding:18rpx 0; border-bottom:1rpx solid #354059; }
-.prose,.step { white-space:pre-wrap; word-break:break-all; }
-.chips button { margin:0; background:#29334d; color:#dedbf6; }
+.scan {height:346rpx;position:relative;border-radius:40rpx;overflow:hidden;color:white}
+.scan-copy {position:relative;background:rgba(29,27,67,.37);text-align:center;height:100%;padding-top:36rpx}
+.camera {width:80rpx;height:80rpx;margin-bottom:14rpx}
+.pick {display:inline-block;padding:15rpx 42rpx;border-radius:35rpx;background:#ffffff29;border:1rpx solid #ffffff55;margin-top:30rpx}
+.step {display:flex;gap:20rpx;padding:20rpx 0;border-bottom:1rpx solid #efeff6}
+.step .accent {background:#eeecff;width:50rpx;height:50rpx;text-align:center;border-radius:50%;flex-shrink:0}
+.prose,.step {white-space:pre-wrap;word-break:break-all}
+.answer {display:block;padding:24rpx;background:#f0eeff;color:#5447ba;border-radius:24rpx}
+.chips button {margin:0;font-size:25rpx}
+.chips button:last-child {color:#ae495b;background:#ffedef}
+textarea {height:180rpx}

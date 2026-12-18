@@ -1,6 +1,6 @@
 # Karo API 契约（/api/v1 · 唯一真源 · 53 端点）
 
-> `account`（8 端点）、`timer`（9 端点）、`twin`（5 端点，3 后续）与 `brain`（7 端点，2 后续）共 29 个端点已实现，其余返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（8 端点）、`timer`（9 端点）、`twin`（5 端点，3 后续）、`brain`（7 端点，2 后续）、`solve`（7 端点，3 后续）与 `palace`（7 端点，2 后续）共 43 个 V0.1 核心端点已全部实现，其余 10 个后续版本端点按契约返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login 外均需 `Authorization: Bearer`。

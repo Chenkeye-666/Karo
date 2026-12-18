@@ -1,4 +1,4 @@
-"""迁移脚本测试：001~008 全量迁移、幂等、dry-run、--stamp 基线标记及双库脚本对齐校验。"""
+"""迁移脚本测试：001~009 全量迁移、非空存量表回填、幂等、dry-run、--stamp 基线标记及双库脚本对齐校验。"""
 
 from pathlib import Path
 
@@ -125,7 +125,7 @@ def test_dry_run_no_ddl(tmp_path):
 
 
 def test_stamp_baseline_and_incremental_upgrade(tmp_path):
-    """已有 001 列的历史库可通过 --stamp 001_planned_sec 跳过 001，再平滑应用 002~008。"""
+    """已有 001 列的历史库可通过 --stamp 001_planned_sec 跳过 001，再平滑应用 002~009。"""
     db_url = _db_url(tmp_path)
     engine = create_engine(db_url)
     _create_old_schema(engine)
@@ -154,10 +154,58 @@ def test_mysql_and_sqlite_migration_pairs_and_schema_baseline_aligned():
     mysql_versions = [v for v, _ in _migration_files("mysql")]
     sqlite_versions = [v for v, _ in _migration_files("sqlite")]
     assert mysql_versions == sqlite_versions
-    assert len(mysql_versions) >= 8
+    assert len(mysql_versions) >= 9
 
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     for version in mysql_versions:
         assert f"'{version}'" in schema_sql, f"schema.sql 末尾 schema_migration 基线漏登记版本：{version}"
         assert (MIGRATIONS_DIR / f"{version}.mysql.sql").read_text(encoding="utf-8").strip()
         assert (MIGRATIONS_DIR / f"{version}.sqlite.sql").read_text(encoding="utf-8").strip()
+
+
+def test_migrate_non_empty_legacy_wrong_question_backfills_hashes_and_handles_duplicates(tmp_path):
+    """存量非空 wrong_question（含同用户多条与历史重复题干）执行 001~009 时必须先回填 hash 再建唯一索引，不报 Duplicate entry。"""
+    from app.modules.solve.service import question_hash
+
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO wrong_question (user_id, session_id, question_text) VALUES "
+                "(1, NULL, '1 + 1 = ?'), "
+                "(1, NULL, '2 + 2 = ?'), "
+                "(1, NULL, '1　+　1 = ?'), "
+                "(2, NULL, '1 + 1 = ?')"
+            )
+        )
+    engine.dispose()
+
+    expected_count = len(_migration_files("sqlite"))
+    applied, skipped = run_migrations(db_url)
+    assert applied == expected_count and skipped == 0
+
+    engine = create_engine(db_url)
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                text("SELECT id, user_id, question_text, question_hash FROM wrong_question ORDER BY id ASC")
+            ).fetchall()
+    finally:
+        engine.dispose()
+
+    assert len(rows) == 4
+    # 每行均有 64 位非空 hex hash，且 (user_id, question_hash) 全部唯一
+    pairs = set()
+    for _, uid, _, h in rows:
+        assert len(h) == 64 and all(c in "0123456789abcdef" for c in h)
+        pairs.add((uid, h))
+    assert len(pairs) == 4
+
+    # 首条与无重复行严格等于 solve.service.question_hash，跨用户同题干不冲突
+    assert rows[0][3] == question_hash("1 + 1 = ?")
+    assert rows[1][3] == question_hash("2 + 2 = ?")
+    assert rows[3][3] == question_hash("1 + 1 = ?")
+    # 用户 1 第 3 条历史重复题干未丢失且生成确定性不冲突指纹
+    assert rows[2][3] != rows[0][3]
