@@ -614,6 +614,22 @@ def test_parse_recite_title_needs_review():
     assert parsed["needs_review"] is True
 
 
+def test_parse_inline_mention_not_truncate():
+    """解题步骤正文顺口提到【知识点】不应截断步骤；各段行首标题齐全时 needs_review=False。"""
+    text = (
+        "【解题步骤】\n"
+        "1. 先结合【知识点】分析方程\n"
+        "2. 移项得 x = 1\n\n"
+        "【最终答案】\nx=1\n\n"
+        "【知识点】\n一元一次方程\n\n"
+        "【是否需核对】\n否\n"
+    )
+    parsed = solve_service._parse_solution(text, "数学")
+    assert parsed["solution_steps"] == ["先结合【知识点】分析方程", "移项得 x = 1"]
+    assert parsed["final_answer"] == "x=1"
+    assert parsed["needs_review"] is False
+
+
 def test_parse_steps_without_answer():
     """有【解题步骤】但无【最终答案】→ final_answer 为提示语且 needs_review=True。"""
     text = "【解题步骤】\n1. 第一步\n2. 第二步\n\n【知识点】\n数学\n\n【是否需核对】\n否\n"

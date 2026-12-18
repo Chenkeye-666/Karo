@@ -347,6 +347,7 @@ def test_link_brain_file(client, token, app):
     resp = _link_item(client, token, item_id, {"link_type": "file", "link_id": failed_id})
     assert resp.status_code == 409
     assert resp.get_json()["error"]["code"] == "PALACE_LINK_UNAVAILABLE"
+    assert resp.get_json()["error"]["message"] == "关联文件解析失败，暂不可链接"
 
     resp = _link_item(client, token, item_id, {"link_type": "file", "link_id": ok_id})
     assert resp.status_code == 200
@@ -396,6 +397,7 @@ def test_link_brain_file_parsing_409(client, token, app):
     resp = _link_item(client, token, item_id, {"link_type": "file", "link_id": parsing_id})
     assert resp.status_code == 409
     assert resp.get_json()["error"]["code"] == "PALACE_LINK_UNAVAILABLE"
+    assert resp.get_json()["error"]["message"] == "关联文件正在解析中，请稍后再试"
 
     # 手动绑定 parsing 文件后 review → 409
     with app.app_context():
@@ -406,6 +408,7 @@ def test_link_brain_file_parsing_409(client, token, app):
     resp = _review_item(client, token, item_id)
     assert resp.status_code == 409
     assert resp.get_json()["error"]["code"] == "PALACE_LINK_UNAVAILABLE"
+    assert resp.get_json()["error"]["message"] == "关联文件正在解析中，请稍后再试"
 
 
 def test_review_refreshes_updated_at(client, token, app):

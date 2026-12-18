@@ -157,6 +157,18 @@ def delete_item(user_id, item_id):
     return {}
 
 
+def _ensure_file_linkable(resource, fail_message):
+    """文件类资源非 ok 状态：parsing 提示正在解析，其余（failed 等）用 fail_message。"""
+    if resource.get("type") != "file":
+        return
+    status = resource.get("parse_status")
+    if status == "ok":
+        return
+    if status == "parsing":
+        raise ApiError("PALACE_LINK_UNAVAILABLE", "关联文件正在解析中，请稍后再试", 409)
+    raise ApiError("PALACE_LINK_UNAVAILABLE", fail_message, 409)
+
+
 def link_item(user_id, item_id, payload):
     """PLS-03：链接文件 / 笔记 / 错题（重复链接覆盖，不报错）。"""
     account_service.ensure_active_user(user_id)
@@ -169,8 +181,7 @@ def link_item(user_id, item_id, payload):
     resource = _get_resource(user_id, link_type, link_id)
     if resource is None:
         raise ApiError("NOT_FOUND", "关联内容不存在或无权访问", 404)
-    if resource.get("type") == "file" and resource.get("parse_status") != "ok":
-        raise ApiError("PALACE_LINK_UNAVAILABLE", "关联文件解析失败，暂不可链接", 409)
+    _ensure_file_linkable(resource, "关联文件解析失败，暂不可链接")
 
     item.link_type = link_type
     item.link_id = link_id
@@ -195,8 +206,7 @@ def review_item(user_id, item_id):
     resource = _get_resource(user_id, item.link_type, item.link_id)
     if resource is None:
         raise ApiError("NOT_FOUND", "关联内容不存在或无权访问", 404)
-    if resource.get("type") == "file" and resource.get("parse_status") != "ok":
-        raise ApiError("PALACE_LINK_UNAVAILABLE", "关联文件解析失败，暂不可复习", 409)
+    _ensure_file_linkable(resource, "关联文件解析失败，暂不可复习")
 
     rowcount = repository.bump_review(item.id, user_id, now)
     if rowcount == 0:

@@ -97,8 +97,9 @@ _STEP_PREFIX_RE = re.compile(r"^\s*(?:\d{1,2}\s*[.、)．]|[(（]\s*\d{1,2}\s*[)
 def _extract_section(text: str, mark: str):
     """提取 mark 标题到下一标题之间的内容；返回 (body, anchored)。
 
-    anchored=True 表示 mark 独占行首（正常段落标题）；False 表示全文无行首匹配、
-    回退 text.find 命中（正文复述标题，可能误切），调用方据此强制 needs_review。
+    anchored=True 表示 mark 与结束边界都是行首匹配；False 表示头部或结束边界
+    走了非行首的 text.find 回退（正文顺口复述标题，可能误切），调用方据此强制
+    needs_review。
     无该 mark 时返回 (None, True)。
     """
     m = re.search(r"(?m)^\s*" + re.escape(mark), text)
@@ -115,7 +116,13 @@ def _extract_section(text: str, mark: str):
     for other in _MARKS:
         if other == mark:
             continue
-        p = text.find(other, start)
+        rel = re.search(r"(?m)^\s*" + re.escape(other), text[start:])
+        if rel:
+            p = start + rel.start()
+        else:
+            p = text.find(other, start)
+            if p >= 0:
+                anchored = False
         if 0 <= p < end:
             end = p
     return text[start:end].strip(), anchored
