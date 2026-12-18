@@ -1,20 +1,40 @@
-<view class="page">
-  <view class="header"><view class="title">专注时钟</view><view class="muted">把复杂的目标，拆成安静的 25 分钟。</view></view>
+<view wx:if="{{!records}}" class="sky">
+  <image class="wall" src="/assets/sky.jpg" mode="scaleToFill"/>
   <view class="modes"><view wx:for="{{modes}}" wx:key="key" class="mode {{mode === item.key ? 'selected' : ''}}" data-key="{{item.key}}" bindtap="modeTap">{{item.label}}</view></view>
-  <view class="dial"><view class="clock">{{clock}}</view><text class="muted">{{session ? (session.status === 'paused' ? '已暂停' : '专注进行中') : '准备专注'}}</text></view>
-  <view class="card">
-    <picker disabled="{{session || busy}}" range="{{subjects}}" bindchange="subjectChange"><view class="row">专注标签 <text class="accent">{{subject}} ›</text></view></picker>
-    <block wx:if="{{!session && mode !== 'focus'}}"><view class="row">目标时长 <text>{{minutes}} 分钟</text></view><slider min="5" max="120" step="1" value="{{minutes}}" activeColor="#aaa4f4" backgroundColor="#354059" bindchange="minutesChange"/></block>
-    <view class="hint" wx:if="{{session && session.interrupt_count}}">本次中断 {{session.interrupt_count}} 次</view>
-    <view class="hint" wx:if="{{rest}}">已连续专注两小时，可以休息一下。</view>
+  <view class="dial">
+    <image class="wall" src="/assets/dial.png" mode="aspectFit"/>
+    <view class="clock {{clock.length > 5 ? 'long' : ''}}">{{clock}}</view>
+    <picker disabled="{{session || busy}}" range="{{subjects}}" value="{{subjectIndex}}" bindchange="subjectChange">{{subject}} {{session ? (session.status === 'paused' ? ' · 已暂停' : ' · 专注中') : '⌄'}}</picker>
   </view>
+  <view class="footer">
+    <view class="streak" wx:if="{{session}}">{{rest ? '可以休息一下了' : '本轮中断 ' + session.interrupt_count + ' 次'}}</view>
+    <view class="streak" wx:elif="{{stats}}">✦　连续专注 {{stats.streak}} 天</view>
   <view wx:if="{{error}}" class="notice">{{error}} <text wx:if="{{!ready}}" class="link" bindtap="resume">重试</text></view>
-  <button wx:if="{{!session}}" class="btn-primary" disabled="{{busy || !ready}}" data-action="start" bindtap="act">开始专注</button>
-  <view wx:else class="actions"><button class="btn-ghost" disabled="{{busy || !ready}}" data-action="pause" bindtap="act">{{session.status === 'paused' ? '继续' : '暂停'}}</button><button class="btn-primary" disabled="{{busy || !ready}}" data-action="complete" bindtap="act">完成</button><button class="btn-ghost" disabled="{{busy || !ready}}" data-action="abort" bindtap="act">放弃</button></view>
+  <button wx:if="{{!session}}" class="btn-primary sun" disabled="{{busy || !ready}}" data-action="start" bindtap="act">开始专注</button>
+  <view wx:else class="actions"><button class="btn-ghost glass" disabled="{{busy || !ready}}" data-action="pause" bindtap="act">{{session.status === 'paused' ? '继续' : '暂停'}}</button><button class="btn-primary sun" disabled="{{busy || !ready}}" data-action="complete" bindtap="act">完成</button><button class="btn-ghost glass" disabled="{{busy || !ready}}" data-action="abort" bindtap="act">放弃</button></view>
+
+    <view class="between tools">
+      <text bindtap="records" data-show="{{true}}"><image class="icon" src="/assets/ChartColumn-on.png"/>学习足迹</text>
+      <text wx:if="{{!session && mode !== 'focus'}}" bindtap="settings">{{minutes}} 分钟 · 调整</text>
+      <text wx:else bindtap="companion">回到学伴</text>
+    </view>
+  </view>
+  <view class="sheet" wx:if="{{setting && !session}}">
+    <view class="between"><view class="section-title">专注时长</view><text>{{minutes}} 分钟</text></view>
+    <slider min="5" max="{{mode === 'countdown' ? 720 : 120}}" step="1" value="{{minutes}}" activeColor="#7666ec" backgroundColor="#edeafd" bindchange="minutesChange"/>
+    <button class="btn-primary" bindtap="settings">完成</button>
+  </view>
+</view>
+<view wx:else class="page history">
+  <view class="between"><view><view class="title">学习足迹</view><text class="link" bindtap="records">‹ 回到时钟</text></view><image class="orbit" src="/assets/orbit.png"/></view>
+  <view class="card"><view class="between"><view class="section-title">近七日专注</view><text class="muted">分钟</text></view>
+    <view class="bars"><view class="bar" wx:for="{{bars}}" wx:key="day">{{item.minutes}}<view class="col" style="height:{{item.height}}rpx"/>{{item.day}}</view></view>
+    <text class="muted">按最近 20 条记录中的已完成时长计算</text>
+  </view>
   <view class="card spaced" wx:if="{{stats}}"><view class="section-title">专注记录</view><view class="row">今日 <text>{{today}} · {{stats.session_count}} 次</text></view><view class="row">本周 <text>{{week}}</text></view><view class="row">签到 <text>连续 {{stats.streak}} 天 · 累计 {{stats.total_checkin_days}} 天</text></view></view>
   <view class="card spaced"><picker mode="date" fields="month" value="{{month}}" bindchange="monthChange"><view class="between"><text class="section-title">月度统计</text><text class="accent">{{month}} ›</text></view></picker>
     <view wx:if="{{monthly}}" class="muted">{{monthDuration}} · 完成 {{monthly.session_count}} 次 · 有效 {{monthly.valid_session_count}} 次 · 签到 {{monthly.month_checkin_days}} 天</view>
     <view wx:if="{{monthError}}" class="notice" bindtap="loadMonth">{{monthError}} · 重试</view></view>
-  <view class="card"><view class="section-title">最近专注</view><view class="row" wx:for="{{history}}" wx:key="id"><text>{{item.subject_tag}} · {{item.status === 'completed' ? '完成' : '放弃'}}</text><text class="muted">{{item.date}} · {{item.duration}}{{item.interrupt_count ? ' · 中断 ' + item.interrupt_count + ' 次' : ''}}</text></view><view class="hint" wx:if="{{!history.length}}">还没有专注记录</view></view>
+  <view class="card"><view class="between"><view class="section-title">最近专注</view><picker range="{{filterSubjects}}" value="{{filter}}" bindchange="filterChange">{{filterSubjects[filter]}} ›</picker></view><view class="row" wx:for="{{filtered}}" wx:key="id"><text>{{item.subject_tag}} · {{item.status === 'completed' ? '完成' : '放弃'}}</text><text class="muted">{{item.date}} · {{item.duration}}{{item.interrupt_count ? ' · 中断 ' + item.interrupt_count + ' 次' : ''}}</text></view><view class="hint" wx:if="{{!filtered.length}}">还没有专注记录</view></view>
   <button class="btn-ghost" bindtap="companion">回到学伴</button>
 </view>

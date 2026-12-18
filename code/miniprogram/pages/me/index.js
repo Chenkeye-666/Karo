@@ -1,3 +1,9 @@
+const { localDate } = require('../../utils/format')
+function localTime(value) {
+  const date = new Date(value)
+  if (!value || !Number.isFinite(date.getTime())) return '时间未知'
+  return localDate(value) + ' ' + ('0' + date.getHours()).slice(-2) + ':' + ('0' + date.getMinutes()).slice(-2)
+}
 const api = require('../../services/api')
 const account = require('../../services/account')
 const fields = [
@@ -11,6 +17,8 @@ function labels(profile) { return Object.keys(groups).filter(k => profile[k].len
 Page({
   data: { fields, user: null, profile: null, panel: '', draft: {}, devices: null, busy: false, error: '',
     switches: [{ key: 'show_online', label: '公开在线状态' }, { key: 'personalized_rec', label: '个性化学习建议' }, { key: 'push_enabled', label: '推送通知' }] },
+  onLoad(query) { this.welcome = query && query.welcome === '1' },
+  companion() { wx.switchTab({ url: '/pages/twin/index' }) },
   onShow() {
     if (!wx.getStorageSync('token')) return wx.reLaunch({ url: '/pages/login/index' })
     this.load()
@@ -19,8 +27,13 @@ Page({
     try {
       const [user, profile] = await Promise.all([api.getMe(), api.getProfile()])
       this.setData({ user, profile, labels: labels(profile), initial: (user.nickname || 'K').slice(0, 1), error: '' })
+      if (this.welcome) {
+        this.welcome = false
+        this.setData({ panel: 'edit', draft: { ...user }, onboarding: true })
+      }
     } catch (err) { this.setData({ error: err.message }) }
   },
+  avatarError() { this.setData({ avatarFailed: true }) },
   open(e) {
     const panel = e.currentTarget.dataset.panel
     this.setData({ panel, draft: { ...this.data.user }, error: '' })
@@ -28,10 +41,10 @@ Page({
   },
   async loadDevices() {
     this.setData({ devices: null, error: '' })
-    try { this.setData({ devices: (await account.devices()).items }) }
+    try { this.setData({ devices: (await account.devices()).items.map(item => ({ ...item, activeTime: localTime(item.last_active_at) })) }) }
     catch (e) { this.setData({ error: e.message }) }
   },
-  close() { this.setData({ panel: '', error: '' }) },
+  close() { this.setData({ onboarding: false, panel: '', error: '' }) },
   input(e) { this.setData({ ['draft.' + e.currentTarget.dataset.key]: e.detail.value }) },
   async save() {
     if (this.data.busy) return
@@ -40,7 +53,7 @@ Page({
     fields.forEach(({ key }) => { if (this.data.user[key] !== this.data.draft[key]) patch[key] = this.data.draft[key] })
     try {
       const user = Object.keys(patch).length ? await api.updateMe(patch) : this.data.user
-      this.setData({ user, panel: '', initial: (user.nickname || 'K').slice(0, 1) })
+      this.setData({ user, avatarFailed: false, panel: this.data.onboarding ? 'questionnaire' : '', onboarding: false, initial: (user.nickname || 'K').slice(0, 1) })
     } catch (e) { this.setData({ error: e.message }) }
     finally { this.setData({ busy: false }) }
   },
@@ -54,7 +67,7 @@ Page({
     catch (err) { this.setData({ ['profile.privacy.' + key]: old, error: err.message }) }
     finally { this.setData({ busy: false }) }
   },
-  timer() { wx.navigateTo({ url: '/pages/timer/index' }) },
+  timer() { wx.switchTab({ url: '/pages/timer/index' }) },
   logout() {
     wx.removeStorageSync('token')
     getApp().globalData.token = ''

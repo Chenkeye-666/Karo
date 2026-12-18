@@ -20,7 +20,8 @@ Component({
       const options = q.options.map(label => ({
         label, selected: Array.isArray(value) ? value.includes(label) : value === label
       }))
-      this.setData({ index, title: q.title, multiple: q.type === 'multi', options })
+      const section = ['基础信息与目标', '学习习惯与节奏', '性格与情绪', '学习风格与审美', '弱点与陪伴需求'][[5, 11, 17, 21, 25].findIndex(end => index < end)]
+      this.setData({ index, section, title: q.title, multiple: q.type === 'multi', options })
       wx.setStorageSync(this.key, { index, answers: this.answers })
     },
     choose(e) {
@@ -37,10 +38,13 @@ Component({
     skip() {
       delete this.answers[questions[this.data.index].id]
       this.showQuestion(this.data.index)
-      this.next()
+      this.next(true)
     },
-    async next() {
+    async next(skipping) {
       if (this.data.submitting) return
+      if (skipping !== true && !this.data.options.some(item => item.selected)) {
+        return wx.showToast({ title: '请选择答案或跳过本题', icon: 'none' })
+      }
       if (this.data.index < 24) return this.showQuestion(this.data.index + 1)
       this.setData({ submitting: true, error: '' })
       const answers = questions.map(q => ({ question_id: q.id, value: this.answers[q.id] == null ? null : this.answers[q.id] }))

@@ -1,1 +1,5 @@
-.chips .chip { flex:1; text-align:center; }
+.header {margin:0 0 12rpx}
+.filename {flex:1;padding:15rpx 0}
+.hint text {color:#393b56;font-size:29rpx}
+picker {color:#6253c6}
+textarea {height:270rpx}

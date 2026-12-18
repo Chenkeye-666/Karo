@@ -1,3 +1,5 @@
 {
-  "navigationBarTitleText": "解题"
+  "navigationBarTitleText": "AI 解题室",
+  "navigationBarBackgroundColor": "#e9e7ff",
+  "navigationBarTextStyle": "black"
 }

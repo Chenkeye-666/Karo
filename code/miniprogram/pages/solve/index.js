@@ -1,3 +1,4 @@
+const streamText = require('../../utils/streamText')
 const api = require('../../services/solve')
 const { selectLink } = require('../../utils/link')
 const stringList = value => Array.isArray(value) && value.every(s => typeof s === 'string')
@@ -6,7 +7,7 @@ const statuses = ['全部状态', '待复习', '已重做', '已掌握']
 const codes = ['', 'new', 'reviewed', 'mastered']
 
 Page({
-  data: { tab: 'solve', subjects, statuses, subject: subjects[0], filterSubjects: ['全部科目'].concat(subjects),
+  data: { tab: 'solve', subjects, statuses, subjectIndex: 0, subject: subjects[0], filterSubjects: ['全部科目'].concat(subjects),
     filterSubject: 0, filterStatus: 0, question: '', partial: '', source: 'manual', imageUrl: '', uncertain: [],
     result: null, sessionId: null, wrongs: [], busy: false, saved: false, loaded: false, error: '' },
   onShow() { if (!wx.getStorageSync('token')) wx.reLaunch({ url: '/pages/login/index' }) },
@@ -27,7 +28,7 @@ Page({
   resetQuestion() {
     if (!this.data.busy) this.invalidate({ question: '', source: 'manual', imageUrl: '', uncertain: [] })
   },
-  subjectChange(e) { this.invalidate({ subject: subjects[e.detail.value] }) },
+  subjectChange(e) { this.invalidate({ subjectIndex: Number(e.detail.value), subject: subjects[e.detail.value] }) },
   async photo() {
     if (this.data.busy) return
     this.setData({ busy: true, error: '' })
@@ -40,7 +41,8 @@ Page({
       if (data.uncertain_segments !== undefined && !stringList(data.uncertain_segments)) {
         throw new Error('识别结果格式异常，请重拍或手输')
       }
-      this.invalidate({ question: data.question_text, source: 'photo', imageUrl: data.image_url || '', uncertain: data.uncertain_segments || [] })
+      const placeholder = (data.uncertain_segments || []).some(text => text.includes('占位识别'))
+      this.invalidate({ question: placeholder ? '' : data.question_text, source: 'photo', imageUrl: data.image_url || '', uncertain: data.uncertain_segments || [] })
     } catch (e) {
       if (!/cancel/.test(e.errMsg || '')) this.setData({ error: e.message || '无法读取图片，请重拍或手输' })
     } finally { this.setData({ busy: false }) }
@@ -52,17 +54,29 @@ Page({
     this.invalidate({ busy: true })
     const payload = { question_text: question, source: this.data.source, subject_tag: this.data.subject }
     if (this.data.imageUrl) payload.image_url = this.data.imageUrl
-    this.task = api.solve(payload, text => { if (!this.closed) this.setData({ partial: this.data.partial + text }) })
+    const output = streamText(this)
+    this.task = api.solve(payload, output.append)
     try {
       const result = await this.task.promise
+      output.finish()
       if (this.closed) return
       if (!Number.isInteger(result.session_id) || result.session_id <= 0) throw new Error('解题结果缺少会话编号')
       this.setData({ sessionId: result.session_id })
-      await this.detail()
+      await this.readDetail()
     } catch (e) { if (!this.closed) this.setData({ error: e.message, partial: '' }) }
-    finally { this.task = null; if (!this.closed) this.setData({ busy: false }) }
+    finally {
+      output.cancel()
+      this.task = null
+      if (!this.closed) this.setData({ busy: false })
+    }
   },
   async detail() {
+    if (this.data.busy || !this.data.sessionId) return
+    this.setData({ busy: true })
+    try { await this.readDetail() }
+    finally { if (!this.closed) this.setData({ busy: false }) }
+  },
+  async readDetail() {
     const id = this.data.sessionId
     try {
       const result = await api.detail(id)
@@ -126,6 +140,6 @@ Page({
   redo(e) {
     const item = this.data.wrongs[e.currentTarget.dataset.index]
     this.serial = (this.serial || 0) + 1
-    this.invalidate({ tab: 'solve', source: 'manual', question: item.question_text, subject: item.subject_tag || subjects[0], uncertain: [], imageUrl: '' })
+    this.invalidate({ tab: 'solve', source: 'manual', question: item.question_text, subjectIndex: Math.max(0, subjects.indexOf(item.subject_tag)), subject: item.subject_tag || subjects[0], uncertain: [], imageUrl: '' })
   }
 })

@@ -1,18 +1,36 @@
-<view class="page">
-  <view class="scene"><image class="library" src="/assets/library.jpg" mode="aspectFill"/><view class="shade"></view>
-    <view class="scene-copy"><view class="title">{{label || '孪生学伴'}}</view><view class="muted">{{level || '星空图书馆'}}</view></view>
-    <image class="companion" src="/assets/companion.png" mode="aspectFit"/>
-    <button class="scene-action" size="mini" bindtap="timer">进入专注时钟 ›</button>
+<view class="scene" wx:if="{{!panel}}">
+  <image class="wall" src="/assets/library.jpg" mode="aspectFill"/><view class="shade"/>
+  <view class="scene-copy">
+    <view class="date">☾　{{date}}</view>
+    <view class="title">{{welcome}}，同学</view>
+    <view class="muted">{{level || '星空图书馆'}} · 今天也一起加油吧。</view>
   </view>
-  <view class="card"><view class="between"><view class="section-title">学伴形象</view><text class="muted" wx:if="{{intimacy !== null}}">亲密度 {{intimacy}}</text></view>
-    <view class="chips"><view wx:for="{{avatars}}" wx:key="id" class="chip {{avatar === item.id ? 'selected' : ''}}" data-id="{{item.id}}" bindtap="choose">{{item.label}}</view></view>
+  <image class="companion" src="{{pictures[avatar] || pictures.a1}}" mode="aspectFit"/>
+  <view class="side">
+    <view class="round" bindtap="me" aria-label="我的"><image class="icon" src="/assets/UserRound-on.png"/></view>
+    <view class="heart" bindtap="panel" data-panel="looks"><image class="icon" src="/assets/Heart-on.png"/>{{intimacy === null ? '…' : intimacy}}</view>
+    <view class="round" bindtap="panel" data-panel="looks" aria-label="更换形象"><image class="icon" src="/assets/Shirt-on.png"/></view>
+    <view class="round" bindtap="panel" data-panel="chat" aria-label="历史对话"><image class="icon" src="/assets/History-on.png"/></view>
+  </view>
+  <view class="speech">
+    <view class="name">{{label || '学习伙伴'}}　✦</view>
+    <view wx:if="{{profileError}}" bindtap="profile">{{profileError}} · 点击重试</view>
+    <view wx:else>{{greeting || '准备好了吗？从一个小目标开始，我们一起专注 25 分钟吧。'}}</view>
+    <view class="between"><button class="btn-primary sun" bindtap="timer">▷　开始专注</button>
+      <button class="btn-ghost glass" bindtap="panel" data-panel="chat">{{sending ? '正在回复…' : '和我聊聊'}}</button></view>
+  </view>
+</view>
+<view class="sheet" wx:else>
+  <view class="between header"><text class="link" bindtap="panel">‹ 返回书房</text><text class="link" data-panel="{{panel === 'looks' ? 'chat' : 'looks'}}" bindtap="panel">{{panel === 'looks' ? '去聊天' : '学伴形象'}} ›</text></view>
+  <view wx:if="{{panel === 'looks'}}" class="card"><view class="between"><view class="section-title">学伴形象</view><text class="muted" wx:if="{{intimacy !== null}}">亲密度 {{intimacy}}</text></view>
+    <view class="chips avatar-row"><view wx:for="{{avatars}}" wx:key="id" class="chip {{avatar === item.id ? 'selected' : ''}}" data-id="{{item.id}}" bindtap="choose"><image src="{{pictures[item.id]}}" mode="aspectFit"/>{{item.label}}</view></view>
     <view wx:if="{{profileError}}" class="notice" bindtap="profile">{{profileError}} · 刷新资料</view>
   </view>
-  <view class="card"><view class="between"><view class="section-title">和学伴聊聊</view><text class="link" bindtap="history">{{loading ? '读取中…' : '刷新对话'}}</text></view>
+  <view wx:else class="card"><view class="between"><view class="section-title">和学伴聊聊</view><text class="link" bindtap="history">{{loading ? '读取中…' : '刷新对话'}}</text></view>
     <view wx:if="{{!messages.length && !loading && !historyError && greeting}}" class="bubble">{{greeting}}</view>
     <view wx:if="{{historyError}}" class="notice" bindtap="history">{{historyError}} · 重新读取对话</view>
     <view wx:if="{{next}}" class="link" data-older="{{true}}" bindtap="history">查看更早的对话</view>
-    <view wx:for="{{messages}}" wx:key="id"><view wx:if="{{item.dateLabel}}" class="day">{{item.dateLabel}}</view><view class="bubble {{item.role}}">{{item.content}}</view></view>
+    <view wx:for="{{messages}}" wx:key="id"><view wx:if="{{item.dateLabel}}" class="day">{{item.dateLabel}}</view><view class="bubble {{item.role}}"><text user-select>{{item.content}}</text></view></view>
     <view wx:if="{{outgoing}}" class="bubble user">{{outgoing}}</view><view wx:if="{{outgoing}}" class="bubble">{{partial || '正在回复…'}}</view>
     <view class="chips spaced"><view class="chip" wx:for="{{presets}}" wx:key="*this" data-text="{{item}}" bindtap="preset">{{item}}</view></view>
     <textarea class="spaced" disabled="{{sending}}" maxlength="500" value="{{draft}}" bindinput="input" placeholder="输入消息，最多 500 字…"/>
