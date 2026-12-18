@@ -2,7 +2,7 @@
 
 ![CI](https://github.com/Chenkeye-666/Karo/actions/workflows/ci.yml/badge.svg)
 
-备考学生的 AI 学习 OS：微信小程序（原生）+ Flask + MySQL。当前为初版框架，业务按规格书实现。
+备考学生的 AI 学习 OS：微信小程序（原生）+ Flask 3.0 + MySQL 8 / SQLite。当前 V0.1 后端 6 个模块共 43/43 个核心端点及 16/16 张业务表已全部合入 `main`（另 10 个后续版本端点保留 501）；小程序 7 页已接入并进入全链路真机验收收尾阶段。
 
 ## 项目结构
 
@@ -14,7 +14,7 @@ Karo/
 ├── 协作规范.md              仓库、分支、提测审查、注意事项
 └── code/
     ├── contracts/api.md     53 个端点契约
-    ├── server/              Flask 6 模块（全部 501）+ schema.sql（16 张表）
+    ├── server/              Flask 6 模块（43/43 V0.1 端点已实现）+ schema.sql（16 张表全闭环）+ migrations/
     └── miniprogram/         小程序 7 页（5 Tab）
 ```
 
@@ -26,7 +26,7 @@ Karo/
 cd code/server
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python run.py          # http://127.0.0.1:5000
-.venv/bin/python -m pytest -q     # 框架测试 9 条
+.venv/bin/python -m pytest -q     # 后端测试 325 条（契约/公共底座/业务/迁移/16 表结构一致性）
 ```
 
 默认使用 SQLite（`code/server/karo.db`）；改用 MySQL：`DATABASE_URL="mysql+pymysql://user:pass@127.0.0.1:3306/karo?charset=utf8mb4" .venv/bin/python run.py`（先执行 `schema.sql` 建表）。
@@ -37,7 +37,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 2. 目录选 `code/miniprogram`（AppID 已配测试号 `touristappid`，也可填自己的 AppID）；
 3. 详情 → 本地设置 → 勾选「不校验合法域名、web-view（业务域名）、TLS 版本以及 HTTPS 证书」；
 4. 确认后端地址：`code/miniprogram/app.js` 中 `baseUrl = 'http://127.0.0.1:5000/api/v1'`（真机预览改成电脑局域网 IP）；
-5. 点「编译」，7 个页面可打开；接口当前统一返回 501，页面显示「建设中」。
+5. 点「编译」，7 个页面可打开；已合入后端模块可直接联调，尚未实现的端点按契约返回 501。
 
 ### 3. 开发文档
 

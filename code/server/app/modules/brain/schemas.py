@@ -2,6 +2,8 @@
 
 from marshmallow import EXCLUDE, Schema, ValidationError, fields, pre_load, validate, validates_schema
 
+MAX_PAGE = 10_000
+
 
 class BaseSchema(Schema):
     class Meta:
@@ -9,18 +11,20 @@ class BaseSchema(Schema):
 
 
 class FileUploadSchema(BaseSchema):
-    """POST /brain/files（BRN-01）：multipart 表单中的可选科目标签（file 由 routes 从 request.files 读取）。"""
+    """POST /brain/files（BRN-01）：multipart 表单中的可选科目标签与原始文件名（file 由 routes 从 request.files 读取）。"""
 
     subject_tag = fields.String(load_default="", allow_none=True, validate=validate.Length(max=32))
+    filename = fields.String(load_default="", allow_none=True, validate=validate.Length(max=255))
 
     @pre_load
     def normalize(self, data, **kwargs):
         if isinstance(data, dict):
             data = dict(data)
-            if data.get("subject_tag") is None:
-                data["subject_tag"] = ""
-            elif isinstance(data.get("subject_tag"), str):
-                data["subject_tag"] = data["subject_tag"].strip()
+            for key in ("subject_tag", "filename"):
+                if data.get(key) is None:
+                    data[key] = ""
+                elif isinstance(data.get(key), str):
+                    data[key] = data[key].strip()
         return data
 
 
@@ -30,7 +34,7 @@ class FileListSchema(BaseSchema):
     keyword = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=64))
     file_type = fields.String(load_default=None, allow_none=True, validate=validate.OneOf(["pdf", "image", "word", "txt"]))
     subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
-    page = fields.Integer(load_default=1, validate=validate.Range(min=1))
+    page = fields.Integer(load_default=1, validate=validate.Range(min=1, max=MAX_PAGE))
     page_size = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
 
     @pre_load
@@ -126,7 +130,7 @@ class DiaryListSchema(BaseSchema):
 
     start_date = fields.Date(load_default=None, allow_none=True)
     end_date = fields.Date(load_default=None, allow_none=True)
-    page = fields.Integer(load_default=1, validate=validate.Range(min=1))
+    page = fields.Integer(load_default=1, validate=validate.Range(min=1, max=MAX_PAGE))
     page_size = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
 
     @pre_load

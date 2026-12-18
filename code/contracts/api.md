@@ -5,6 +5,7 @@
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login 外均需 `Authorization: Bearer`。
 - userId 只从 JWT 取；资源越权或不存在 404；标「后续」的接口本期不实现。
+- **通用探针**：`GET /healthz` 位于 `/api/v1/` 之外，不要求 `X-Client-Timezone` 与 JWT，返回 `200 {"data": {"status": "ok"}, "meta": {...}}`（仅运维探活，不计入 53 个业务契约端点）。
 - **微信 PATCH 转发适配**：小程序端对 `PATCH` 接口发同路径 `POST` + `X-HTTP-Method-Override: PATCH`，后端 Flask WSGI 白名单中间件自动改写为 `PATCH`（覆盖 `/account/me`、`/timer/sessions/{id}`、`/solve/wrongs/{id}`、`/palace/items/{id}` 等）；原生 `PATCH` 照常可用。
 - **统一 NDJSON 流式约定**（`POST /twin/messages`、`POST /solve/sessions` 共用 `app/common/streaming.py`）：
   - 请求头带 `Content-Type: application/json`、`Accept: application/x-ndjson`；
@@ -52,7 +53,7 @@
 - BRN-06 PATCH /brain/notes/{id} — 编辑笔记 / 自动草稿（Sprint 后续 / 规格书 后续版本）
 - BRN-03 POST /brain/diaries — 写学习日记（Sprint W4 / 规格书 §4 BRN-03）
 - BRN-03 GET /brain/diaries — 日记时间线（Sprint W4 / 规格书 §4 BRN-03）
-- ★ BRN-04 POST /brain/chat — 带引用的资料问答（Sprint 后续 / 规格书 后续版本）
+- BRN-04 POST /brain/chat — 带引用的资料问答（Sprint 后续 / 规格书 后续版本）
 
 ## solve AI解题室（10 · C · W3-W4）
 - SLV-01 POST /solve/ocr — 拍照 OCR 识题（Sprint W3 / 规格书 §5 SLV-01）
@@ -85,17 +86,28 @@
   - `POST /twin/messages` 流结束发 `done.data.{user_message, message}`，两条均含数值 `id`、`role`、`content`、UTC `created_at`；仅流生成完整后同一事务落双消息，断流不落库；
   - 亲密度统一由前端在对话成功后调用 `POST /twin/intimacy` 计分，`/twin/messages` 内部不重复累加。
 - **解题（`SLV-01~05`）**：
-  - `POST /solve/ocr`（multipart `file <= 10MB`）回 `{question_text, image_url?, uncertain_segments: string[]}`（无存疑片段返回 `[]`，不用 `null`）；
-  - `POST /solve/sessions` 流结束发 `{"type":"done","data":{"session_id": <正整数>}}`，发出时同用户即可 `GET /solve/sessions/{id}`；
-  - `GET /solve/sessions/{id}` 回 `{solution_steps: string[], final_answer: string, knowledge_tags: string[], needs_review: boolean}`；
-  - `POST /solve/wrongs` 重复收录返回 `409 WRONG_DUPLICATE`；`GET /solve/wrongs` 回 `{items: [{id, question_text, subject_tag, wrong_reason, review_status}]}`；`PATCH /solve/wrongs/{id}` 状态枚举 `new / reviewed / mastered`；`DELETE /solve/wrongs/{id}` 固定返回 `{"data": {}, "meta": {...}}`（非空响应体）。
+  - `POST /solve/ocr`（multipart `file <= 10MB`，格式 `png/jpg/jpeg`，可选 `subject_tag`）：不写 `solve_session`，回 `{question_text, image_url?, uncertain_segments: string[]}`（无存疑片段返回 `[]`，不用 `null`）；超限返回 `413 FILE_TOO_LARGE`；
+  - `POST /solve/sessions`（流式 NDJSON，与 `TWN-03` 同口径）：`delta.text` 输出用户可读的解题文本；仅在流生成完整后解析结构化结果并单事务落库 `solve_session(status='solved')`，落库成功后发且仅发一次 `{"type":"done","data":{"session_id": <正整数>}}`；流中断发 `STREAM_INTERRUPTED` 且**不落库**（不留孤儿 `solving`/`failed` 记录）；
+  - `GET /solve/sessions/{id}` 回 `{id, subject_tag, source, question_text, image_url, solution_steps: string[], final_answer: string, knowledge_tags: string[], needs_review: boolean, created_at}`（`needs_review` 必为布尔值）；
+  - `POST /solve/wrongs` 按 `(user_id, question_hash)` 唯一约束去重，重复收录返回 `409 WRONG_DUPLICATE`；`GET /solve/wrongs`（可选 `subject_tag`/`review_status`，空串视为不筛）回 `{items: [{id, session_id, question_text, subject_tag, answer, knowledge_tags, wrong_reason, review_status, reviewed_at, created_at}]}`；`PATCH /solve/wrongs/{id}` 至少传一项（允许 `wrong_reason: ""` 清空错因），`review_status` 枚举 `new / reviewed / mastered`；`DELETE /solve/wrongs/{id}` 固定返回 `200 {"data": {}, "meta": {...}}`（非空响应体，绝不返回 204）；
+  - 跨模块只读归属校验：`solve/service.py` 暴露 `get_linkable_resource(user_id, resource_type, resource_id)`（支持 `resource_type="wrong"`），仅返回纯 dict `{id, type: "wrong", title, content}` 或 `None`，供 `palace` `PLS-03/04` 调用，严禁跨模块 JOIN。
 
+## W4 联调协议补充（2026-12-13 冻结：智脑 & 记忆宫殿）
 - **智脑（`BRN-01/02/03/05`）**：
-  - `POST /brain/files`（multipart `file <= 20MB`，白名单 `pdf/png/jpg/jpeg/doc/docx/txt`，可选 `subject_tag`）：超限 `413 FILE_TOO_LARGE`，同用户同 hash 重复 `409 FILE_DUPLICATE`（`parse_status=failed` 允许重传重试），后台解析生成 `summary` 与 `brain_chunk`；
-  - `GET /brain/files`（`keyword/file_type/subject_tag/page`）回 `{items, total, page}`；`GET /brain/files/{id}` 回文件详情 + `chunks: [{seq, content}]`；
+  - `POST /brain/files`（multipart `file <= 20MB`，白名单 `pdf/png/jpg/jpeg/doc/docx/txt`，可选 `subject_tag`、`filename`（小程序透传原始文件名 `selected.name`，≤128 字））：超限 `413 FILE_TOO_LARGE`，同用户同 hash 重复 `409 FILE_DUPLICATE`（`parse_status=failed` 或超时卡死 `parsing` 允许重传重试），后台解析生成 `summary` 与 `brain_chunk`；
+  - `GET /brain/files`（`keyword/file_type/subject_tag/page/page_size`）回 `{items, total, page}`；`GET /brain/files/{id}` 回文件详情 + `chunks: [{seq, content}]`；
   - `POST /brain/notes`（`title <= 128`、`content_md <= 20000`、`tags?: string[]`）回完整笔记；`GET /brain/notes/{id}` 仅本人可见；
-  - `POST /brain/diaries`（`entry_date`、`mood <= 16`、`content <= 2000`，同日可多篇）；`GET /brain/diaries`（`start_date/end_date/page`）按 `entry_date DESC, id DESC` 回 `{items, total, page}`；
-  - 跨模块只读归属校验：`brain/service.py` 暴露 `get_linkable_resource(user_id, resource_type, resource_id)` 返回纯 dict，供 `palace` `PLS-03/04` 调用。
+  - `POST /brain/diaries`（`entry_date`、`mood <= 16`、`content <= 2000`，同日可多篇）；`GET /brain/diaries`（`start_date/end_date/page/page_size`）按 `entry_date DESC, id DESC` 回 `{items, total, page}`；
+  - 跨模块只读归属校验：`brain/service.py` 暴露 `get_linkable_resource(user_id, resource_type, resource_id)` 返回纯 dict `{id, type, title, content, parse_status?}` 或 `None`，供 `palace` `PLS-03/04` 调用。
+- **记忆宫殿（`PLS-01~05`）**：
+  - `GET /palace/room`：首次访问自动初始化默认房间（`theme='library'`、`grid_w=10`、`grid_h=10`）及 2 件默认物品（`uk_room_user` 并发安全），回 `{room: {id, theme, grid_w, grid_h}, items: [PalaceItem]}`；
+  - `PalaceItem` 字段：`{id, room_id, item_type, skin_id, grid_x, grid_y, z_index, link_type, link_id, name, is_reward, review_count, last_review_at}`；
+  - `POST /palace/items`（`201`）：入参 `{item_type, grid_x, grid_y, skin_id?, z_index?, name?}`，校验 `0 <= grid_x < room.grid_w` 且 `0 <= grid_y < room.grid_h`；房间物品上限 20 件（超限 `409 PALACE_SLOT_LIMIT`）；目标格已被占用时按曼哈顿距离最小（同距优先 `grid_y` 更小、再 `grid_x` 更小）自动避让至最近空位，回新物品对象；
+  - `GET /palace/items`：回 `{items: [PalaceItem]}`；
+  - `PATCH /palace/items/{id}`：入参至少传 `name`（去空白 1–64 字）或成对 `{grid_x, grid_y}`（房间边界内）；目标格已被其他物品占用时返回 `409 PALACE_SLOT_OCCUPIED`；回更新后的 `PalaceItem`；
+  - `DELETE /palace/items/{id}`：奖励物品（`is_reward=true`）禁止删除并返回 `409 PALACE_REWARD_LOCKED`；删除物品不删关联的源资料/笔记/错题；固定返回 `200 {"data": {}, "meta": {...}}`（非空响应体，绝不返回 204）；
+  - `POST /palace/items/{id}/link`：入参 `{link_type: "file"|"note"|"wrong", link_id: 正整数}`；通过 `brain/service.py:get_linkable_resource` 或 `solve/service.py:get_linkable_resource` 校验本人归属（严禁跨模块 JOIN），资源不存在或越权返回 `404 NOT_FOUND`，若关联文件 `parse_status == "failed"` 返回 `409 PALACE_LINK_UNAVAILABLE`；绑定成功更新 `link_type`/`link_id`（仅当原 `name` 为空时用资源标题补齐），回更新后的 `PalaceItem`；
+  - `POST /palace/items/{id}/review`：未绑定资源（`link_type == "none"` 或 `link_id is None`）返回 `409 PALACE_ITEM_UNLINKED`；关联资源已被删返回 `404 NOT_FOUND`；解析失败返回 `409 PALACE_LINK_UNAVAILABLE`；原子累加 `review_count += 1` 并更新 `last_review_at`，回 `{item_id, title, content, review_count, last_review_at}`。
 
 ## 错误码
 
@@ -108,7 +120,12 @@
 | 409 | SESSION_ACTIVE / SESSION_STATE_INVALID | 业务 | 计时状态冲突 |
 | 409 | WRONG_DUPLICATE | 业务 | 题目已在错题本（重复收录） |
 | 409 | FILE_DUPLICATE | 业务 | 智脑同内容文件重复上传（hash 去重） |
-| 413 | FILE_TOO_LARGE | 业务 | 上传文件超过大小上限 |
+| 409 | PALACE_SLOT_LIMIT | 业务 | 记忆宫殿房间物品数量已达上限（20 件） |
+| 409 | PALACE_SLOT_OCCUPIED | 业务 | 记忆宫殿目标网格已被其他物品占用 |
+| 409 | PALACE_REWARD_LOCKED | 业务 | 记忆宫殿奖励物品不可删除 |
+| 409 | PALACE_ITEM_UNLINKED | 业务 | 记忆宫殿物品尚未关联资料，无法复习 |
+| 409 | PALACE_LINK_UNAVAILABLE | 业务 | 关联源文件解析失败或暂不可用于复习 |
+| 413 | FILE_TOO_LARGE | 业务 / 框架 | 上传文件或请求体超过大小上限 |
 | 422 | VALIDATION_ERROR | 框架 | 入参校验失败 |
 | 429 | OTP_TOO_FREQUENT | 业务 | 60 秒内重复发送验证码 |
 | 429 | AI_QUOTA_EXCEEDED | 公共 AI 层 | 单用户每日 AI 调用次数超限 |

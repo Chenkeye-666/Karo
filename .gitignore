@@ -4,22 +4,39 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+instance/
 *.db
+*.db-journal
+*.db-wal
+*.db-shm
 *.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
 
 # 环境与密钥（勿提交）
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 
 # 系统与编辑器
 .DS_Store
+Thumbs.db
+~$*.xlsx
+~$*.docx
 .idea/
 .vscode/
 
-# 小程序依赖（无 npm 构建，占位）
-miniprogram/node_modules/
+# 小程序本地配置与依赖（勿提交个人测试号/私密配置）
+code/miniprogram/project.private.config.json
+code/miniprogram/local.config.js
+code/miniprogram/node_modules/
 
 # 导出物与本地上传
 *.log

@@ -1,6 +1,11 @@
-"""solve 请求 Schema 声明（团队实现端点时在 routes 中 Schema().load() 使用）。"""
+"""solve 请求 Schema 声明：JSON 端点走 get_json_object，multipart 端点走 request.form + request.files。
+列表筛选项空白串归一为 None（不筛）。
+"""
 
-from marshmallow import EXCLUDE, Schema, fields, validate
+from marshmallow import EXCLUDE, Schema, fields, pre_load, validate
+
+# 与 service.MAX_INT64 同值：避免 schemas 反向 import service 造成循环依赖
+MAX_INT64 = (1 << 63) - 1
 
 
 class BaseSchema(Schema):
@@ -9,8 +14,7 @@ class BaseSchema(Schema):
 
 
 class OcrSchema(BaseSchema):
-    """POST /solve/ocr（SLV-01）：图片文件必填 + 可选科目。"""
-    file = fields.Raw(required=True)
+    """POST /solve/ocr（SLV-01）：图片走 request.files["file"]，表单只校验可选科目。"""
     subject_tag = fields.String(validate=validate.Length(max=32))
 
 class SolveCreateSchema(BaseSchema):
@@ -19,6 +23,12 @@ class SolveCreateSchema(BaseSchema):
     subject_tag = fields.String(validate=validate.Length(max=32))
     question_text = fields.String(required=True, validate=validate.Length(min=1, max=2000))
     image_url = fields.String(validate=validate.Length(max=255))
+
+    @pre_load
+    def _strip_question_text(self, data, **kwargs):
+        if isinstance(data, dict) and isinstance(data.get("question_text"), str):
+            data["question_text"] = data["question_text"].strip()
+        return data
 
 class SolveDetailQuerySchema(BaseSchema):
     """GET /solve/sessions/{id}（SLV-03）：无入参。"""
@@ -30,13 +40,30 @@ class SessionListSchema(BaseSchema):
 
 class WrongCreateSchema(BaseSchema):
     """POST /solve/wrongs（SLV-04）：session_id 必填，错因可选。"""
-    session_id = fields.Integer(required=True, validate=validate.Range(min=1))
+    session_id = fields.Integer(required=True, validate=validate.Range(min=1, max=MAX_INT64))
     wrong_reason = fields.String(validate=validate.Length(max=500))
 
 class WrongListSchema(BaseSchema):
-    """GET /solve/wrongs（SLV-05）：科目/复习状态筛选。"""
-    subject_tag = fields.String(validate=validate.Length(max=32))
-    review_status = fields.String(validate=validate.OneOf(["new", "reviewed", "mastered"]))
+    """GET /solve/wrongs（SLV-05）：科目/复习状态筛选（空串不筛）。"""
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
+    review_status = fields.String(load_default=None, allow_none=True, validate=validate.OneOf(["new", "reviewed", "mastered"]))
+
+    @pre_load
+    def clean_empty_filters(self, data, **kwargs):
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        elif isinstance(data, dict):
+            data = dict(data)
+        else:
+            return data
+        for key in ("subject_tag", "review_status"):
+            val = data.get(key)
+            if isinstance(val, str):
+                val = val.strip()
+                data[key] = val if val else None
+            elif val is None:
+                data[key] = None
+        return data
 
 class WrongUpdateSchema(BaseSchema):
     """PATCH /solve/wrongs/{id}（SLV-05）：错因/复习状态可选。"""

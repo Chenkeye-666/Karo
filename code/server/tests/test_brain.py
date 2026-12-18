@@ -280,3 +280,93 @@ def test_future_brain_endpoints_stay_501(client):
     tok = _login_user(client, "13610000013")["access_token"]
     assert client.patch("/api/v1/brain/notes/1", json={"title": "改名"}, headers=auth(tok)).status_code == 501
     assert client.post("/api/v1/brain/chat", json={"question": "总结一下"}, headers=auth(tok)).status_code == 501
+
+
+def test_brain_security_docx_bomb_filename_override_retry_and_like_escape(app, client, monkeypatch):
+    """覆盖 DOCX 解压上限/DTD 拒收/嵌套<p>不重复、小程序 filename 透传、重试改 file_type、卡死恢复、LIKE 转义与大整数边界。"""
+    from datetime import timedelta
+
+    from app.modules.account.models import UserAccount
+    from app.modules.brain.models import BrainFile, utcnow_naive
+
+    u = _login_user(client, "13610000014")
+    tok = u["access_token"]
+
+    # 1. 小程序透传原始文件名 filename（即使 multipart 文件名是微信临时路径或无扩展名）
+    form = {
+        "file": (io.BytesIO("微信聊天里的复习资料".encode("utf-8")), "tmp_3a8b9c"),
+        "filename": "C:\\Users\\Alice\\高数冲刺讲义.txt",
+        "subject_tag": "高数",
+    }
+    r_wx = client.post("/api/v1/brain/files", data=form, content_type="multipart/form-data", headers=auth(tok))
+    assert r_wx.status_code == 201
+    f_wx = r_wx.get_json()["data"]
+    assert f_wx["title"] == "高数冲刺讲义.txt"
+    assert f_wx["file_type"] == "txt" and f_wx["parse_status"] == "ok"
+
+    # 2. LIKE 通配符 % / _ 转义：搜索 "%" 不应命中普通文件
+    wild = client.get("/api/v1/brain/files?keyword=%25", headers=auth(tok)).get_json()["data"]
+    assert wild["total"] == 0
+
+    # 3. DOCX 嵌套 <p> 不重复拼接 + 解压体积超限拒收 + DTD/ENTITY 拒收
+    nested_xml = (
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        "<w:body><w:p><w:r><w:t>外层</w:t></w:r><w:p><w:r><w:t>内层唯一</w:t></w:r></w:p></w:p></w:body>"
+        "</w:document>"
+    )
+    buf_nested = io.BytesIO()
+    with zipfile.ZipFile(buf_nested, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("word/document.xml", nested_xml.encode("utf-8"))
+    r_nested = _upload(client, tok, "nested.docx", buf_nested.getvalue())
+    assert r_nested.status_code == 201
+    d_nested = client.get(f"/api/v1/brain/files/{r_nested.get_json()['data']['id']}", headers=auth(tok)).get_json()["data"]
+    assert d_nested["parse_status"] == "ok"
+    assert d_nested["chunks"][0]["content"].count("内层唯一") == 1
+
+    monkeypatch.setitem(app.config, "BRAIN_MAX_DOCX_XML_BYTES", 64)
+    bomb_bytes = _make_docx_bytes(["A" * 500])
+    r_bomb = _upload(client, tok, "bomb.docx", bomb_bytes)
+    assert r_bomb.status_code == 201 and r_bomb.get_json()["data"]["parse_status"] == "failed"
+    monkeypatch.setitem(app.config, "BRAIN_MAX_DOCX_XML_BYTES", 10 * 1024 * 1024)
+
+    dtd_buf = io.BytesIO()
+    with zipfile.ZipFile(dtd_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("word/document.xml", b'<!DOCTYPE foo [<!ENTITY x "y">]><w:document/>')
+    r_dtd = _upload(client, tok, "dtd.docx", dtd_buf.getvalue())
+    assert r_dtd.status_code == 201 and r_dtd.get_json()["data"]["parse_status"] == "failed"
+
+    # 4. 错后缀上传失败后，同内容换正确后缀重传：file_type 同步更新为 txt 且 parse_status='ok'
+    plain_bytes = "这是一段纯文本而非 PDF".encode("utf-8")
+    r_wrong = _upload(client, tok, "错名.pdf", plain_bytes)
+    assert r_wrong.status_code == 201 and r_wrong.get_json()["data"]["parse_status"] == "failed"
+    r_fixed = _upload(client, tok, "正名.txt", plain_bytes)
+    assert r_fixed.status_code == 201
+    fixed_data = r_fixed.get_json()["data"]
+    assert fixed_data["id"] == r_wrong.get_json()["data"]["id"]
+    assert fixed_data["file_type"] == "txt" and fixed_data["parse_status"] == "ok"
+
+    # 5. 超时卡死的 parsing 记录允许重新上传恢复
+    with app.app_context():
+        stuck = db.session.get(BrainFile, fixed_data["id"])
+        stuck.parse_status = "parsing"
+        stuck.created_at = utcnow_naive() - timedelta(minutes=10)
+        db.session.commit()
+    r_recover = _upload(client, tok, "正名.txt", plain_bytes)
+    assert r_recover.status_code == 201 and r_recover.get_json()["data"]["parse_status"] == "ok"
+
+    # 6. 图片魔数与扩展名匹配、.doc OLE2 魔数校验
+    jpg_bytes = b"\xff\xd8\xff\xe0fake-jpeg-data"
+    assert _upload(client, tok, "fake.png", jpg_bytes).get_json()["data"]["parse_status"] == "failed"
+    assert _upload(client, tok, "real.jpg", jpg_bytes).get_json()["data"]["parse_status"] == "ok"
+    assert _upload(client, tok, "bad.doc", b"not-ole2").get_json()["data"]["parse_status"] == "failed"
+    assert _upload(client, tok, "good.doc", brain_service.OLE2_MAGIC + b"body").get_json()["data"]["parse_status"] == "ok"
+
+    # 7. 大整数分页/路径 ID 边界与锁定用户 401
+    assert client.get("/api/v1/brain/files?page=99999999999999999999", headers=auth(tok)).status_code == 422
+    assert client.get("/api/v1/brain/files/99999999999999999999999", headers=auth(tok)).status_code == 404
+    assert client.get("/api/v1/brain/notes/99999999999999999999999", headers=auth(tok)).status_code == 404
+
+    with app.app_context():
+        db.session.get(UserAccount, u["user"]["id"]).status = "locked"
+        db.session.commit()
+    assert client.get("/api/v1/brain/files", headers=auth(tok)).status_code == 401

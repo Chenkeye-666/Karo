@@ -12,6 +12,8 @@ from sqlalchemy import func, update
 from app.extensions import db
 from app.modules.timer.models import TimerCheckin, TimerMode, TimerSession, TimerStatus
 
+MAX_INT64 = (1 << 63) - 1
+
 
 def create_timer_session(user_id, mode, subject_tag, start_at, target_end_at, planned_sec=None):
     """构造 TimerSession 并 add（不 commit）；user_id 来自 JWT。planned_sec 仅番茄模式有值，focus / countdown 传 None。（TMR-01）"""
@@ -36,6 +38,8 @@ def create_timer_session(user_id, mode, subject_tag, start_at, target_end_at, pl
 
 def get_timer_session(user_id, session_id):
     """按 id + user_id 查 timer_session；无则 None。（TMR-01）"""
+    if not isinstance(session_id, int) or session_id < 1 or session_id > MAX_INT64:
+        return None
     return TimerSession.query.filter_by(id=session_id, user_id=user_id).first()
 
 
@@ -72,6 +76,21 @@ def has_active_session(user_id):
         TimerSession.status.in_([TimerStatus.ONGOING, TimerStatus.PAUSED]),
     ).exists()
     return bool(db.session.query(exists).scalar())
+
+
+def lock_active_sessions(user_id) -> list:
+    """MySQL 下对 (user_id, status) 索引区间加间隙锁并返回命中行；
+    SQLite 不支持 FOR UPDATE（等价普通查询，写操作本身串行）。
+    调用方以「返回列表是否为空」作为唯一判据，不要再叠加 has_active_session。"""
+    return (
+        TimerSession.query
+        .filter(
+            TimerSession.user_id == user_id,
+            TimerSession.status.in_([TimerStatus.ONGOING, TimerStatus.PAUSED]),
+        )
+        .with_for_update()
+        .all()
+    )
 
 
 def list_timer_sessions(user_id, limit, subject_tag=None):
@@ -156,6 +175,23 @@ def count_checkins_between(user_id, start_date, end_date):
         TimerCheckin.checkin_date >= start_date,
         TimerCheckin.checkin_date < end_date,
     ).count()
+
+
+def transition_session(user_id, session_id, expected_statuses, values) -> int:
+    """原子状态迁移：仅当会话处于 expected_statuses 之一时按 values 更新；返回受影响行数（0 或 1）。
+
+    bulk update 不触发 onupdate，updated_at 必须由调用方放进 values。
+    """
+    stmt = (
+        update(TimerSession)
+        .where(
+            TimerSession.id == session_id,
+            TimerSession.user_id == user_id,
+            TimerSession.status.in_(expected_statuses),
+        )
+        .values(**values)
+    )
+    return db.session.execute(stmt, execution_options={"synchronize_session": False}).rowcount
 
 
 def finalize_session(user_id, session_id, target_status, end_at, paused_sec, duration_sec, cutoff, updated_at):

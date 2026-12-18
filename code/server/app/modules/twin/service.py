@@ -1,5 +1,7 @@
 """twin 服务层：实现 TWN-01/02/03/05/07/08，其余标「后续」端点保持 NotImplementedError。"""
 
+import re
+
 from sqlalchemy.exc import IntegrityError
 
 from app.common import ai_client
@@ -10,6 +12,7 @@ from app.modules.twin import repository
 from app.modules.twin.models import utcnow_naive
 
 DEFAULT_AVATAR_ID = "a1"
+TWIN_CHAT_MAX_TOKENS = 2048
 
 AVATAR_PRESETS = {
     "a1": {
@@ -46,7 +49,22 @@ INTIMACY_LEVELS = (
 )
 
 _CRUSHED_KEYWORDS = ("崩溃", "想放弃", "放弃", "学不进去", "太难了", "受不了", "完蛋", "好累", "撑不住", "哭")
-_ANXIOUS_KEYWORDS = ("焦虑", "紧张", "担心", "来不及", "卡住", "慌", "怕考不好", "记不住", "总是忘", "忘了", "错")
+_ANXIOUS_KEYWORDS = (
+    "焦虑",
+    "紧张",
+    "担心",
+    "来不及",
+    "卡住",
+    "慌",
+    "怕考不好",
+    "记不住",
+    "总是忘",
+    "忘了",
+    "做错",
+    "全错",
+    "总错",
+    "老错",
+)
 _HAPPY_KEYWORDS = ("搞定", "做出来了", "开心", "太棒", "进步", "满分", "拿捏", "学会了", "通过", "完成了")
 
 _EMOTION_GUIDANCE = {
@@ -55,6 +73,11 @@ _EMOTION_GUIDANCE = {
     "happy": "用户当前状态积极：真诚肯定他的进展，并顺势建议一个轻量的巩固动作。",
     "calm": "用户当前情绪平稳：保持温和清晰、结构化且简洁的备考陪伴风格。",
 }
+
+
+def _clean_prompt_field(text: str, fallback: str, max_len: int = 80) -> str:
+    cleaned = re.sub(r"[\r\n\t\x00-\x1f\x7f]+", " ", str(text or "")).strip()
+    return cleaned[:max_len] if cleaned else fallback
 
 
 def compute_level(intimacy: int) -> tuple[int, str]:
@@ -116,8 +139,18 @@ def _serialize_profile(profile, portrait: dict) -> dict:
     }
 
 
+def _apply_profile_fields(profile, derived: dict, avatar_id: str | None, target_avatar: str):
+    if avatar_id is not None:
+        profile.avatar_id = target_avatar
+        profile.catchphrases = derived["catchphrases"]
+    profile.personality = derived["personality"]
+    profile.weakness = derived["weakness"]
+    profile.updated_at = utcnow_naive()
+    return profile
+
+
 def _get_or_create_profile(user_id: int, portrait: dict, *, avatar_id: str | None = None):
-    """确保 twin_profile 存在（不 commit，由调用方统一提交）。"""
+    """确保 twin_profile 存在（不 commit，由调用方统一提交；兼容 MySQL REPEATABLE READ 并发首建）。"""
     profile = repository.get_twin_profile(user_id)
     target_avatar = avatar_id or (profile.avatar_id if profile is not None else DEFAULT_AVATAR_ID)
     if target_avatar not in AVATAR_PRESETS:
@@ -125,13 +158,7 @@ def _get_or_create_profile(user_id: int, portrait: dict, *, avatar_id: str | Non
     derived = _derive_persona_from_portrait(portrait, target_avatar)
 
     if profile is not None:
-        if avatar_id is not None:
-            profile.avatar_id = target_avatar
-            profile.catchphrases = derived["catchphrases"]
-        profile.personality = derived["personality"]
-        profile.weakness = derived["weakness"]
-        profile.updated_at = utcnow_naive()
-        return profile
+        return _apply_profile_fields(profile, derived, avatar_id, target_avatar)
 
     try:
         with db.session.begin_nested():
@@ -146,16 +173,14 @@ def _get_or_create_profile(user_id: int, portrait: dict, *, avatar_id: str | Non
                 mood_today="",
             )
     except IntegrityError:
-        profile = repository.get_twin_profile(user_id)
+        # MySQL REPEATABLE READ 下 SAVEPOINT 回滚不刷新读快照，必须走当前读（FOR UPDATE）或回滚重读
+        profile = repository.get_twin_profile(user_id, for_update=True)
+        if profile is None:
+            db.session.rollback()
+            profile = repository.get_twin_profile(user_id)
         if profile is None:
             raise
-        if avatar_id is not None:
-            profile.avatar_id = target_avatar
-            profile.catchphrases = derived["catchphrases"]
-        profile.personality = derived["personality"]
-        profile.weakness = derived["weakness"]
-        profile.updated_at = utcnow_naive()
-        return profile
+        return _apply_profile_fields(profile, derived, avatar_id, target_avatar)
 
 
 def select_avatar(user_id: int, payload: dict) -> dict:
@@ -176,7 +201,7 @@ def get_profile(user_id: int) -> dict:
 
 def list_messages(user_id: int, params: dict) -> dict:
     """TWN-08：按 id 倒序游标分页返回历史对话。"""
-    account_service.get_portrait_snapshot(user_id)
+    account_service.ensure_active_user(user_id)
     items, next_before_id = repository.list_twin_messages(
         user_id,
         before_id=params.get("before_id"),
@@ -188,12 +213,12 @@ def list_messages(user_id: int, params: dict) -> dict:
     }
 
 
-def _build_llm_messages(portrait: dict, avatar_id: str, emotion: str, tone_guidance: str, history_rows, content: str) -> list[dict]:
+def _build_llm_messages(portrait: dict, avatar_id: str, emotion: str, tone_guidance: str, history_items: list[dict], content: str) -> list[dict]:
     preset = AVATAR_PRESETS.get(avatar_id, AVATAR_PRESETS[DEFAULT_AVATAR_ID])
     user_info = (portrait or {}).get("user") or {}
     profile_info = (portrait or {}).get("profile") or {}
-    nickname = user_info.get("nickname") or "同学"
-    goal = user_info.get("goal") or "备考提分"
+    nickname = _clean_prompt_field(user_info.get("nickname"), "同学", max_len=24)
+    goal = _clean_prompt_field(user_info.get("goal"), "备考提分", max_len=128)
     habits = "、".join(profile_info.get("habits") or []) or "待了解"
     weakness = "、".join(profile_info.get("weakness") or []) or "待了解"
 
@@ -204,9 +229,11 @@ def _build_llm_messages(portrait: dict, avatar_id: str, emotion: str, tone_guida
         "请用简洁、自然、有温度的中文回复，避免空泛说教，给出清晰可落地的下一步建议。"
     )
     messages = [{"role": "system", "content": system_prompt}]
-    for row in history_rows:
-        if row.role in ("user", "assistant") and row.content:
-            messages.append({"role": row.role, "content": row.content})
+    for item in history_items:
+        role = item.get("role")
+        text = item.get("content")
+        if role in ("user", "assistant") and text:
+            messages.append({"role": role, "content": text})
     messages.append({"role": "user", "content": content})
     return messages
 
@@ -228,9 +255,10 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
 
     关键保证：
     1. 账号鉴权、画像读取与日额度校验在首帧前完成，异常直接走标准 HTTP 错误 JSON；
-    2. 流中途断流/上游报错不落库（无孤儿 user 消息），仅流完整生成后在同一事务内落库
+    2. 进入上游流式网络 I/O 前显式释放 DB 会话，避免慢流长期占用连接池；
+    3. 流中途断流/上游报错不落库（无孤儿 user 消息），仅流完整生成后在同一事务内落库
        user_message + assistant_message 并更新 twin_profile.emotion，commit 后发单次 done；
-    3. 按 12/10 三方协议，亲密度由前端对话成功后单独调用 POST /twin/intimacy 计分，本接口不重复累加。
+    4. 按 12/10 三方协议，亲密度由前端对话成功后单独调用 POST /twin/intimacy 计分，本接口不重复累加。
     """
     portrait = account_service.get_portrait_snapshot(user_id)
     content = payload["content"]
@@ -242,7 +270,12 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
 
     emotion, tone_guidance = detect_emotion(content)
     history_rows = repository.get_recent_twin_messages(user_id, limit=20)
-    llm_messages = _build_llm_messages(portrait, avatar_id, emotion, tone_guidance, history_rows, content)
+    history_items = [{"role": row.role, "content": row.content} for row in history_rows]
+
+    # 读完上下文后立刻释放数据库连接，绝不跨上游 LLM 流式等待持有事务/连接
+    db.session.remove()
+
+    llm_messages = _build_llm_messages(portrait, avatar_id, emotion, tone_guidance, history_items, content)
     mock_reply = _build_mock_reply(avatar_id, emotion, content)
 
     # 立即触发单用户日额度校验（超限抛 429，在流开始前返回标准 HTTP 429）
@@ -252,6 +285,7 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
         user_id=user_id,
         client_tz=client_tz,
         mock_reply=mock_reply,
+        max_tokens=TWIN_CHAT_MAX_TOKENS,
     )
 
     def _events():
@@ -281,14 +315,16 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
                 assistant_created_at=assistant_ts,
             )
             db.session.commit()
+            user_dict = user_msg.to_dict()
+            assistant_dict = assistant_msg.to_dict()
         except Exception:
             db.session.rollback()
             raise
 
         yield ndjson_done(
             {
-                "user_message": user_msg.to_dict(),
-                "message": assistant_msg.to_dict(),
+                "user_message": user_dict,
+                "message": assistant_dict,
             }
         )
 
@@ -296,19 +332,21 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
 
 
 def add_intimacy(user_id: int, payload: dict) -> dict:
-    """TWN-07：亲密度事件上报（只增不减，达到阈值自动升级）。"""
+    """TWN-07：亲密度事件上报（SQL 原子累加防并发丢失更新，达到阈值自动升级）。"""
     portrait = account_service.get_portrait_snapshot(user_id)
     event_type = payload["event_type"]
     delta = INTIMACY_EVENT_POINTS[event_type]
 
-    profile = _get_or_create_profile(user_id, portrait)
-    profile.intimacy = max(int(profile.intimacy or 0), 0) + delta
-    profile.updated_at = utcnow_naive()
+    _get_or_create_profile(user_id, portrait)
+    db.session.flush()
+    repository.increment_intimacy(user_id, delta, now=utcnow_naive())
     db.session.commit()
 
-    level, level_title = compute_level(profile.intimacy)
+    profile = repository.get_twin_profile(user_id)
+    intimacy = int(profile.intimacy) if profile is not None else delta
+    level, level_title = compute_level(intimacy)
     return {
-        "intimacy": profile.intimacy,
+        "intimacy": intimacy,
         "level": level,
         "level_title": level_title,
         "delta": delta,

@@ -248,3 +248,16 @@ def test_future_twin_endpoints_stay_501(client):
     assert client.post("/api/v1/twin/memory/search", json={"query": "高数"}, headers=auth(tok)).status_code == 501
     assert client.get("/api/v1/twin/proactive", headers=auth(tok)).status_code == 501
     assert client.get("/api/v1/twin/mood", headers=auth(tok)).status_code == 501
+
+
+def test_twin_emotion_false_positive_and_huge_before_id_validation(client):
+    """含“不错”的正向表达不再误判为 anxious；超大 before_id 返回 422 而非 500。"""
+    tok = _login_user(client, "13910000010")["access_token"]
+
+    r = client.post("/api/v1/twin/messages", json={"content": "今天状态不错，终于搞定了！"}, headers=auth(tok))
+    assert r.status_code == 200
+    assert _parse_ndjson(r)[-1]["type"] == "done"
+    assert client.get("/api/v1/twin/profile", headers=auth(tok)).get_json()["data"]["emotion"] == "happy"
+
+    overflow = client.get("/api/v1/twin/messages?before_id=99999999999999999999999", headers=auth(tok))
+    assert overflow.status_code == 422 and overflow.get_json()["error"]["code"] == "VALIDATION_ERROR"

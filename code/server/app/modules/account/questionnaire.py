@@ -312,16 +312,16 @@ def aggregate_answers(answers):
 
 
 def next_questionnaire_version(current_version, requested_version=None):
-    """计算重测/提交后的版本号，确保重测时版本号严格递增（v0 -> v1 -> v2 ...）。"""
-    cur_match = re.fullmatch(r"v(\d+)", (current_version or "v0").strip().lower())
+    """计算重测/提交后的版本号，确保重测时版本号严格递增且不超 VARCHAR(16)（v0 -> v1 -> v2 ...）。"""
+    cur_match = re.fullmatch(r"v(\d+)", (current_version or "v0").strip().lower(), re.ASCII)
     cur_num = int(cur_match.group(1)) if cur_match else 0
 
     req = (requested_version or "").strip()
     if req:
-        req_match = re.fullmatch(r"v(\d+)", req.lower())
+        req_match = re.fullmatch(r"v([1-9]\d{0,6})", req.lower(), re.ASCII)
         if req_match:
             req_num = int(req_match.group(1))
-            return f"v{req_num}" if req_num > cur_num else f"v{cur_num + 1}"
-        if req != current_version:
-            return req
-    return f"v{cur_num + 1}"
+            if req_num > cur_num:
+                return f"v{req_num}"
+    next_num = min(cur_num + 1, 9_999_999)
+    return f"v{next_num}"

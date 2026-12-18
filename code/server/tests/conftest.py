@@ -50,23 +50,23 @@ ENDPOINTS = [
     ("brain", "POST", "/api/v1/brain/diaries", "BRN-03", "B", "W4", "§4 BRN-03", False, "done"),
     ("brain", "GET", "/api/v1/brain/diaries", "BRN-03", "B", "W4", "§4 BRN-03", False, "done"),
     ("brain", "POST", "/api/v1/brain/chat", "BRN-04", "B", "后续", "后续版本", False, "todo"),
-    ("solve", "POST", "/api/v1/solve/ocr", "SLV-01", "C", "W3", "§5 SLV-01", False, "todo"),
-    ("solve", "POST", "/api/v1/solve/sessions", "SLV-03", "C", "W3", "§5 SLV-03", False, "todo"),
-    ("solve", "GET", "/api/v1/solve/sessions/<int:session_id>", "SLV-03", "C", "W3", "§5 SLV-03", False, "todo"),
+    ("solve", "POST", "/api/v1/solve/ocr", "SLV-01", "C", "W3", "§5 SLV-01", False, "done"),
+    ("solve", "POST", "/api/v1/solve/sessions", "SLV-03", "C", "W3", "§5 SLV-03", False, "done"),
+    ("solve", "GET", "/api/v1/solve/sessions/<int:session_id>", "SLV-03", "C", "W3", "§5 SLV-03", False, "done"),
     ("solve", "GET", "/api/v1/solve/sessions", "SLV-06", "C", "后续", "后续版本", False, "todo"),
-    ("solve", "POST", "/api/v1/solve/wrongs", "SLV-04", "C", "W3", "§5 SLV-04", False, "todo"),
-    ("solve", "GET", "/api/v1/solve/wrongs", "SLV-05", "C", "W3", "§5 SLV-05", False, "todo"),
-    ("solve", "PATCH", "/api/v1/solve/wrongs/<int:wrong_id>", "SLV-05", "C", "W3", "§5 SLV-05", False, "todo"),
-    ("solve", "DELETE", "/api/v1/solve/wrongs/<int:wrong_id>", "SLV-05", "C", "W3", "§5 SLV-05", False, "todo"),
+    ("solve", "POST", "/api/v1/solve/wrongs", "SLV-04", "C", "W3", "§5 SLV-04", False, "done"),
+    ("solve", "GET", "/api/v1/solve/wrongs", "SLV-05", "C", "W3", "§5 SLV-05", False, "done"),
+    ("solve", "PATCH", "/api/v1/solve/wrongs/<int:wrong_id>", "SLV-05", "C", "W3", "§5 SLV-05", False, "done"),
+    ("solve", "DELETE", "/api/v1/solve/wrongs/<int:wrong_id>", "SLV-05", "C", "W3", "§5 SLV-05", False, "done"),
     ("solve", "POST", "/api/v1/solve/hints", "SLV-07", "C", "后续", "后续版本", False, "todo"),
     ("solve", "POST", "/api/v1/solve/variants", "SLV-08", "C", "后续", "后续版本", False, "todo"),
-    ("palace", "GET", "/api/v1/palace/room", "PLS-01", "C", "W4", "§6 PLS-01", False, "todo"),
-    ("palace", "POST", "/api/v1/palace/items", "PLS-02", "C", "W4", "§6 PLS-02", False, "todo"),
-    ("palace", "PATCH", "/api/v1/palace/items/<int:item_id>", "PLS-05", "C", "W4", "§6 PLS-05", False, "todo"),
-    ("palace", "DELETE", "/api/v1/palace/items/<int:item_id>", "PLS-05", "C", "W4", "§6 PLS-05", False, "todo"),
-    ("palace", "POST", "/api/v1/palace/items/<int:item_id>/link", "PLS-03", "C", "W4", "§6 PLS-03", False, "todo"),
-    ("palace", "POST", "/api/v1/palace/items/<int:item_id>/review", "PLS-04", "C", "W4", "§6 PLS-04", False, "todo"),
-    ("palace", "GET", "/api/v1/palace/items", "PLS-05", "C", "W4", "§6 PLS-05", False, "todo"),
+    ("palace", "GET", "/api/v1/palace/room", "PLS-01", "C", "W4", "§6 PLS-01", False, "done"),
+    ("palace", "POST", "/api/v1/palace/items", "PLS-02", "C", "W4", "§6 PLS-02", False, "done"),
+    ("palace", "PATCH", "/api/v1/palace/items/<int:item_id>", "PLS-05", "C", "W4", "§6 PLS-05", False, "done"),
+    ("palace", "DELETE", "/api/v1/palace/items/<int:item_id>", "PLS-05", "C", "W4", "§6 PLS-05", False, "done"),
+    ("palace", "POST", "/api/v1/palace/items/<int:item_id>/link", "PLS-03", "C", "W4", "§6 PLS-03", False, "done"),
+    ("palace", "POST", "/api/v1/palace/items/<int:item_id>/review", "PLS-04", "C", "W4", "§6 PLS-04", False, "done"),
+    ("palace", "GET", "/api/v1/palace/items", "PLS-05", "C", "W4", "§6 PLS-05", False, "done"),
     ("palace", "GET", "/api/v1/palace/rewards", "PLS-06", "C", "后续", "后续版本", False, "todo"),
     ("palace", "PATCH", "/api/v1/palace/room", "PLS-07", "C", "后续", "后续版本", False, "todo"),
 ]
@@ -88,7 +88,7 @@ def token(app):
         return create_token(1)
 
 
-# MySQL（CI 直连库）用例前需要清空的业务表；schema_migrations 不在其中，保持迁移状态。
+# MySQL（CI 直连库）用例前需要清空的业务表；schema_migration 不在其中，保持迁移状态。
 MYSQL_WIPE_TABLES = (
     "brain_chunk", "brain_diary", "brain_file", "brain_note",
     "palace_item", "palace_room", "palace_skin",
@@ -100,20 +100,26 @@ MYSQL_WIPE_TABLES = (
 
 @pytest.fixture(autouse=True)
 def _clean_db(app, request):
-    """用例前清库：sqlite 内存库每次 create_all 已隔离，直通；
-    MySQL（CI）由 schema.sql 建表且带外键，需整库清空以保证用例可重复。
-    timer 用例的签名固定为 user 1，且 timer 表对 user_account 有外键，
-    故仅 timer 模块补种 user 1；account 用例会统计全表用户数，不为它造行。"""
+    """用例前清库：sqlite 内存库每次 create_all 已隔离；MySQL（CI）由 schema.sql 建表且带外键，需整库清空以保证用例可重复。
+    timer 用例与 test_auth 的签名/请求固定为 user 1，且 timer 表对 user_account 有外键，故仅这两类补种 user 1；
+    account 用例会统计全表用户数，不为它造行。"""
     db_url = app.config["SQLALCHEMY_DATABASE_URI"]
-    if not db_url.startswith("sqlite"):
-        module = getattr(request.node, "module", None)
-        module_name = getattr(module, "__name__", "")
-        with app.app_context():
+    module = getattr(request.node, "module", None)
+    module_name = getattr(module, "__name__", "")
+    need_user1 = "timer" in module_name or module_name == "test_auth" or "palace" in module_name
+    with app.app_context():
+        if db_url.startswith("sqlite"):
+            if need_user1:
+                from app.modules.account.models import UserAccount  # 延迟导入，避免顶层循环
+                if db.session.get(UserAccount, 1) is None:
+                    db.session.add(UserAccount(id=1, phone="13800000000", status="active"))
+                    db.session.commit()
+        else:
             db.session.execute(text("SET FOREIGN_KEY_CHECKS=0"))
             for table in MYSQL_WIPE_TABLES:
                 db.session.execute(text(f"DELETE FROM {table}"))
             db.session.execute(text("SET FOREIGN_KEY_CHECKS=1"))
-            if "timer" in module_name:
+            if need_user1:
                 db.session.execute(text(
                     "INSERT INTO user_account (id, phone) VALUES (1, '13800000000')"
                 ))
@@ -125,9 +131,15 @@ def _clean_db(app, request):
 
 @pytest.fixture()
 def other_user(app):
-    """确保 user_account 存在 id=2（MySQL 外键需要），结束时清理该用户及其会话。"""
+    """确保 user_account 存在 id=2；SQLite 内存库同样需要（跨用户用例要用 other_token 真实建会话）。"""
     db_url = app.config["SQLALCHEMY_DATABASE_URI"]
-    if not db_url.startswith("sqlite"):
+    if db_url.startswith("sqlite"):
+        with app.app_context():
+            from app.modules.account.models import UserAccount
+            if db.session.get(UserAccount, 2) is None:
+                db.session.add(UserAccount(id=2, phone="13800000002", status="active"))
+                db.session.commit()
+    else:
         with app.app_context():
             db.session.execute(text(
                 "INSERT INTO user_account (id, phone) VALUES (2, '13800000002') "
@@ -139,6 +151,8 @@ def other_user(app):
         with app.app_context():
             db.session.execute(text("DELETE FROM timer_checkin WHERE user_id = 2"))
             db.session.execute(text("DELETE FROM timer_session WHERE user_id = 2"))
+            db.session.execute(text("DELETE FROM palace_item WHERE user_id = 2"))
+            db.session.execute(text("DELETE FROM palace_room WHERE user_id = 2"))
             db.session.execute(text("DELETE FROM user_account WHERE id = 2"))
             db.session.commit()
             db.session.remove()

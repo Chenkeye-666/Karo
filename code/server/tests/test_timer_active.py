@@ -65,13 +65,16 @@ def test_active_excludes_completed(client, token):
     assert resp.get_json()["data"]["session"] is None
 
 
-def test_active_is_user_scoped(client, token, app):
+def test_active_is_user_scoped(client, token, app, other_user):
     """只返回当前用户的会话，不越权返回他人会话。"""
     from app.common.auth import create_token
 
     with app.app_context():
         other_token = create_token(2)
-    _create(client, other_token, {"mode": "focus"})
+    created = _create(client, other_token, {"mode": "focus"})
+    assert created.status_code == 201
+    assert _active(client, other_token).get_json()["data"]["session"] is not None
+
     resp = _active(client, token)
     assert resp.status_code == 200
     assert resp.get_json()["data"]["session"] is None

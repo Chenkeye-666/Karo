@@ -33,13 +33,17 @@ def send_otp(payload):
     """ACC-01：发送验证码（60 秒限频、6 位数字、TTL 300 秒、dev 回传 dev_code）。"""
     phone = payload["phone"]
     now_ts = time.time()
-
-    existing = repository.get_otp_record(phone)
-    if existing is not None and (now_ts - existing["sent_at"]) < OTP_COOLDOWN_SECONDS:
-        raise ApiError("OTP_TOO_FREQUENT", "验证码发送过于频繁，请 60 秒后重试", 429)
-
     code = f"{secrets.randbelow(1_000_000):06d}"
-    repository.save_otp_code(phone, code, now_ts, now_ts + OTP_TTL_SECONDS)
+
+    saved = repository.check_and_save_otp(
+        phone,
+        code,
+        now_ts,
+        ttl_seconds=OTP_TTL_SECONDS,
+        cooldown_seconds=OTP_COOLDOWN_SECONDS,
+    )
+    if not saved:
+        raise ApiError("OTP_TOO_FREQUENT", "验证码发送过于频繁，请 60 秒后重试", 429)
 
     result = {"expires_in": OTP_TTL_SECONDS}
     if _allow_dev_otp():
@@ -53,16 +57,7 @@ def login(payload):
     code = payload["code"]
     now_ts = time.time()
 
-    record = repository.get_otp_record(phone)
-    if record is None or now_ts > record["expires_at"]:
-        if record is not None:
-            repository.delete_otp_code(phone)
-        raise ApiError("OTP_INVALID", "验证码错误或已过期", 400)
-
-    if not secrets.compare_digest(record["code"], code):
-        attempts = repository.increment_otp_attempts(phone)
-        if attempts >= OTP_MAX_ATTEMPTS:
-            repository.delete_otp_code(phone)
+    if not repository.verify_and_consume_otp(phone, code, now_ts, max_attempts=OTP_MAX_ATTEMPTS):
         raise ApiError("OTP_INVALID", "验证码错误或已过期", 400)
 
     now_dt = utcnow_naive()
@@ -83,14 +78,20 @@ def login(payload):
 
     if not is_new:
         if user.status != "active":
-            repository.delete_otp_code(phone)
             raise ApiError("UNAUTHORIZED", "账号状态异常，无法登录", 401)
         user.last_login_at = now_dt
 
-    repository.upsert_device(user.id, payload.get("device_id") or "default", payload.get("platform") or "", now_dt)
+    device_id = payload.get("device_id") or "default"
+    platform = payload.get("platform") or ""
+    try:
+        with db.session.begin_nested():
+            repository.upsert_device(user.id, device_id, platform, now_dt)
+    except IntegrityError:
+        repository.upsert_device(user.id, device_id, platform, now_dt)
+
     db.session.commit()
-    repository.delete_otp_code(phone)
     return {"access_token": create_token(user.id), "is_new": is_new, "user": user.to_dict()}
+
 
 def _get_active_user(user_id):
     user = repository.get_user_by_id(user_id)
@@ -99,6 +100,11 @@ def _get_active_user(user_id):
     if user.status != "active":
         raise ApiError("UNAUTHORIZED", "账号状态异常", 401)
     return user
+
+
+def ensure_active_user(user_id: int) -> int:
+    """轻量跨模块账号状态校验（仅查 user_account.status == 'active'，不查画像 JSON，不暴露 ORM 对象）。"""
+    return _get_active_user(user_id).id
 
 
 def get_me(user_id):
@@ -113,13 +119,21 @@ def update_me(user_id, payload):
     db.session.commit()
     return user.to_dict()
 
+
 def get_profile(user_id):
     """ACC-06：读取本人画像标签与隐私开关。"""
     _get_active_user(user_id)
     profile = repository.get_profile_by_user(user_id)
     if profile is None:
-        profile = repository.create_default_profile(user_id)
-        db.session.commit()
+        try:
+            with db.session.begin_nested():
+                profile = repository.create_default_profile(user_id)
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            profile = repository.get_profile_by_user(user_id)
+            if profile is None:
+                raise
     return profile.to_dict()
 
 
@@ -163,10 +177,12 @@ def list_devices(user_id):
 
 
 def get_portrait_snapshot(user_id):
-    """供其他模块（如 twin TWN-01）只读获取用户资料与画像快照（纯 dict，绝不暴露 ORM 对象）。"""
+    """供其他模块（如 twin TWN-01）只读获取用户资料与画像快照（纯 dict，最小化 PII，绝不暴露 ORM 对象）。"""
     user = _get_active_user(user_id)
     profile = repository.get_profile_by_user(user_id)
+    user_dict = user.to_dict()
+    user_dict.pop("phone", None)
     return {
-        "user": user.to_dict(),
+        "user": user_dict,
         "profile": profile.to_dict() if profile is not None else None,
     }
