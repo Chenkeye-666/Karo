@@ -6,7 +6,14 @@ function page(name) {
   const file = require.resolve('../pages/' + name + '/index')
   delete require.cache[file]
   require(file)
-  return { ...definition, data: structuredClone(definition.data), setData(patch) { Object.assign(this.data, patch) } }
+  return { ...definition, data: structuredClone(definition.data), setData(patch) {
+    for (const [key, value] of Object.entries(patch)) {
+      const parts = key.replace(/\[(\d+)\]/g, '.$1').split('.')
+      const last = parts.pop()
+      const target = parts.reduce((obj, name) => obj[name], this.data)
+      target[last] = value
+    }
+  } }
 }
 const event = dataset => ({ currentTarget: { dataset } })
 
@@ -238,4 +245,77 @@ test('智脑按日期筛选，笔记去重标签并按账号隔离本机索引',
   assert.equal(brain.diaries.mock.callCount(), 0)
   await p.dateFilter(event({}))
   assert.equal(brain.diaries.mock.callCount(), 1)
+})
+
+test('已到期的暂停倒计时恢复后结算，暂停中不启动定时器或轮询', async t => {
+  const p = page('timer')
+  p.visible = true
+  const api = require('../services/api')
+  const session = { id: 2, status: 'paused', mode: 'countdown', elapsed_sec: 100, target_end_at: new Date(0).toISOString() }
+  t.mock.method(api, 'updateSession', async () => ({ session: { ...session, status: 'completed' } }))
+  t.mock.method(p, 'loadStats', async () => {})
+  t.mock.method(p, 'refreshActive', async () => {})
+  global.wx = { showToast() {} }
+  p.setData({ ready: true })
+  p.adopt(session)
+  assert.equal(p.ticker, null)
+  assert.equal(p.refreshActive.mock.callCount(), 0)
+  await p.act(event({ action: 'pause' }))
+  assert.equal(p.data.session, null)
+  assert.equal(p.ticker, null)
+  assert.equal(p.loadStats.mock.callCount(), 1)
+})
+
+test('智脑校验真实后缀并透传原名，翻页失败可重试', async t => {
+  const p = page('brain')
+  const api = require('../services/brain')
+  let name = 'pdf'
+  global.wx = { chooseMessageFile: opts => opts.success({ tempFiles: [{ name, path: 'wxfile://tmp', size: 12 }] }), showToast() {} }
+  t.mock.method(api, 'upload', async () => ({ parse_status: 'ok' }))
+  t.mock.method(api, 'files', async ({ page }) => {
+    if (page === 2) throw Error('retry')
+    return { items: [{ id: 1 }], total: 2 }
+  })
+  await p.upload()
+  assert.equal(api.upload.mock.callCount(), 0)
+  name = '中文原名.PDF'
+  await p.upload()
+  assert.deepEqual(api.upload.mock.calls[0].arguments, ['wxfile://tmp', '', name])
+  await p.list(event({ more: true }))
+  assert.equal(p.data.more, true)
+  assert.equal(p.data.files.length, 1)
+})
+
+test('宫殿复习更新清单、选中格，晚到刷新不得覆盖新房间', async t => {
+  const api = require('../services/palace')
+  const p = page('palace')
+  const item = { id: 7, grid_x: 0, grid_y: 0, item_type: 'lamp', review_count: 0 }
+  t.mock.method(api, 'room', async () => ({ room: { grid_w: 1, grid_h: 1 }, items: [item] }))
+  t.mock.method(api, 'review', async () => ({ item_id: 7, review_count: 1, last_review_at: '2026-12-18T00:00:00Z' }))
+  await p.load()
+  p.choose(event({ index: 0 }))
+  await p.review()
+  assert.equal(p.data.selected.item.review_count, 1)
+  assert.equal(p.data.items[0].review_count, 1)
+  let finish
+  t.mock.method(api, 'items', () => new Promise(resolve => { finish = resolve }))
+  const pending = p.refreshItems()
+  p.move()
+  p.remove()
+  assert.equal(p.data.moving, false)
+  await p.load()
+  finish({ items: [] })
+  await pending
+  assert.equal(p.data.items[0].id, 7)
+})
+
+test('详情按钮防重且 setData 兼容点路径和数组下标', async t => {
+  const p = page('solve')
+  const api = require('../services/solve')
+  t.mock.method(api, 'detail', async () => ({ solution_steps: [], knowledge_tags: [], final_answer: '2', needs_review: false }))
+  p.setData({ sessionId: 7, wrongs: [{}] })
+  p.setData({ 'wrongs[0].wrong_reason': '计算' })
+  assert.equal(p.data.wrongs[0].wrong_reason, '计算')
+  await Promise.all([p.detail(), p.detail()])
+  assert.equal(api.detail.mock.callCount(), 1)
 })
