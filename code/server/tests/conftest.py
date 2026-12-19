@@ -149,10 +149,23 @@ def other_user(app):
     yield
     if not db_url.startswith("sqlite"):
         with app.app_context():
-            db.session.execute(text("DELETE FROM timer_checkin WHERE user_id = 2"))
-            db.session.execute(text("DELETE FROM timer_session WHERE user_id = 2"))
-            db.session.execute(text("DELETE FROM palace_item WHERE user_id = 2"))
-            db.session.execute(text("DELETE FROM palace_room WHERE user_id = 2"))
+            for child_table in (
+                "brain_chunk",
+                "brain_diary",
+                "brain_file",
+                "brain_note",
+                "palace_item",
+                "palace_room",
+                "wrong_question",
+                "solve_session",
+                "timer_checkin",
+                "timer_session",
+                "twin_message",
+                "twin_profile",
+                "user_device",
+                "user_profile",
+            ):
+                db.session.execute(text(f"DELETE FROM {child_table} WHERE user_id = 2"))
             db.session.execute(text("DELETE FROM user_account WHERE id = 2"))
             db.session.commit()
             db.session.remove()

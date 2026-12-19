@@ -55,6 +55,25 @@ def test_contract_markdown_matches_flask_routes_exactly(app):
     assert md_endpoints == flask_endpoints
 
 
+def test_contract_done_and_todo_statuses_match_api_md():
+    """校验 conftest.ENDPOINTS 的 done/todo 状态与 code/contracts/api.md 的「Sprint 后续」标记严格一致。"""
+    md_is_future = {}
+    for line in CONTRACT_PATH.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        m = _CONTRACT_LINE_RE.match(stripped)
+        if m:
+            key = (m.group(1), _normalize_contract_path(m.group(2)))
+            md_is_future[key] = "Sprint 后续" in stripped
+
+    assert len(md_is_future) == 53
+    for _, method, rule, _, _, sprint, _, _, status in ENDPOINTS:
+        key = (method, _normalize_flask_rule(rule))
+        expected_status = "todo" if md_is_future[key] else "done"
+        assert status == expected_status, f"{key} 状态漂移: conftest={status}, api.md={expected_status}"
+        if expected_status == "todo":
+            assert sprint == "后续", f"{key} 未实现端点 Sprint 应为「后续」，实际为 {sprint}"
+
+
 def test_all_patch_routes_covered_by_wechat_override(app):
     """所有 PATCH 端点均须被微信 POST + X-HTTP-Method-Override: PATCH 白名单覆盖。"""
     patch_rules = [
