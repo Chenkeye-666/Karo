@@ -35,6 +35,7 @@ Page({
     try {
       const media = await new Promise((resolve, reject) => wx.chooseMedia({ count: 1, mediaType: ['image'], sourceType: ['album','camera'], success: resolve, fail: reject }))
       const file = media.tempFiles[0]
+      if (!/\.(png|jpe?g)$/i.test(file.tempFilePath)) throw new Error('请选择 PNG、JPG 或 JPEG 图片')
       if (file.size > 10 * 1024 * 1024) throw new Error('图片超过 10 MB，请重新选择')
       const data = await api.ocr(file.tempFilePath, this.data.subject)
       if (typeof data.question_text !== 'string' || !data.question_text.trim()) throw new Error('没有识别到题干，请重拍或手输')
@@ -47,27 +48,35 @@ Page({
       if (!/cancel/.test(e.errMsg || '')) this.setData({ error: e.message || '无法读取图片，请重拍或手输' })
     } finally { this.setData({ busy: false }) }
   },
+  stop() {
+    if (this.task) this.task.abort()
+  },
   async solve() {
     const question = this.data.question.trim()
     if (this.data.busy || !question) return
     if (question.length > 2000) return this.setData({ error: '请将题干缩短到 2000 字以内' })
-    this.invalidate({ busy: true })
+    this.invalidate({ busy: true, generating: true })
     const payload = { question_text: question, source: this.data.source, subject_tag: this.data.subject }
     if (this.data.imageUrl) payload.image_url = this.data.imageUrl
     const output = streamText(this)
-    this.task = api.solve(payload, output.append)
     try {
+      this.task = api.solve(payload, output.append)
       const result = await this.task.promise
+      this.task = null
       output.finish()
       if (this.closed) return
       if (!Number.isInteger(result.session_id) || result.session_id <= 0) throw new Error('解题结果缺少会话编号')
-      this.setData({ sessionId: result.session_id })
+      this.setData({ sessionId: result.session_id, generating: false })
       await this.readDetail()
-    } catch (e) { if (!this.closed) this.setData({ error: e.message, partial: '' }) }
-    finally {
+    } catch (e) {
+      if (this.closed) return
+      const stopped = e.code === 'ABORTED'
+      this.setData({ error: stopped ? '' : e.message, partial: '' })
+      if (stopped) wx.showToast({ title: '已停止生成', icon: 'none' })
+    } finally {
       output.cancel()
       this.task = null
-      if (!this.closed) this.setData({ busy: false })
+      if (!this.closed) this.setData({ busy: false, generating: false })
     }
   },
   async detail() {
@@ -113,6 +122,10 @@ Page({
       if (serial === this.serial) this.setData({ loaded: true, wrongs: items.map(x => ({ ...x, label: statuses[codes.indexOf(x.review_status)] })) })
     } catch (e) { if (serial === this.serial) this.setData({ error: e.message }) }
   },
+  toggleAnswer(e) {
+    const { index } = e.currentTarget.dataset
+    this.setData({ ['wrongs[' + index + '].expanded']: !this.data.wrongs[index].expanded })
+  },
   reason(e) { this.setData({ ['wrongs[' + e.currentTarget.dataset.index + '].wrong_reason']: e.detail.value }) },
   async change(e) {
     if (this.data.busy) return
@@ -127,7 +140,11 @@ Page({
       } else {
         const patch = { wrong_reason: item.wrong_reason || '' }
         if (action === 'mastered' || action === 'reviewed') patch.review_status = action
-        await api.update(item.id, patch)
+        const { wrong } = await api.update(item.id, patch)
+        if (action === 'reason') {
+          this.setData({ ['wrongs[' + index + ']']: { ...item, ...wrong } })
+          return
+        }
       }
       await this.list()
     } catch (e) { this.setData({ error: e.message }) }

@@ -8,7 +8,10 @@ function resolveBaseUrl() {
     if (local && typeof local.baseUrl === 'string' && /^https?:\/\//.test(local.baseUrl)) {
       return local.baseUrl.replace(/\/+$/, '')
     }
-  } catch (e) { /* 未创建个人开发配置 */ }
+  } catch (e) { /* 开发者工具也可能按 packOptions 过滤本地文件 */ }
+  // 仅开发版支持从调试器设置 wx.setStorageSync('karo:devBaseUrl', url)，重新编译生效。
+  const url = wx.getStorageSync('karo:devBaseUrl')
+  if (typeof url === 'string' && /^https?:\/\/[^\s/?#]+(\/[^\s?#]*)?$/.test(url)) return url.replace(/\/+$/, '')
   return 'http://127.0.0.1:5000/api/v1'
 }
 

@@ -64,7 +64,12 @@ async function checkSolvePalace(file, note) {
   try {
     await assert.rejects(solve.save(done.session_id, '重复'), { status: 409, code: 'WRONG_DUPLICATE' })
     const list = await solve.list({ subject_tag: '数学', review_status: 'new' })
-    assert.ok(list.items.some(w => w.id === wrong.id))
+    const card = list.items.find(w => w.id === wrong.id)
+    assert.equal(card.answer, result.final_answer)
+    assert.deepEqual(card.knowledge_tags, result.knowledge_tags)
+    const saved = await solve.update(wrong.id, { wrong_reason: '移项变号' })
+    assert.equal(saved.wrong.wrong_reason, '移项变号')
+    assert.equal(saved.wrong.review_status, 'new')
     const { wrong: changed } = await solve.update(wrong.id, { review_status: 'reviewed', wrong_reason: '符号' })
     assert.equal(changed.review_status, 'reviewed')
     const initial = await palace.room()

@@ -35,6 +35,7 @@
     <view class="chips spaced"><view class="chip" wx:for="{{presets}}" wx:key="*this" data-text="{{item}}" bindtap="preset">{{item}}</view></view>
     <textarea class="spaced" disabled="{{sending}}" maxlength="500" value="{{draft}}" bindinput="input" placeholder="输入消息，最多 500 字…"/>
     <view class="notice" wx:if="{{error}}">{{error}}<view class="hint">如果网络中断，可先刷新对话，确认未发送成功后再重试。</view></view>
-    <button class="btn-primary spaced" disabled="{{!draft || sending || loading || configuring}}" loading="{{sending}}" bindtap="send">发送</button>
+    <button wx:if="{{sending && outgoing}}" class="btn-primary spaced" bindtap="stop">停止生成</button>
+    <button wx:else class="btn-primary spaced" disabled="{{!draft || sending || loading || configuring}}" loading="{{sending}}" bindtap="send">发送</button>
   </view>
 </view>

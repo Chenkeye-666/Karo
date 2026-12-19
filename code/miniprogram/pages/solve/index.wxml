@@ -10,7 +10,8 @@
       <textarea disabled="{{busy}}" value="{{question}}" maxlength="2000" bindinput="input" placeholder="输入题干，或拍照识别后校对"/>
       <view class="notice" wx:for="{{uncertain}}" wx:key="*this">请核对：{{item}}</view>
       <view class="hint">图片识别为测试占位，请手动填写或校对题干。</view>
-      <button class="btn-primary spaced" loading="{{busy && !result}}" disabled="{{busy || !question}}" bindtap="solve">分步解题</button>
+      <button wx:if="{{generating}}" class="btn-primary spaced" bindtap="stop">停止生成</button>
+      <button wx:else class="btn-primary spaced" loading="{{busy && !result}}" disabled="{{busy || !question}}" bindtap="solve">分步解题</button>
     </view>
     <view wx:if="{{partial || result || sessionId}}" class="card"><view class="section-title">解题思路</view>
       <text class="prose" wx:if="{{partial}}">{{partial}}</text><view wx:for="{{result.solution_steps}}" wx:key="*this" class="step"><text class="accent">{{index + 1}}</text><text user-select>{{item}}</text></view>
@@ -25,6 +26,9 @@
     <view wx:if="{{error}}" class="link" bindtap="list">重新加载</view>
     <view wx:if="{{loaded && !wrongs.length}}" class="card muted">当前筛选下没有错题。</view>
     <view wx:for="{{wrongs}}" wx:key="id" class="card"><view class="between muted">{{item.subject_tag}}<text>{{item.label}}</text></view><view class="prose spaced">{{item.question_text}}</view>
+      <view wx:if="{{item.knowledge_tags.length}}" class="chips spaced"><text class="chip" wx:for="{{item.knowledge_tags}}" wx:for-item="tag" wx:key="*this">{{tag}}</text></view>
+      <view wx:if="{{item.answer}}" class="link spaced" data-index="{{index}}" bindtap="toggleAnswer">{{item.expanded ? '收起答案' : '查看答案'}}</view>
+      <text wx:if="{{item.expanded}}" class="prose answer" user-select>{{item.answer}}</text>
       <input class="field-input spaced" disabled="{{busy}}" value="{{item.wrong_reason}}" maxlength="500" placeholder="记录错因" data-index="{{index}}" bindinput="reason"/>
       <view class="chips spaced"><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="reason" bindtap="change">保存错因</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" bindtap="redo">重新做题</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" bindtap="link">绑定到记忆宫殿</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="reviewed" bindtap="change">标记已重做</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="mastered" bindtap="change">标记掌握</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="remove" bindtap="change">移除</button></view>
     </view>
