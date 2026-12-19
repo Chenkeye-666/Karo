@@ -78,8 +78,11 @@ def create_session(user_id: int, payload: dict, client_tz) -> TimerSession:
         db.session.commit()
     except OperationalError as exc:
         db.session.rollback()
-        if _is_mysql_deadlock(exc) and repo.has_active_session(user_id):
-            raise ApiError("SESSION_ACTIVE", "已有进行中的计时会话", 409) from None
+        if _is_mysql_deadlock(exc):
+            locked = bool(repo.lock_active_sessions(user_id))
+            db.session.rollback()
+            if locked:
+                raise ApiError("SESSION_ACTIVE", "已有进行中的计时会话", 409) from None
         raise
     except Exception:
         db.session.rollback()
@@ -240,8 +243,6 @@ def settle_expired(user_id, client_tz):
 
     end_at = session.target_end_at
     paused_sec = session.paused_sec
-    if session.status == TimerStatus.PAUSED and session.paused_at is not None:
-        paused_sec += int((end_at - session.paused_at).total_seconds())
     raw = int((end_at - session.start_at).total_seconds()) - paused_sec
     duration_sec, cutoff = _apply_duration_cap(session.mode, raw)
 

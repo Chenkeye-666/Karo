@@ -101,6 +101,20 @@ def test_abort_returns_session_no_checkin(client, token):
     assert data["session"]["status"] == "aborted"
 
 
+def test_complete_empty_body_200(client, token):
+    """complete 空 body（裸请求）仍 200。"""
+    sid = _create(client, token, "focus").get_json()["data"]["session"]["id"]
+    resp = client.post(f"/api/v1/timer/sessions/{sid}/complete", data="", headers=_headers(token))
+    assert resp.status_code == 200
+
+
+def test_abort_empty_body_200(client, token):
+    """abort 空 body（裸请求）仍 200。"""
+    sid = _create(client, token, "focus").get_json()["data"]["session"]["id"]
+    resp = client.post(f"/api/v1/timer/sessions/{sid}/abort", data="", headers=_headers(token))
+    assert resp.status_code == 200
+
+
 def test_active_empty_returns_session_null(client, token):
     """GET active 无会话时返回 {session:null}，不是 data 为 null。"""
     resp = _active(client, token)
@@ -115,3 +129,40 @@ def test_elapsed_sec_ongoing(client, token, app):
     with app.app_context():
         s = db.session.get(TimerSession, sid)
         assert 118 <= timer_service.elapsed_sec(s) <= 122
+
+
+def test_create_session_deadlock_returns_409(client, token, monkeypatch):
+    """commit 抛 1213 死锁且加锁回读有活跃会话 → 409 SESSION_ACTIVE。"""
+    from sqlalchemy.exc import OperationalError
+    from app.modules.timer import repository
+
+    calls = {"n": 0}
+
+    def fake_lock(user_id):
+        calls["n"] += 1
+        return [object()] if calls["n"] > 1 else []
+
+    def raise_deadlock():
+        raise OperationalError("COMMIT", {}, Exception(1213, "Deadlock found"))
+
+    monkeypatch.setattr(repository, "lock_active_sessions", fake_lock)
+    monkeypatch.setattr(db.session, "commit", raise_deadlock)
+
+    resp = client.post("/api/v1/timer/sessions", json={"mode": "focus"}, headers=_headers(token))
+    assert resp.status_code == 409
+    assert resp.get_json()["error"]["code"] == "SESSION_ACTIVE"
+
+
+def test_create_session_deadlock_no_active_reraises(client, token, monkeypatch):
+    """commit 抛 1213 死锁但加锁回读无活跃会话 → 原异常不被吞（500）。"""
+    from sqlalchemy.exc import OperationalError
+    from app.modules.timer import repository
+
+    def raise_deadlock():
+        raise OperationalError("COMMIT", {}, Exception(1213, "Deadlock found"))
+
+    monkeypatch.setattr(repository, "lock_active_sessions", lambda user_id: [])
+    monkeypatch.setattr(db.session, "commit", raise_deadlock)
+
+    resp = client.post("/api/v1/timer/sessions", json={"mode": "focus"}, headers=_headers(token))
+    assert resp.status_code == 500

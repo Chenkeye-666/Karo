@@ -347,6 +347,7 @@ def test_link_brain_file(client, token, app):
     resp = _link_item(client, token, item_id, {"link_type": "file", "link_id": failed_id})
     assert resp.status_code == 409
     assert resp.get_json()["error"]["code"] == "PALACE_LINK_UNAVAILABLE"
+    assert resp.get_json()["error"]["message"] == "关联文件解析失败，暂不可链接"
 
     resp = _link_item(client, token, item_id, {"link_type": "file", "link_id": ok_id})
     assert resp.status_code == 200
@@ -382,3 +383,53 @@ def test_locked_user_401(client, token, app):
     for resp in calls:
         assert resp.status_code == 401
         assert resp.get_json()["error"]["code"] == "UNAUTHORIZED"
+
+
+def test_link_brain_file_parsing_409(client, token, app):
+    """parse_status=parsing 的 BrainFile link/review 均 409 PALACE_LINK_UNAVAILABLE。"""
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    with app.app_context():
+        parsing = BrainFile(user_id=1, title="解析中.pdf", file_type="pdf", hash="palace-parsing", parse_status="parsing")
+        db.session.add(parsing)
+        db.session.commit()
+        parsing_id = parsing.id
+
+    resp = _link_item(client, token, item_id, {"link_type": "file", "link_id": parsing_id})
+    assert resp.status_code == 409
+    assert resp.get_json()["error"]["code"] == "PALACE_LINK_UNAVAILABLE"
+    assert resp.get_json()["error"]["message"] == "关联文件正在解析中，请稍后再试"
+
+    # 手动绑定 parsing 文件后 review → 409
+    with app.app_context():
+        item = db.session.get(PalaceItem, item_id)
+        item.link_type = "file"
+        item.link_id = parsing_id
+        db.session.commit()
+    resp = _review_item(client, token, item_id)
+    assert resp.status_code == 409
+    assert resp.get_json()["error"]["code"] == "PALACE_LINK_UNAVAILABLE"
+    assert resp.get_json()["error"]["message"] == "关联文件正在解析中，请稍后再试"
+
+
+def test_review_refreshes_updated_at(client, token, app):
+    """review 后 updated_at 已被刷新。"""
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    with app.app_context():
+        ok = BrainFile(user_id=1, title="资料.pdf", file_type="pdf", hash="palace-ok-refresh", parse_status="ok", summary="摘要")
+        db.session.add(ok)
+        db.session.commit()
+        ok_id = ok.id
+    _link_item(client, token, item_id, {"link_type": "file", "link_id": ok_id})
+
+    # 把 updated_at 回拨到 2020-01-01，让「刷新」可被严格断言
+    from datetime import datetime, timezone
+    with app.app_context():
+        item = db.session.get(PalaceItem, item_id)
+        item.updated_at = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        db.session.commit()
+        before = item.updated_at
+    resp = _review_item(client, token, item_id)
+    assert resp.status_code == 200
+    with app.app_context():
+        after = db.session.get(PalaceItem, item_id).updated_at
+    assert after > before
