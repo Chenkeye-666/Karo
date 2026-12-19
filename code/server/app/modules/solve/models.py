@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from sqlalchemy import DateTime, TypeDecorator
 from sqlalchemy.dialects import mysql
 
+from app.common.subjects import DEFAULT_SUBJECT_TAG
 from app.extensions import db
 
 
@@ -54,7 +55,7 @@ class SolveSession(db.Model):
 
     id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
     user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
-    subject_tag = db.Column(db.String(32), nullable=False, default="")
+    subject_tag = db.Column(db.String(32), nullable=False, default=DEFAULT_SUBJECT_TAG)
     source = db.Column(db.String(16), nullable=False, default=SOURCE_MANUAL)
     question_text = db.Column(db.Text, nullable=False)
     image_url = db.Column(db.String(255), nullable=False, default="")
@@ -81,7 +82,7 @@ class WrongQuestion(db.Model):
     id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
     user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
     session_id = db.Column(BIGINT_ID, db.ForeignKey("solve_session.id", ondelete="SET NULL"), nullable=True)
-    subject_tag = db.Column(db.String(32), nullable=False, default="")
+    subject_tag = db.Column(db.String(32), nullable=False, default=DEFAULT_SUBJECT_TAG)
     question_text = db.Column(db.Text, nullable=False)
     question_hash = db.Column(db.String(64), nullable=False, default="")
     answer = db.Column(db.Text, nullable=True)

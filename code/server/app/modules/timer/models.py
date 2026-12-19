@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from sqlalchemy import DateTime, TypeDecorator
 from sqlalchemy.dialects import mysql
 
+from app.common.subjects import DEFAULT_SUBJECT_TAG
 from app.extensions import db
 
 
@@ -80,15 +81,16 @@ class TimerStatus(str, enum.Enum):
 
 
 class Subject(str, enum.Enum):
-    """timer 会话科目标签（TMR-04；数据库存中文字符串值）。"""
+    """全站统一 9 科标准一级科目中除 DEFAULT_SUBJECT_TAG(未分类) 外的 8 个科目（V0.2 统一字典）。"""
 
-    MATH = "高数"
+    MATH = "数学"
     ENGLISH = "英语"
+    POLITICS = "政治"
+    MAJOR = "专业课"
+    PHYSICS = "物理"
+    CHEMISTRY = "化学"
     CODE = "编程"
     OTHER = "其他"
-
-
-DEFAULT_SUBJECT_TAG = "未分类"
 
 
 class TimerSession(db.Model):

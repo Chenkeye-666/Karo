@@ -1,4 +1,4 @@
-"""brain 路由层：已实现 W4 7 个端点（files/notes/diaries），BRN-06/BRN-04 后续端点保持 501。"""
+"""brain 路由层：已实现 W4 7 个端点（files/notes/diaries），其余 5 个 V0.2 端点保持 501 占位。"""
 
 from flask import Blueprint, g, request
 
@@ -43,11 +43,23 @@ def get_file(file_id):
     return success(service.get_file(g.user_id, file_id))
 
 
+@bp.delete("/files/<int:file_id>")
+@auth_required
+def delete_file(file_id):
+    return _todo("DELETE /files/{id}", "BRN-06", "B", "后续", "§4 BRN-06")
+
+
 @bp.post("/notes")
 @auth_required
 def create_note():
     payload = NoteCreateSchema().load(get_json_object())
     return success(service.create_note(g.user_id, payload), status=201)
+
+
+@bp.get("/notes")
+@auth_required
+def list_notes():
+    return _todo("GET /notes", "BRN-02", "B", "后续", "§4 BRN-02")
 
 
 @bp.get("/notes/<int:note_id>")
@@ -59,7 +71,13 @@ def get_note(note_id):
 @bp.patch("/notes/<int:note_id>")
 @auth_required
 def update_note(note_id):
-    return _todo("PATCH /notes/{id}", "BRN-06", "B", "后续", "后续版本")
+    return _todo("PATCH /notes/{id}", "BRN-06", "B", "后续", "§4 BRN-06")
+
+
+@bp.delete("/notes/<int:note_id>")
+@auth_required
+def delete_note(note_id):
+    return _todo("DELETE /notes/{id}", "BRN-06", "B", "后续", "§4 BRN-06")
 
 
 @bp.post("/diaries")
@@ -79,4 +97,4 @@ def list_diaries():
 @bp.post("/chat")
 @auth_required
 def chat():
-    return _todo("POST /chat", "BRN-04", "B", "后续", "后续版本")
+    return _todo("POST /chat", "BRN-04", "B", "后续", "§4 BRN-04")

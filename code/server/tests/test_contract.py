@@ -30,12 +30,12 @@ def test_contract_endpoints_registered(app):
                 continue
             registered.add((rule.rule, method))
     expected = {(e[2], e[1]) for e in ENDPOINTS}
-    assert len(expected) == 53
+    assert len(expected) == 58
     assert registered == expected
 
 
 def test_contract_markdown_matches_flask_routes_exactly(app):
-    """直接解析 code/contracts/api.md，校验 53 个 (method, path) 与 Flask 路由完全一致。"""
+    """直接解析 code/contracts/api.md，校验 58 个 (method, path) 与 Flask 路由完全一致。"""
     md_endpoints = set()
     for line in CONTRACT_PATH.read_text(encoding="utf-8").splitlines():
         m = _CONTRACT_LINE_RE.match(line.strip())
@@ -51,7 +51,7 @@ def test_contract_markdown_matches_flask_routes_exactly(app):
                 continue
             flask_endpoints.add((method, _normalize_flask_rule(rule.rule)))
 
-    assert len(md_endpoints) == 53
+    assert len(md_endpoints) == 58
     assert md_endpoints == flask_endpoints
 
 
@@ -65,7 +65,7 @@ def test_contract_done_and_todo_statuses_match_api_md():
             key = (m.group(1), _normalize_contract_path(m.group(2)))
             md_is_future[key] = "Sprint 后续" in stripped
 
-    assert len(md_is_future) == 53
+    assert len(md_is_future) == 58
     for _, method, rule, _, _, sprint, _, _, status in ENDPOINTS:
         key = (method, _normalize_flask_rule(rule))
         expected_status = "todo" if md_is_future[key] else "done"
@@ -89,17 +89,27 @@ def test_all_patch_routes_covered_by_wechat_override(app):
 
 def test_route_count_and_six_blueprints(app):
     rules = [r for r in app.url_map.iter_rules() if r.rule.startswith("/api/v1/")]
-    assert len(rules) == 53
+    assert len(rules) == 58
     assert set(app.blueprints) == {"account", "timer", "twin", "brain", "solve", "palace"}
 
 
 @pytest.mark.parametrize("endpoint", [e for e in ENDPOINTS if not e[7]], ids=lambda e: f"{e[1]} {e[2]}")
 def test_all_protected_endpoints_require_auth_401(client, endpoint):
-    """全部 51 个非公开端点无 Authorization 头必须返回 401 UNAUTHORIZED。"""
+    """全部 55 个非公开端点无 Authorization 头必须返回 401 UNAUTHORIZED。"""
     _, method, rule, *_ = endpoint
     resp = client.open(url_of(rule), method=method, headers=TZ_HEADER)
     assert resp.status_code == 401
     assert resp.get_json()["error"]["code"] == "UNAUTHORIZED"
+
+
+def test_unified_nine_subject_dictionary_guard():
+    """V0.2 护栏：全站 9 科标准字典唯一真源与 timer.Subject 枚举严格对齐。"""
+    from app.common.subjects import DEFAULT_SUBJECT_TAG, STANDARD_SUBJECTS, SUBJECT_ALIASES
+    from app.modules.timer.models import Subject
+
+    assert STANDARD_SUBJECTS == ("未分类", "数学", "英语", "政治", "专业课", "物理", "化学", "编程", "其他")
+    assert SUBJECT_ALIASES == {"高数": "数学"}
+    assert {DEFAULT_SUBJECT_TAG} | {s.value for s in Subject} == set(STANDARD_SUBJECTS)
 
 
 def test_healthz_probe_requires_no_timezone_or_auth(client):

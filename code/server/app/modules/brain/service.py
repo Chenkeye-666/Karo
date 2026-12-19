@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.common import storage
 from app.common.errors import ApiError
+from app.common.subjects import normalize_subject_filter, normalize_subject_tag
 from app.extensions import db
 from app.modules.account import service as account_service
 from app.modules.brain import repository
@@ -301,7 +302,7 @@ def upload_file(user_id: int, file_storage, payload: dict) -> dict:
 
     file_hash = hashlib.sha256(raw_bytes).hexdigest()
     title = _normalize_title(filename)
-    subject_tag = payload.get("subject_tag") or ""
+    subject_tag = normalize_subject_tag(payload.get("subject_tag"))
     now = utcnow_naive()
     stale_seconds = int(current_app.config.get("BRAIN_STALE_PARSING_SECONDS", 300))
     stale_before = now - timedelta(seconds=stale_seconds)
@@ -390,7 +391,7 @@ def list_files(user_id: int, params: dict) -> dict:
         user_id,
         keyword=params.get("keyword"),
         file_type=params.get("file_type"),
-        subject_tag=params.get("subject_tag"),
+        subject_tag=normalize_subject_filter(params.get("subject_tag")),
         page=params["page"],
         page_size=params["page_size"],
     )

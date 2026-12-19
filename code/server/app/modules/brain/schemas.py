@@ -93,16 +93,41 @@ class NoteCreateSchema(BaseSchema):
         data["tags"] = cleaned
 
 
+class NoteListSchema(BaseSchema):
+    """GET /brain/notes（BRN-02，V0.2）：关键词 / 标签筛选 + 分页。"""
+
+    keyword = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=64))
+    tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
+    page = fields.Integer(load_default=1, validate=validate.Range(min=1, max=MAX_PAGE))
+    page_size = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
+
+    @pre_load
+    def clean_empty_filters(self, data, **kwargs):
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        elif isinstance(data, dict):
+            data = dict(data)
+        else:
+            return data
+        for key in ("keyword", "tag"):
+            val = data.get(key)
+            if isinstance(val, str):
+                val = val.strip()
+                data[key] = val if val else None
+        return data
+
+
 class NoteDetailQuerySchema(BaseSchema):
     """GET /brain/notes/{id}（BRN-02）：无入参。"""
 
 
 class NoteUpdateSchema(BaseSchema):
-    """PATCH /brain/notes/{id}（BRN-06，后续版本）：标题/正文/标签均可选。"""
+    """PATCH /brain/notes/{id}（BRN-06，V0.2）：标题/正文/标签均可选，支持 version 乐观锁。"""
 
-    title = fields.String(validate=validate.Length(max=128))
-    content_md = fields.String(validate=validate.Length(max=20000))
+    title = fields.String(validate=validate.Length(min=1, max=128))
+    content_md = fields.String(validate=validate.Length(min=1, max=20000))
     tags = fields.List(fields.String())
+    version = fields.Integer(validate=validate.Range(min=1))
 
 
 class DiaryCreateSchema(BaseSchema):
