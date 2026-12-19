@@ -326,3 +326,35 @@ def test_ai_client_incomplete_read_invalid_scheme_and_iso_utc_aware(app, monkeyp
         # storage 路径穿越防御
         with pytest.raises(FileNotFoundError):
             storage.read_stored_bytes("/uploads/../../etc/passwd")
+
+
+def test_unified_subject_dictionary_write_and_filter_boundaries():
+    """公共 9 科字典边界：写侧降级「未分类」+「高数」→「数学」；查侧空串不筛、未知值绝不降级「未分类」。"""
+    from app.common.subjects import (
+        DEFAULT_SUBJECT_TAG,
+        STANDARD_SUBJECTS,
+        normalize_subject_filter,
+        normalize_subject_tag,
+    )
+
+    assert STANDARD_SUBJECTS == ("未分类", "数学", "英语", "政治", "专业课", "物理", "化学", "编程", "其他")
+    for s in STANDARD_SUBJECTS:
+        assert normalize_subject_tag(s) == s
+        assert normalize_subject_tag(f"  {s}  ") == s
+        assert normalize_subject_filter(f" {s} ") == s
+
+    # 历史别名「高数」在写/查两侧统一映射「数学」
+    assert normalize_subject_tag("高数") == "数学"
+    assert normalize_subject_tag("  高数 ") == "数学"
+    assert normalize_subject_filter("高数") == "数学"
+    assert normalize_subject_filter(" 高数 ") == "数学"
+
+    # 写侧空值/非法值静默降级「未分类」
+    for raw in (None, "", "   ", 123, "火星文", "线性代数"):
+        assert normalize_subject_tag(raw) == DEFAULT_SUBJECT_TAG
+
+    # 查侧空值返回 None（不筛），未知值原样透传绝不降级为「未分类」
+    for raw in (None, "", "   ", 123):
+        assert normalize_subject_filter(raw) is None
+    assert normalize_subject_filter("火星文") == "火星文"
+    assert normalize_subject_filter("  线性代数 ") == "线性代数"

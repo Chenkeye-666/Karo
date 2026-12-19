@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from sqlalchemy.dialects import mysql
 
 from app.common.response import iso_utc
+from app.common.subjects import DEFAULT_SUBJECT_TAG
 from app.extensions import db
 
 BIGINT_ID = mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite")
@@ -26,7 +27,7 @@ class BrainFile(db.Model):
     file_type = db.Column(db.String(16), nullable=False)
     oss_url = db.Column(db.String(255), nullable=False, default="")
     hash = db.Column(db.String(64), nullable=False, default="")
-    subject_tag = db.Column(db.String(32), nullable=False, default="")
+    subject_tag = db.Column(db.String(32), nullable=False, default=DEFAULT_SUBJECT_TAG)
     parse_status = db.Column(db.String(16), nullable=False, default="parsing")
     summary = db.Column(db.Text, nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)

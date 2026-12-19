@@ -25,14 +25,14 @@ def test_active_empty_returns_null(client, token):
 
 
 def test_active_returns_ongoing_session(client, token):
-    """存在 ongoing 会话 → 返回该会话。"""
+    """存在 ongoing 会话 → 返回该会话（历史别名「高数」归一为「数学」）。"""
     _create(client, token, {"mode": "focus", "subject_tag": "高数"})
     resp = _active(client, token)
     assert resp.status_code == 200
     session = resp.get_json()["data"]["session"]
     assert session is not None
     assert session["status"] == "ongoing"
-    assert session["subject_tag"] == "高数"
+    assert session["subject_tag"] == "数学"
 
 
 def test_active_returns_paused_session(client, token):

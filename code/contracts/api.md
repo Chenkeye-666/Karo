@@ -1,11 +1,11 @@
-# Karo API 契约（/api/v1 · 唯一真源 · 53 端点）
+# Karo API 契约（/api/v1 · 唯一真源 · 58 端点）
 
-> `account`（8 端点）、`timer`（9 端点）、`twin`（5 端点，3 后续）、`brain`（7 端点，2 后续）、`solve`（7 端点，3 后续）与 `palace`（7 端点，2 后续）共 43 个 V0.1 核心端点已全部实现，其余 10 个后续版本端点按契约返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（8 已实现，2 后续）、`timer`（9 端点）、`twin`（5 已实现，3 后续）、`brain`（7 已实现，5 后续）、`solve`（7 已实现，3 后续）与 `palace`（7 已实现，2 后续）共 43 个 V0.1 核心端点已全部实现，其余 15 个 V0.2 / 后续版本端点按契约返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
-- 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login 外均需 `Authorization: Bearer`。
-- userId 只从 JWT 取；资源越权或不存在 404；标「后续」的接口本期不实现。
-- **通用探针**：`GET /healthz` 位于 `/api/v1/` 之外，不要求 `X-Client-Timezone` 与 JWT，返回 `200 {"data": {"status": "ok"}, "meta": {...}}`（仅运维探活，不计入 53 个业务契约端点）。
+- 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login、wechat/login 外均需 `Authorization: Bearer`。
+- userId 只从 JWT 取；资源越权或不存在 404；标「后续」的接口在未切换实现前按契约返回 501。
+- **通用探针**：`GET /healthz` 位于 `/api/v1/` 之外，不要求 `X-Client-Timezone` 与 JWT，返回 `200 {"data": {"status": "ok"}, "meta": {...}}`（仅运维探活，不计入 58 个业务契约端点）。
 - **微信 PATCH 转发适配**：小程序端对 `PATCH` 接口发同路径 `POST` + `X-HTTP-Method-Override: PATCH`，后端 Flask WSGI 白名单中间件自动改写为 `PATCH`（覆盖 `/account/me`、`/timer/sessions/{id}`、`/solve/wrongs/{id}`、`/palace/items/{id}` 等）；原生 `PATCH` 照常可用。
 - **统一 NDJSON 流式约定**（`POST /twin/messages`、`POST /solve/sessions` 共用 `app/common/streaming.py`）：
   - 请求头带 `Content-Type: application/json`、`Accept: application/x-ndjson`；
@@ -13,15 +13,17 @@
   - UTF-8 每行一条完整 JSON（`\n` 结尾）：增量发 `{"type":"delta","text":"新增文字"}`；服务端落库成功后发且仅发一次 `{"type":"done","data":{...}}`；
   - 失败约定：首行发出前报错返回标准 HTTP 4xx/5xx + 普通错误 JSON `{error,meta}`；流开始后报错发一行 `{"error":{"code":"STREAM_INTERRUPTED","message":"生成中断，请重试"}}` 后关闭；缺少 `done` 按失败处理，服务端不落库、前端保留输入可手动重试。
 
-## account 账号与画像（8 · B · W1-W2）
+## account 账号与画像（10 · B · W1-W2 / V0.2）
 - ★ ACC-01 POST /account/otp/send — 发送验证码（Sprint W1 / 规格书 §1 ACC-01）
 - ★ ACC-01 POST /account/login — 登录 / 自动建档（Sprint W1 / 规格书 §1 ACC-01）
+- ACC-02 POST /account/wechat/login — 微信快捷登录（Sprint 后续 · 预留，待企业主体 / 规格书 §1 ACC-02）
 - ★ ACC-03 GET /account/me — 我的账号资料（Sprint W1 / 规格书 §1 ACC-03）
 - ★ ACC-03 PATCH /account/me — 修改资料（Sprint W1 / 规格书 §1 ACC-03）
 - ★ ACC-06 GET /account/profile — 画像标签 + 隐私开关（Sprint W2 / 规格书 §1 ACC-06）
 - ★ ACC-06 PUT /account/privacy — 更新隐私偏好（Sprint W2 / 规格书 §1 ACC-06）
 - ACC-04 POST /account/questionnaire — 提交 / 重测 25 题问卷（Sprint W2 / 规格书 §1 ACC-04）
 - ACC-07 GET /account/devices — 登录设备列表（Sprint W2 / 规格书 §1 ACC-07）
+- ACC-07 DELETE /account/devices/{id} — 下线指定登录设备（Sprint 后续 · V0.2 / 规格书 §1 ACC-07）
 
 ## timer 专注时钟（9 · C · W1-W2）
 - ★ TMR-01 POST /timer/sessions — 开始专注（Sprint W1 / 规格书 §2 TMR-01）
@@ -44,16 +46,19 @@
 - TWN-07 POST /twin/intimacy — 亲密度事件上报（Sprint W3 / 规格书 §3 TWN-07）
 - TWN-05 GET /twin/mood — 当前情绪状态（Sprint 后续 / 规格书 §3 TWN-05）
 
-## brain 智脑（学习大脑）（9 · B · W4）
+## brain 智脑（学习大脑）（12 · B · W4 / V0.2）
 - ★ BRN-01 POST /brain/files — 上传并解析文件（Sprint W4 / 规格书 §4 BRN-01）
 - ★ BRN-05 GET /brain/files — 文件列表 / 搜索筛选（Sprint W4 / 规格书 §4 BRN-05）
 - ★ BRN-01 GET /brain/files/{id} — 文件详情与切片（Sprint W4 / 规格书 §4 BRN-01）
+- BRN-06 DELETE /brain/files/{id} — 删除文件（软删与宫殿解绑）（Sprint 后续 · V0.2 / 规格书 §4 BRN-06）
 - ★ BRN-02 POST /brain/notes — 写 Markdown 笔记（Sprint W4 / 规格书 §4 BRN-02）
+- BRN-02 GET /brain/notes — 笔记列表 / 搜索筛选（Sprint 后续 · V0.2 / 规格书 §4 BRN-02）
 - ★ BRN-02 GET /brain/notes/{id} — 笔记详情（Sprint W4 / 规格书 §4 BRN-02）
-- BRN-06 PATCH /brain/notes/{id} — 编辑笔记 / 自动草稿（Sprint 后续 / 规格书 后续版本）
+- BRN-06 PATCH /brain/notes/{id} — 编辑笔记 / 自动草稿（Sprint 后续 · V0.2 / 规格书 §4 BRN-06）
+- BRN-06 DELETE /brain/notes/{id} — 删除笔记（软删与宫殿解绑）（Sprint 后续 · V0.2 / 规格书 §4 BRN-06）
 - BRN-03 POST /brain/diaries — 写学习日记（Sprint W4 / 规格书 §4 BRN-03）
 - BRN-03 GET /brain/diaries — 日记时间线（Sprint W4 / 规格书 §4 BRN-03）
-- BRN-04 POST /brain/chat — 带引用的资料问答（Sprint 后续 / 规格书 后续版本）
+- BRN-04 POST /brain/chat — 带引用的资料问答（Sprint 后续 · V0.2 / 规格书 §4 BRN-04）
 
 ## solve AI解题室（10 · C · W3-W4）
 - SLV-01 POST /solve/ocr — 拍照 OCR 识题（Sprint W3 / 规格书 §5 SLV-01）
@@ -109,6 +114,26 @@
   - `POST /palace/items/{id}/link`：入参 `{link_type: "file"|"note"|"wrong", link_id: 正整数}`；通过 `brain/service.py:get_linkable_resource` 或 `solve/service.py:get_linkable_resource` 校验本人归属（严禁跨模块 JOIN），资源不存在或越权返回 `404 NOT_FOUND`，若关联文件 `parse_status == "failed"` 返回 `409 PALACE_LINK_UNAVAILABLE`；绑定成功更新 `link_type`/`link_id`（仅当原 `name` 为空时用资源标题补齐），回更新后的 `PalaceItem`；
   - `POST /palace/items/{id}/review`：未绑定资源（`link_type == "none"` 或 `link_id is None`）返回 `409 PALACE_ITEM_UNLINKED`；关联资源已被删返回 `404 NOT_FOUND`；解析失败返回 `409 PALACE_LINK_UNAVAILABLE`；原子累加 `review_count += 1` 并更新 `last_review_at`，回 `{item_id, title, content, review_count, last_review_at}`。
 
+## V0.2 联调协议冻结（2026-12-20 基线）
+- **全站统一科目标签字典（`timer` / `solve` / `brain` 共用 `app/common/subjects.py`）**：
+  - 9 个标准一级科目：`["未分类", "数学", "英语", "政治", "专业课", "物理", "化学", "编程", "其他"]`；
+  - 写入侧：先 `strip()`，历史值 `"高数"` 自动映射为 `"数学"`，其余不在 9 科列表内或为空/缺失的入参统一静默降级为 `"未分类"`（不报 422）；
+  - 查询筛选侧：空串/空白视为不筛选；`"高数"` 自动映射为 `"数学"`；未知筛选值原样透传（绝不降级为 `"未分类"`，避免误捞出未分类数据）；
+  - `brain_note.tags` 为自由标签数组，不受 9 科一级科目枚举限制。
+- **账号与生产登录（`ACC-01` / `ACC-02` / `ACC-07`）**：
+  - `ACC-01` V0.2 优先对接腾讯云短信服务 + MySQL `auth_otp_code` 持久化，生产环境彻底关闭 `dev_code`；
+  - `POST /account/wechat/login`（`ACC-02`，公开端点）：V0.2 Day 1 契约预留保持 `501`，待注册企业主体小程序后点亮（入参 `{code, phone_code?, device_id?, platform?}`，上游校验失败回 `502 WECHAT_AUTH_FAILED`）；
+  - `DELETE /account/devices/{id}`（`ACC-07`）：将本人指定登录设备置 `revoked_at` 并吊销对应会话凭证，越权/不存在回 `404 NOT_FOUND`，成功固定回 `200 {"data": {}, "meta": {...}}`（绝不返回 204）。
+- **智脑补齐与 RAG（`BRN-02` / `BRN-04` / `BRN-06`）**：
+  - `GET /brain/notes`（`keyword/tag/page/page_size`）：按 `updated_at DESC, id DESC` 分页返回 `{items: [{id, title, summary, tags, version, updated_at}], total, page}`，取代前端本机 Storage 20 条上限；
+  - `PATCH /brain/notes/{id}`（已在微信 PATCH 白名单内）：可选传 `title`/`content_md`/`tags` 与乐观锁 `version`；版本冲突返回 `409 NOTE_VERSION_CONFLICT`；
+  - `DELETE /brain/files/{id}` 与 `DELETE /brain/notes/{id}`：软删本人记录、清理 `brain_chunk`（文件同步删存储对象并改写 hash 防重传 409），并调用 `palace/service.py` 公开函数自动解绑关联宫殿物品，成功固定回 `200 {"data": {}, "meta": {...}}`；
+  - `POST /brain/chat`（`{question, scope?: "file"|"note"|"all"}`）：复用统一 NDJSON 流式协议，末帧 `done.data` 回 `{answer, citations: [{source_type, source_id, title, seq, snippet}]}`；零命中时不调大模型直接返回确定性提示与 `citations: []`。
+- **AI 解题室与记忆宫殿（`SLV-01/06/07` / `PLS-03/06/07` / `TWN-05`）**：
+  - `POST /solve/ocr`（及 `BRN-01` 图片解析）：复用现有 OpenAI 兼容视觉大模型接口，走独立 `scope="ocr"` 日额度桶（`OCR_DAILY_QUOTA_PER_USER`，不挤占聊天/解题 `AI_DAILY_QUOTA_PER_USER`）；
+  - `POST /palace/items/{id}/link` 扩展支持显式解绑：入参 `{"link_type": "none", "link_id": null}` 将物品重置为未关联状态；
+  - `PATCH /palace/room`（已在微信 PATCH 白名单内）：切换未解锁主题返回 `409 PALACE_THEME_LOCKED`。
+
 ## 错误码
 
 | HTTP | code | 产生层 | 说明 |
@@ -120,11 +145,13 @@
 | 409 | SESSION_ACTIVE / SESSION_STATE_INVALID | 业务 | 计时状态冲突 |
 | 409 | WRONG_DUPLICATE | 业务 | 题目已在错题本（重复收录） |
 | 409 | FILE_DUPLICATE | 业务 | 智脑同内容文件重复上传（hash 去重） |
+| 409 | NOTE_VERSION_CONFLICT | 业务 | 编辑智脑笔记携带的 version 与当前版本冲突（乐观锁） |
 | 409 | PALACE_SLOT_LIMIT | 业务 | 记忆宫殿房间物品数量已达上限（20 件） |
 | 409 | PALACE_SLOT_OCCUPIED | 业务 | 记忆宫殿目标网格已被其他物品占用 |
 | 409 | PALACE_REWARD_LOCKED | 业务 | 记忆宫殿奖励物品不可删除 |
 | 409 | PALACE_ITEM_UNLINKED | 业务 | 记忆宫殿物品尚未关联资料，无法复习 |
 | 409 | PALACE_LINK_UNAVAILABLE | 业务 | 关联源文件解析失败或暂不可用于复习 |
+| 409 | PALACE_THEME_LOCKED | 业务 | 记忆宫殿目标房间主题尚未解锁 |
 | 413 | FILE_TOO_LARGE | 业务 / 框架 | 上传文件或请求体超过大小上限 |
 | 422 | VALIDATION_ERROR | 框架 | 入参校验失败 |
 | 429 | OTP_TOO_FREQUENT | 业务 | 60 秒内重复发送验证码 |
@@ -132,6 +159,7 @@
 | 429 | TOO_MANY_REQUESTS | 网关 | 全局限流（业务代码不用） |
 | 500 | INTERNAL_ERROR | 框架 | 未捕获异常 |
 | 501 | NOT_IMPLEMENTED | 框架 | 接口未实现 |
+| 502 | WECHAT_AUTH_FAILED | 业务 | 微信登录凭证校验失败或上游服务超时 |
 | 200(流内) / 502 | STREAM_INTERRUPTED | 公共流层 | NDJSON 流式输出中途失败或上游中断 |
 
 规则：一个 code 只有一种含义；业务码统一 `领域_原因`（OTP_/SESSION_/…）；新增错误码先登记本表再写代码。

@@ -173,8 +173,26 @@ def _backfill_wrong_question_hash(conn) -> int:
     return updated
 
 
+def _unify_subject_tags(conn) -> int:
+    """在 010_unify_subject_tag 迁移前，将存量 4 表的历史「高数」归并为「数学」、空白归并为「未分类」。"""
+    inspector = inspect(conn)
+    existing_tables = set(inspector.get_table_names())
+    updated = 0
+    for table in ("timer_session", "brain_file", "solve_session", "wrong_question"):
+        if table not in existing_tables:
+            continue
+        cols = {col["name"] for col in inspector.get_columns(table)}
+        if "subject_tag" not in cols:
+            continue
+        r1 = conn.execute(text(f"UPDATE {table} SET subject_tag = '数学' WHERE subject_tag = '高数'"))
+        r2 = conn.execute(text(f"UPDATE {table} SET subject_tag = '未分类' WHERE TRIM(subject_tag) = ''"))
+        updated += (r1.rowcount or 0) + (r2.rowcount or 0)
+    return updated
+
+
 _PRE_MIGRATION_HOOKS = {
     "008_wrong_hash_uk": _backfill_wrong_question_hash,
+    "010_unify_subject_tag": _unify_subject_tags,
 }
 
 

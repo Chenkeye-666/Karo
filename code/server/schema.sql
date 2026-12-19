@@ -127,7 +127,7 @@ CREATE TABLE IF NOT EXISTS brain_file (
   file_type    VARCHAR(16) NOT NULL COMMENT 'pdf/image/word/txt',
   oss_url      VARCHAR(255) NOT NULL DEFAULT '',
   hash         VARCHAR(64) NOT NULL DEFAULT '',
-  subject_tag  VARCHAR(32) NOT NULL DEFAULT '',
+  subject_tag  VARCHAR(32) NOT NULL DEFAULT '未分类',
   parse_status VARCHAR(16) NOT NULL DEFAULT 'parsing' COMMENT 'parsing/ok/failed',
   summary      TEXT NULL,
   created_at   DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -178,7 +178,7 @@ CREATE TABLE IF NOT EXISTS brain_chunk (
 CREATE TABLE IF NOT EXISTS solve_session (
   id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id         BIGINT UNSIGNED NOT NULL,
-  subject_tag     VARCHAR(32) NOT NULL DEFAULT '',
+  subject_tag     VARCHAR(32) NOT NULL DEFAULT '未分类',
   source          VARCHAR(16) NOT NULL DEFAULT 'manual' COMMENT 'photo/manual',
   question_text   TEXT NOT NULL,
   image_url       VARCHAR(255) NOT NULL DEFAULT '',
@@ -199,7 +199,7 @@ CREATE TABLE IF NOT EXISTS wrong_question (
   id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id         BIGINT UNSIGNED NOT NULL,
   session_id      BIGINT UNSIGNED NULL,
-  subject_tag     VARCHAR(32) NOT NULL DEFAULT '',
+  subject_tag     VARCHAR(32) NOT NULL DEFAULT '未分类',
   question_text   TEXT NOT NULL,
   question_hash   VARCHAR(64) NOT NULL DEFAULT '',
   answer          TEXT NULL,
@@ -279,4 +279,5 @@ INSERT IGNORE INTO schema_migration (version, applied_at) VALUES
   ('006_wrong_question_hash', CURRENT_TIMESTAMP(3)),
   ('007_wrong_subject_idx', CURRENT_TIMESTAMP(3)),
   ('008_wrong_hash_uk', CURRENT_TIMESTAMP(3)),
-  ('009_timer_status_end_idx', CURRENT_TIMESTAMP(3));
+  ('009_timer_status_end_idx', CURRENT_TIMESTAMP(3)),
+  ('010_unify_subject_tag', CURRENT_TIMESTAMP(3));
