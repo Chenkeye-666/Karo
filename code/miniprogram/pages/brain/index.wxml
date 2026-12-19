@@ -14,7 +14,10 @@
     <block wx:else><view class="card spaced"><input disabled="{{busy}}" class="field-input" maxlength="64" value="{{keyword}}" data-key="keyword" bindinput="input" bindconfirm="list" placeholder="搜索资料名称"/>
       <input disabled="{{busy}}" class="field-input spaced" maxlength="32" value="{{subject}}" data-key="subject" bindinput="input" placeholder="科目标签（可选）"/>
       <view class="row"><picker disabled="{{busy}}" range="{{typeLabels}}" value="{{type}}" bindchange="typeChange">{{typeLabels[type]}} ›</picker><text class="link" bindtap="list">搜索</text></view>
-      <button class="btn-primary spaced" disabled="{{busy}}" bindtap="upload">＋　导入资料</button><view class="hint">支持 PDF、图片、Word 和 TXT，单个文件最多 20 MB。</view></view>
+      <view class="imports spaced">
+        <button class="btn-primary" disabled="{{busy}}" bindtap="upload">微信文件</button>
+        <button class="btn-ghost" disabled="{{busy}}" bindtap="uploadImage">拍照/选图</button>
+      </view><view class="hint">支持 PDF、图片、Word 和 TXT，单个文件最多 20 MB。</view></view>
       <view class="card"><view class="between"><view class="section-title">我的资料</view><text class="link" bindtap="list">刷新</text></view><view wx:for="{{files}}" wx:key="id" class="row" data-id="{{item.id}}" bindtap="fileDetail"><view class="filename"><image class="icon" src="/assets/FileText.png"/>{{item.title}}</view> <text class="muted">{{item.statusLabel}} ›</text></view><view class="muted" wx:if="{{loaded && !files.length}}">没有符合条件的资料</view><text class="link" wx:if="{{more}}" data-more="{{true}}" bindtap="list">加载更多</text></view>
     </block>
   </block>
