@@ -6,6 +6,7 @@ const path = require('node:path')
 const { once } = require('node:events')
 const { createInterface } = require('node:readline')
 const api = require('../services/api')
+const { serverNow } = require('../services/request')
 const fs = require('node:fs')
 const os = require('node:os')
 const twin = require('../services/twin')
@@ -66,9 +67,15 @@ test('小程序服务层直连 Flask，覆盖账号、计时、学伴、智脑�
   assert.equal((await api.completeSession(session.id)).session.status, 'completed')
   assert.equal((await api.getActiveSession()).session, null)
   assert.equal((await api.listSessions()).items[0].id, session.id)
+  assert.equal((await api.listSessions({ limit: 50, subject_tag: '高数' })).items[0].id, session.id)
+  assert.deepEqual((await api.listSessions({ limit: 50, subject_tag: '英语' })).items, [])
   assert.equal((await api.getStats('today')).session_count, 1)
   assert.equal((await api.getMonthStats()).session_count, 1)
-  for (const payload of [{ mode: 'focus' }, { mode: 'countdown', target_end_at: new Date(Date.now() + 60000).toISOString() }]) {
+  for (const payload of [
+    { mode: 'focus' },
+    { mode: 'countdown', target_end_at: new Date(Date.now() + 60000).toISOString() },
+    { mode: 'countdown', target_end_at: new Date(serverNow() + 720 * 60000 - 10000).toISOString() }
+  ]) {
     const created = await api.startSession(payload)
     assert.equal((await api.abortSession(created.session.id)).session.status, 'aborted')
   }

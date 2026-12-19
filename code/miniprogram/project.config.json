@@ -23,6 +23,14 @@
       {
         "type": "suffix",
         "value": ".md"
+      },
+      {
+        "type": "file",
+        "value": "local.config.js"
+      },
+      {
+        "type": "file",
+        "value": "assets/lucide-LICENSE.txt"
       }
     ]
   }

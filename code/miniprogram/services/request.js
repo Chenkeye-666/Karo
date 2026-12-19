@@ -18,18 +18,24 @@ function options(path) {
   return { url: getApp().globalData.baseUrl + path, header, timeout: 15000 }
 }
 
+let serverOffsetMs = 0
+function serverNow() { return Date.now() + serverOffsetMs }
+
 function unpack(res, opts) {
   const body = res.data || {}
+  const ts = Date.parse(body.meta && body.meta.server_time)
+  if (Number.isFinite(ts)) serverOffsetMs = ts - Date.now()
   if (res.statusCode === 401 && opts.header.Authorization === 'Bearer ' + wx.getStorageSync('token')) {
     wx.removeStorageSync('token')
     getApp().globalData.token = ''
-    wx.reLaunch({ url: '/pages/login/index' })
+    wx.reLaunch({ url: '/pages/login/index?expired=1' })
   }
   if (res.statusCode < 200 || res.statusCode >= 300) {
     const error = body.error || {}
     // 微信开启分片时，首帧前的 HTTP 错误可能只有状态码，不能重发 POST 获取正文。
     const unavailable = res.statusCode === 501
-    const fallback = res.statusCode === 429 ? '请求次数已达上限，请稍后再试' : '请求失败'
+    const fallback = res.statusCode === 413 ? '上传文件超过大小限制'
+      : res.statusCode === 429 ? '请求次数已达上限，请稍后再试' : '请求失败'
     throw Object.assign(new Error(unavailable ? '此功能正在接入，稍后再试' : error.message || fallback), {
       code: error.code || (unavailable ? 'NOT_IMPLEMENTED' : 'HTTP_' + res.statusCode), status: res.statusCode
     })
@@ -139,4 +145,4 @@ function stream(path, data, onDelta) {
   } }
 }
 
-module.exports = { request, upload, stream }
+module.exports = { request, upload, stream, serverNow }

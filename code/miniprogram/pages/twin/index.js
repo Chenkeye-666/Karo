@@ -26,7 +26,10 @@ Page({
     if (!wx.getStorageSync('token')) return wx.reLaunch({ url: '/pages/login/index' })
     this.history()
   },
+  onHide() { this.hidden = true },
   onShow() {
+    this.hidden = false
+    this.scrollLatest()
     const now = new Date()
     this.setData({ date: (now.getMonth() + 1) + ' 月 ' + now.getDate() + ' 日　星期' + '日一二三四五六'[now.getDay()],
       welcome: now.getHours() < 6 ? '夜深了' : now.getHours() < 12 ? '早上好' : now.getHours() < 18 ? '下午好' : '晚上好' })
@@ -62,7 +65,7 @@ Page({
     try {
       const page = await twin.history(cursor)
       const list = page.items.slice().reverse().concat(cursor ? this.data.messages : [])
-      this.setData({ messages: timeline(list), next: page.next_before_id || null, error: '' })
+      this.setData({ messages: timeline(list), next: page.next_before_id || null, error: '' }, () => { if (!cursor) this.scrollLatest() })
     } catch (err) { this.setData({ historyError: err.message }) }
     finally { this.setData({ loading: false }) }
   },
@@ -70,26 +73,39 @@ Page({
   preset(e) { if (!this.data.sending) this.setData({ draft: e.currentTarget.dataset.text }) },
   me() { wx.navigateTo({ url: '/pages/me/index' }) },
   panel(e) {
-    this.setData({ panel: e.currentTarget.dataset.panel || '' })
-    wx.pageScrollTo({ scrollTop: 0, duration: 0 })
+    const panel = e.currentTarget.dataset.panel || ''
+    this.setData({ panel }, () => this.scrollPanel(panel === 'chat' ? 10000000 : 0))
+  },
+  scrollPanel(scrollTop) {
+    if (!this.hidden && !this.closed && typeof wx !== 'undefined' && typeof wx.pageScrollTo === 'function') {
+      wx.pageScrollTo({ scrollTop, duration: 0 })
+    }
+  },
+  scrollLatest() {
+    if (this.data.panel === 'chat') this.scrollPanel(10000000)
+  },
+  stop() {
+    if (this.task) this.task.abort()
   },
   timer() { wx.switchTab({ url: '/pages/timer/index' }) },
   async send() {
     const content = this.data.draft.trim()
     if (this.data.sending || this.data.loading || this.data.configuring || !content) return
     if (content.length > 500) return this.setData({ error: '请将消息缩短到 500 字以内' })
-    this.setData({ sending: true, outgoing: content, partial: '', error: '' })
-    const output = streamText(this)
-    this.task = twin.send(content, output.append)
+    const scroll = () => this.scrollLatest()
+    this.setData({ sending: true, outgoing: content, partial: '', error: '' }, scroll)
+    const output = streamText(this, scroll)
     try {
+      this.task = twin.send(content, output.append)
       const data = await this.task.promise
+      this.task = null
       output.finish()
       if (this.closed) return
       if (!isMessage(data.user_message, 'user') || !isMessage(data.message, 'assistant') ||
           data.user_message.id === data.message.id) throw new Error('回复数据不完整，请刷新对话')
       this.version = (this.version || 0) + 1
       this.setData({ messages: timeline(this.data.messages.concat([data.user_message, data.message])),
-        draft: '', partial: '', outgoing: '', historyError: '' })
+        draft: '', partial: '', outgoing: '', historyError: '' }, scroll)
       try {
         const p = await twin.intimacy('chat')
         if (!this.closed) this.setData({ intimacy: p.intimacy, level: p.level_title || '' })
@@ -97,7 +113,10 @@ Page({
         if (!this.closed) this.setData({ profileError: '对话已保存，亲密度同步未确认' })
       }
     } catch (err) {
-      if (!this.closed) this.setData({ error: err.message, outgoing: '', partial: '' })
+      if (this.closed) return
+      const stopped = err.code === 'ABORTED'
+      this.setData({ error: stopped ? '' : err.message, outgoing: '', partial: '' })
+      if (stopped) wx.showToast({ title: '已停止生成', icon: 'none' })
     } finally {
       output.cancel()
       this.task = null

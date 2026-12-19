@@ -9,8 +9,11 @@ page {background:#241e42}
 .chosen {border-color:#ffdea0;background:#ffdda622;color:#ffdda6}
 .object image {display:block;width:46rpx;height:46rpx;margin:0 auto 12rpx}
 .grid {display:grid;gap:6rpx}
-.cell {height:54rpx;line-height:54rpx;background:#f1f0fb;border-radius:13rpx;text-align:center;font-size:25rpx;color:#5c4cbb}
+.cell {position:relative;height:70rpx;line-height:70rpx;background:#f1f0fb;border-radius:13rpx;text-align:center;font-size:25rpx;color:#5c4cbb}
 .filled {background:#dad5ff}
 .active {background:#6757d8;color:#fff}
 .card .spaced text {display:block;white-space:pre-wrap}
 .row .muted {flex-shrink:0}
+.badge,.kind {font-size:19rpx;line-height:24rpx;border-radius:8rpx;padding:0 5rpx;background:#ffdfa2;color:#604019}
+.badge {position:absolute;right:-2rpx;top:-3rpx}
+.kind {display:inline-block;margin-left:12rpx;padding:5rpx 10rpx;font-size:22rpx}

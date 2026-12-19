@@ -18,11 +18,13 @@ Page({
     code: '',
     devCode: '',
     countdown: 0,
+    sending: false,
     agreed: false,
     loading: false
   },
 
-  onLoad() {
+  onLoad(query) {
+    if (query && query.expired === '1') wx.showToast({ title: '登录已过期，请重新登录', icon: 'none' })
     if (wx.getStorageSync('token')) {
       wx.switchTab({ url: '/pages/twin/index' })
     }
@@ -69,6 +71,7 @@ Page({
       this.setData({ devCode: release ? '' : data.dev_code || '', countdown: COUNTDOWN_SEC })
       wx.showToast({ title: '验证码已发送', icon: 'none' })
       this.setData({ sending: false })
+      clearInterval(this.timer)
       this.timer = setInterval(() => {
         const next = this.data.countdown - 1
         this.setData({ countdown: next })

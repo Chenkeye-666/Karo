@@ -115,3 +115,39 @@ def test_complete_keeps_interrupted(client, token):
     resp = _complete(client, token, sid)
     assert resp.status_code == 200
     assert resp.get_json()["data"]["session"]["interrupted"] is True
+
+
+def test_interrupt_broken_json_422(client, token):
+    """interrupt 非法 JSON（"{broken"）→ 422，不落库。"""
+    sid = _create(client, token).get_json()["data"]["session"]["id"]
+    resp = client.post(
+        f"/api/v1/timer/sessions/{sid}/interrupt",
+        data="{broken",
+        headers=_headers(token),
+    )
+    assert resp.status_code == 422
+    assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_interrupt_non_object_json_422(client, token):
+    """interrupt 非对象 JSON（[]）→ 422，不落库。"""
+    sid = _create(client, token).get_json()["data"]["session"]["id"]
+    resp = client.post(
+        f"/api/v1/timer/sessions/{sid}/interrupt",
+        json=[],
+        headers=_headers(token),
+    )
+    assert resp.status_code == 422
+    assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_interrupt_empty_body_200(client, token):
+    """interrupt 空 body（裸请求）仍 200，count 走默认 1。"""
+    sid = _create(client, token).get_json()["data"]["session"]["id"]
+    resp = client.post(
+        f"/api/v1/timer/sessions/{sid}/interrupt",
+        data="",
+        headers=_headers(token),
+    )
+    assert resp.status_code == 200
+    assert resp.get_json()["data"]["session"]["interrupted"] is True

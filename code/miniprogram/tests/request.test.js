@@ -141,3 +141,62 @@ test('个人开发地址仅 develop 使用，体验版和正式版强制走 HTTP
     assert.equal(app.globalData.baseUrl, envVersion === 'develop' ? 'http://localhost:5001/api/v1' : 'https://karo.chenkeye.ltd/api/v1')
   }
 })
+
+test('打包过滤开发配置与图标许可文件', () => {
+  const { packOptions } = require('../project.config.json')
+  for (const name of ['local.config.js', 'assets/lucide-LICENSE.txt']) {
+    assert.ok(packOptions.ignore.some(rule => rule.type === 'file' && rule.value === name))
+  }
+})
+
+test('网关 413 提示大小超限，同一令牌过期只重定向一次', async () => {
+  let token = 'active'
+  const urls = []
+  const calls = []
+  global.getApp = () => ({ globalData: {} })
+  global.wx = { getStorageSync: () => token, removeStorageSync: () => { token = '' },
+    reLaunch: o => urls.push(o.url), uploadFile: o => calls.push(o) }
+  const pending = [413, 401, 401].map(() => upload('/test', 'file'))
+  calls.forEach((o, i) => o.success({ statusCode: i ? 401 : 413, data: '<html>' }))
+  await Promise.all(pending.map((req, i) => assert.rejects(req, i ? { status: 401 } : { message: '上传文件超过大小限制' })))
+  assert.deepEqual(urls, ['/pages/login/index?expired=1'])
+})
+
+test('无效 meta 不污染时钟，12 小时按服务端时间留 10 秒余量，普通时长不扣减', async t => {
+  const { serverNow, request } = require('../services/request')
+  const api = require('../services/api')
+  const now = Date.parse('2026-12-10T00:00:00Z')
+  t.mock.method(Date, 'now', () => now + 65000)
+  let meta
+  global.getApp = () => ({ globalData: {} })
+  global.wx = { getStorageSync() {}, request: o => o.success({ statusCode: 200, data: { data: {}, meta } }) }
+  await request('GET', '/time')
+  assert.equal(serverNow(), Date.now())
+  for (meta of [{ server_time: new Date(now).toISOString() }, undefined, {}, { server_time: 'invalid' }]) {
+    await request('GET', '/time')
+    assert.equal(serverNow(), now)
+  }
+  let p
+  global.Page = page => { p = { ...page, setData: patch => Object.assign(p.data, patch) } }
+  require('../pages/timer/index')
+  t.mock.method(api, 'startSession', async payload => ({ session: { ...payload, id: 1, elapsed_sec: 0, status: 'ongoing' } }))
+  for (const [minutes, ms, clock] of [[720, 43190000, '11:59:50'], [5, 300000, '05:00']]) {
+    p.setData({ ready: true, session: null, mode: 'countdown', minutes })
+    await p.act({ currentTarget: { dataset: { action: 'start' } } })
+    assert.equal(Date.parse(p.data.session.target_end_at), now + ms)
+    assert.equal(p.data.clock, clock)
+  }
+})
+
+test('开发工具过滤 local.config.js 时仅 develop 读取本机联调地址', () => {
+  const source = require('node:fs').readFileSync(require.resolve('../app.js'), 'utf8')
+  for (const envVersion of ['develop', 'trial', 'release']) {
+    let app
+    const wx = { getAccountInfoSync: () => ({ miniProgram: { envVersion } }),
+      getStorageSync: k => k === 'karo:devBaseUrl' ? 'http://localhost:5002/api/v1/' : '',
+      removeStorageSync() {}, setStorageSync() {} }
+    require('node:vm').runInNewContext(source, { App: obj => { app = obj }, wx, require() { throw Error('ignored') } })
+    app.onLaunch()
+    assert.equal(app.globalData.baseUrl, envVersion === 'develop' ? 'http://localhost:5002/api/v1' : 'https://karo.chenkeye.ltd/api/v1')
+  }
+})
