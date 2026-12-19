@@ -48,9 +48,18 @@ Page({
   input(e) { this.setData({ ['draft.' + e.currentTarget.dataset.key]: e.detail.value }) },
   async save() {
     if (this.data.busy) return
+    const draft = { ...this.data.draft }
+    draft.nickname = (draft.nickname || '').trim()
+    if (!draft.nickname) return this.setData({ error: '昵称不能为空' })
+    if (draft.avatar_url) {
+      draft.avatar_url = draft.avatar_url.trim()
+      if (draft.avatar_url && !/^https?:\/\/[^\s/?#]+\S*$/i.test(draft.avatar_url)) {
+        return this.setData({ error: '头像链接请填写 http:// 或 https:// 地址' })
+      }
+    }
     this.setData({ busy: true, error: '' })
     const patch = {}
-    fields.forEach(({ key }) => { if (this.data.user[key] !== this.data.draft[key]) patch[key] = this.data.draft[key] })
+    fields.forEach(({ key }) => { if (this.data.user[key] !== draft[key]) patch[key] = draft[key] })
     try {
       const user = Object.keys(patch).length ? await api.updateMe(patch) : this.data.user
       this.setData({ user, avatarFailed: false, panel: this.data.onboarding ? 'questionnaire' : '', onboarding: false, initial: (user.nickname || 'K').slice(0, 1) })
@@ -69,8 +78,11 @@ Page({
   },
   timer() { wx.switchTab({ url: '/pages/timer/index' }) },
   logout() {
-    wx.removeStorageSync('token')
-    getApp().globalData.token = ''
-    wx.reLaunch({ url: '/pages/login/index' })
+    wx.showModal({ title: '退出登录？', content: '下次使用需要重新登录。', confirmText: '退出', success: r => {
+      if (!r.confirm) return
+      wx.removeStorageSync('token')
+      getApp().globalData.token = ''
+      wx.reLaunch({ url: '/pages/login/index' })
+    } })
   }
 })

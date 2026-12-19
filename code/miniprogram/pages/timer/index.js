@@ -1,3 +1,4 @@
+const { serverNow } = require('../../services/request')
 const api = require('../../services/api')
 const { formatDuration, formatClock, localDate } = require('../../utils/format')
 const modes = [{ key: 'pomodoro', label: '番茄钟' }, { key: 'countdown', label: '倒计时' }, { key: 'focus', label: '自由专注' }]
@@ -9,10 +10,13 @@ function localMonth() {
 }
 
 function weekBars(history) {
+  const completed = history.filter(s => s.status === 'completed')
+    .map(s => ({ date: localDate(s.end_at || s.start_at), seconds: s.duration_sec }))
   const days = Array.from({ length: 7 }, (_, index) => {
     const day = new Date()
     day.setDate(day.getDate() + index - 6)
-    const seconds = history.reduce((sum, s) => s.status === 'completed' && s.date === localDate(day) ? sum + s.duration_sec : sum, 0)
+    const date = localDate(day)
+    const seconds = completed.reduce((sum, s) => s.date === date ? sum + s.seconds : sum, 0)
     return { day: (day.getMonth() + 1) + '/' + day.getDate(), minutes: Math.floor(seconds / 60) }
   })
   const max = Math.max(1, ...days.map(d => d.minutes))
@@ -21,7 +25,7 @@ function weekBars(history) {
 
 Page({
   data: { modes, subjects, filterSubjects: ['全部科目'].concat(subjects), filter: 0, records: false, mode: 'pomodoro', subject: '未分类', subjectIndex: 0, minutes: 25, session: null, clock: '25:00',
-    month: '', history: [], stats: null, busy: false, ready: false, error: '', monthError: '' },
+    month: '', filtered: [], setting: false, stats: null, busy: false, ready: false, error: '', monthError: '' },
   onLoad() { this.setData({ month: localMonth() }) },
   records(e) {
     this.setData({ records: !!e.currentTarget.dataset.show })
@@ -31,7 +35,25 @@ Page({
   settings() { this.setData({ setting: !this.data.setting }) },
   filterChange(e) {
     const filter = Number(e.detail.value)
-    this.setData({ filter, filtered: this.data.history.filter(s => !filter || s.subject_tag === subjects[filter - 1]) })
+    this.setData({ filter, filtered: [] })
+    return this.loadHistory()
+  },
+  retryHistory() { return this.loadHistory() },
+  async loadHistory(request) {
+    const serial = this.historySerial = (this.historySerial || 0) + 1
+    const params = { limit: 50 }
+    if (this.data.filter) params.subject_tag = subjects[this.data.filter - 1]
+    this.setData({ historyLoading: true, historyError: '' })
+    try {
+      const { items } = await (request || api.listSessions(params))
+      if (this.closed || this.historySerial !== serial) return
+      const filtered = items.map(s => ({ ...s, duration: formatDuration(s.duration_sec), date: localDate(s.end_at || s.start_at) }))
+      this.setData({ filtered })
+    } catch (err) {
+      if (!this.closed && this.historySerial === serial) this.setData({ historyError: err.message })
+    } finally {
+      if (!this.closed && this.historySerial === serial) this.setData({ historyLoading: false })
+    }
   },
   onShow() {
     if (!wx.getStorageSync('token')) return wx.reLaunch({ url: '/pages/login/index' })
@@ -84,12 +106,16 @@ Page({
   },
   async loadStats() {
     this.loadMonth()
+    // 科目筛选仅作用于最近记录，七日图始终统计全部科目。
+    const serial = this.statsSerial = (this.statsSerial || 0) + 1
+    const all = api.listSessions({ limit: 50 })
+    const history = this.loadHistory(this.data.filter ? null : all)
     try {
-      const [stats, history] = await Promise.all([api.getStats('today'), api.listSessions()])
-      const rows = history.items.map(s => ({ ...s, duration: formatDuration(s.duration_sec), date: localDate(s.start_at) }))
+      const [stats, rows] = await Promise.all([api.getStats('today'), all, history])
+      if (this.closed || serial !== this.statsSerial) return
       this.setData({ stats, today: formatDuration(stats.today_duration_sec), week: formatDuration(stats.week_duration_sec),
-        history: rows, bars: weekBars(rows), filtered: rows.filter(s => !this.data.filter || s.subject_tag === subjects[this.data.filter - 1]) })
-    } catch (err) { this.setData({ error: err.message }) }
+        bars: weekBars(rows.items) })
+    } catch (err) { if (!this.closed && serial === this.statsSerial) this.setData({ error: err.message }) }
   },
   async loadMonth() {
     const month = this.data.month
@@ -121,7 +147,7 @@ Page({
     const elapsed = session ? session.elapsed_sec + (session.status === 'ongoing' ? Math.floor((Date.now() - this.syncedAt) / 1000) : 0) : 0
     let seconds = elapsed
     if (mode === 'pomodoro') seconds = (session ? session.planned_sec : minutes * 60) - elapsed
-    if (mode === 'countdown') seconds = session ? Math.ceil((Date.parse(session.target_end_at) - Date.now()) / 1000) : minutes * 60
+    if (mode === 'countdown') seconds = session ? Math.ceil((Date.parse(session.target_end_at) - serverNow()) / 1000) : minutes * 60
     const clock = formatClock(seconds)
     this.setData({ clock: clock.startsWith('00:') ? clock.slice(3) : clock, rest: elapsed >= 7200 })
     if (session && session.status === 'ongoing' && mode === 'pomodoro' && seconds <= 0 &&
@@ -169,7 +195,7 @@ Page({
   modeTap(e) {
     if (this.data.session || this.data.busy) return
     const mode = e.currentTarget.dataset.key
-    this.setData({ mode, minutes: mode === 'pomodoro' ? Math.min(this.data.minutes, 120) : this.data.minutes })
+    this.setData({ mode, setting: mode !== 'focus' && this.data.setting, minutes: mode === 'pomodoro' ? Math.min(this.data.minutes, 120) : this.data.minutes })
     this.tick()
   },
   minutesChange(e) { this.setData({ minutes: Number(e.detail.value) }); this.tick() },
@@ -183,7 +209,7 @@ Page({
       if (action === 'start' && !session) {
         const payload = { mode, subject_tag: subject }
         if (mode === 'pomodoro') payload.planned_sec = minutes * 60
-        if (mode === 'countdown') payload.target_end_at = new Date(Date.now() + minutes * 60000).toISOString()
+        if (mode === 'countdown') payload.target_end_at = new Date(serverNow() + minutes * 60000 - (minutes === 720 ? 10000 : 0)).toISOString()
         this.adopt((await api.startSession(payload)).session)
       } else if (session && action === 'pause') {
         this.adopt((await api.updateSession(session.id, session.status === 'paused' ? 'resume' : 'pause')).session)
