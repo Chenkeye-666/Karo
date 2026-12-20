@@ -23,7 +23,7 @@ class UserAccount(db.Model):
     )
 
     id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
-    phone = db.Column(db.String(20), nullable=False)
+    phone = db.Column(db.String(20), nullable=True)
     nickname = db.Column(db.String(20), nullable=False, default="")
     avatar_url = db.Column(db.String(255), nullable=False, default="")
     grade = db.Column(db.String(16), nullable=False, default="")
@@ -37,7 +37,7 @@ class UserAccount(db.Model):
     def to_dict(self):
         return {
             "id": self.id,
-            "phone": self.phone,
+            "phone": self.phone or "",
             "nickname": self.nickname,
             "avatar_url": self.avatar_url,
             "grade": self.grade,
@@ -109,3 +109,19 @@ class UserDevice(db.Model):
             "last_active_at": iso_utc(self.last_active_at),
             "created_at": iso_utc(self.created_at),
         }
+
+
+class UserOAuth(db.Model):
+    __tablename__ = "user_oauth"
+    __table_args__ = (
+        db.UniqueConstraint("provider", "openid", name="uk_oauth_provider_openid"),
+        db.Index("idx_oauth_user", "user_id"),
+    )
+
+    id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
+    user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
+    provider = db.Column(db.String(16), nullable=False, default="wechat")
+    openid = db.Column(db.String(64), nullable=False)
+    unionid = db.Column(db.String(64), nullable=False, default="")
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive, onupdate=utcnow_naive)

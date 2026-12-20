@@ -1,6 +1,6 @@
 # Karo API 契约（/api/v1 · 唯一真源 · 58 端点）
 
-> `account`（8 已实现，2 后续）、`timer`（9 端点）、`twin`（5 已实现，3 后续）、`brain`（7 已实现，5 后续）、`solve`（7 已实现，3 后续）与 `palace`（7 已实现，2 后续）共 43 个 V0.1 核心端点已全部实现，其余 15 个 V0.2 / 后续版本端点按契约返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（9 已实现，1 后续）、`timer`（9 端点）、`twin`（5 已实现，3 后续）、`brain`（7 已实现，5 后续）、`solve`（7 已实现，3 后续）与 `palace`（7 已实现，2 后续）共 44 个端点已实现，其余 14 个 V0.2 / 后续版本端点按契约返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login、wechat/login 外均需 `Authorization: Bearer`。
@@ -16,7 +16,7 @@
 ## account 账号与画像（10 · B · W1-W2 / V0.2）
 - ★ ACC-01 POST /account/otp/send — 发送验证码（Sprint W1 / 规格书 §1 ACC-01）
 - ★ ACC-01 POST /account/login — 登录 / 自动建档（Sprint W1 / 规格书 §1 ACC-01）
-- ACC-02 POST /account/wechat/login — 微信快捷登录（Sprint 后续 · 预留，待企业主体 / 规格书 §1 ACC-02）
+- ★ ACC-02 POST /account/wechat/login — 微信快捷登录（Sprint W5 / 规格书 §1 ACC-02）
 - ★ ACC-03 GET /account/me — 我的账号资料（Sprint W1 / 规格书 §1 ACC-03）
 - ★ ACC-03 PATCH /account/me — 修改资料（Sprint W1 / 规格书 §1 ACC-03）
 - ★ ACC-06 GET /account/profile — 画像标签 + 隐私开关（Sprint W2 / 规格书 §1 ACC-06）
@@ -120,9 +120,8 @@
   - 写入侧：先 `strip()`，历史值 `"高数"` 自动映射为 `"数学"`，其余不在 9 科列表内或为空/缺失的入参统一静默降级为 `"未分类"`（不报 422）；
   - 查询筛选侧：空串/空白视为不筛选；`"高数"` 自动映射为 `"数学"`；未知筛选值原样透传（绝不降级为 `"未分类"`，避免误捞出未分类数据）；
   - `brain_note.tags` 为自由标签数组，不受 9 科一级科目枚举限制。
-- **账号与生产登录（`ACC-01` / `ACC-02` / `ACC-07`）**：
-  - `ACC-01` V0.2 优先对接腾讯云短信服务 + MySQL `auth_otp_code` 持久化，生产环境彻底关闭 `dev_code`；
-  - `POST /account/wechat/login`（`ACC-02`，公开端点）：V0.2 Day 1 契约预留保持 `501`，待注册企业主体小程序后点亮（入参 `{code, phone_code?, device_id?, platform?}`，上游校验失败回 `502 WECHAT_AUTH_FAILED`）；
+- **账号与微信登录（`ACC-02` / `ACC-07`）**：
+  - `POST /account/wechat/login`（`ACC-02`，公开端点，个人主体小程序即可用）：前端调 `wx.login()` 获取临时 `code` 后提交 `{code, phone_code?, device_id?, platform?}`，后端调用微信 `jscode2session` 换取 `openid`（与可选 `unionid`），经 `user_oauth (provider='wechat', openid)` 查找或自动建档（`user_account.phone` 允许 `NULL`，响应 `user.phone` 仍保证为字符串 `""`），返回与 `/account/login` 完全一致的 `{access_token, is_new, user}`；微信上游校验失败/超时/未配置返回 `502 WECHAT_AUTH_FAILED`（绝不落库）；锁定/删除账号返回 `401 UNAUTHORIZED`；开发环境无 `WX_APPID`/`WX_APPSECRET` 时提供可控本地 mock，生产环境未配置密钥一律返回 `502 WECHAT_AUTH_FAILED`；
   - `DELETE /account/devices/{id}`（`ACC-07`）：将本人指定登录设备置 `revoked_at` 并吊销对应会话凭证，越权/不存在回 `404 NOT_FOUND`，成功固定回 `200 {"data": {}, "meta": {...}}`（绝不返回 204）。
 - **智脑补齐与 RAG（`BRN-02` / `BRN-04` / `BRN-06`）**：
   - `GET /brain/notes`（`keyword/tag/page/page_size`）：按 `updated_at DESC, id DESC` 分页返回 `{items: [{id, title, summary, tags, version, updated_at}], total, page}`，取代前端本机 Storage 20 条上限；

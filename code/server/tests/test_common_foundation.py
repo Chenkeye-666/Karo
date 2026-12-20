@@ -244,6 +244,7 @@ def test_non_dev_envs_require_non_default_secret_key_and_honor_create_all(monkey
         assert built.config["SECRET_KEY"] == "x" * 32
         assert built.config["CREATE_ALL"] is False
         assert built.config["ALLOW_DEV_OTP"] is False
+        assert built.config["ALLOW_MOCK_WECHAT_LOGIN"] is False
 
 
 def test_nested_validation_error_and_request_too_large_envelope(app):

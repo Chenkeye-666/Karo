@@ -24,6 +24,13 @@ class Config:
     CREATE_ALL = _env_bool("CREATE_ALL", ENV.strip().lower() in DEV_ENVS)
     ALLOW_DEV_OTP = ENV.strip().lower() in DEV_ENVS
 
+    # 微信小程序登录配置（个人主体 wx.login + jscode2session 即可用；非开发环境禁止无密钥 mock）
+    WX_APPID = os.getenv("WX_APPID", "").strip()
+    WX_APPSECRET = os.getenv("WX_APPSECRET", "").strip()
+    WX_API_BASE_URL = os.getenv("WX_API_BASE_URL", "https://api.weixin.qq.com").rstrip("/")
+    WX_TIMEOUT_SECONDS = float(os.getenv("WX_TIMEOUT_SECONDS", "8"))
+    ALLOW_MOCK_WECHAT_LOGIN = ENV.strip().lower() in DEV_ENVS
+
     # LLM / AI 公共层配置（OpenAI 兼容；LLM_API_KEY 为空时自动降级本地可控 mock 流式）
     LLM_API_KEY = os.getenv("LLM_API_KEY", "").strip()
     LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.deepseek.com/v1").rstrip("/")
@@ -50,6 +57,9 @@ class TestingConfig(Config):
     SQLALCHEMY_DATABASE_URI = os.getenv("TEST_DATABASE_URL", "sqlite:///:memory:")
     CREATE_ALL = _env_bool("CREATE_ALL", os.getenv("APP_ENV", "development").strip().lower() in DEV_ENVS)
     ALLOW_DEV_OTP = True
+    WX_APPID = ""
+    WX_APPSECRET = ""
+    ALLOW_MOCK_WECHAT_LOGIN = True
     LLM_API_KEY = ""
     AI_DAILY_QUOTA_PER_USER = 100
     BRAIN_ASYNC_PARSE = False

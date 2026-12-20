@@ -1,4 +1,4 @@
-"""account 路由：V0.1 8 个接口已实现，ACC-02 微信登录与 ACC-07 设备下线为 V0.2 501 占位。"""
+"""account 路由：ACC-01/02/03/04/05/06/07 共 9 个接口已实现，ACC-07 设备下线为 V0.2 501 占位。"""
 
 from flask import Blueprint, g
 
@@ -12,6 +12,7 @@ from app.modules.account.schemas import (
     OtpSendSchema,
     PrivacySchema,
     QuestionnaireSchema,
+    WechatLoginSchema,
 )
 
 bp = Blueprint("account", __name__, url_prefix="/api/v1/account")
@@ -36,7 +37,8 @@ def login():
 
 @bp.post("/wechat/login")
 def wechat_login():
-    return _todo("POST /wechat/login", "ACC-02", "B", "后续", "§1 ACC-02")
+    payload = WechatLoginSchema().load(get_json_object())
+    return success(service.wechat_login(payload))
 
 
 @bp.get("/me")

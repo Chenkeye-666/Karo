@@ -18,7 +18,7 @@ TZ_HEADER = {"X-Client-Timezone": "Asia/Shanghai"}
 ENDPOINTS = [
     ("account", "POST", "/api/v1/account/otp/send", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
     ("account", "POST", "/api/v1/account/login", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
-    ("account", "POST", "/api/v1/account/wechat/login", "ACC-02", "B", "后续", "§1 ACC-02", True, "todo"),
+    ("account", "POST", "/api/v1/account/wechat/login", "ACC-02", "B", "W5", "§1 ACC-02", True, "done"),
     ("account", "GET", "/api/v1/account/me", "ACC-03", "B", "W1", "§1 ACC-03", False, "done"),
     ("account", "PATCH", "/api/v1/account/me", "ACC-03", "B", "W1", "§1 ACC-03", False, "done"),
     ("account", "GET", "/api/v1/account/profile", "ACC-06", "B", "W2", "§1 ACC-06", False, "done"),
@@ -99,7 +99,7 @@ MYSQL_WIPE_TABLES = (
     "palace_item", "palace_room", "palace_skin",
     "solve_session", "timer_checkin", "timer_session",
     "twin_message", "twin_profile",
-    "user_device", "user_profile", "user_account", "wrong_question",
+    "user_oauth", "user_device", "user_profile", "user_account", "wrong_question",
 )
 
 
@@ -167,6 +167,7 @@ def other_user(app):
                 "timer_session",
                 "twin_message",
                 "twin_profile",
+                "user_oauth",
                 "user_device",
                 "user_profile",
             ):
