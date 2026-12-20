@@ -108,7 +108,7 @@ def create_app(config_object=Config):
 
     @app.get("/healthz")
     def healthz():
-        """轻量运维探针（不计入 53 业务契约端点，不校验时区与登录态）。"""
+        """轻量运维探针（不计入 58 业务契约端点，不校验时区与登录态）。"""
         try:
             db.session.execute(text("SELECT 1"))
         except Exception:

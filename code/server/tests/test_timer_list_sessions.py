@@ -47,16 +47,25 @@ def test_list_orders_by_id_desc(client, token):
 
 
 def test_list_filters_by_subject(client, token):
-    """subject_tag 精确筛选。"""
+    """subject_tag 精确筛选：历史别名「高数」写/查均映射为「数学」，未知筛选词不回退未分类。"""
     s1 = _create(client, token, {"mode": "focus", "subject_tag": "高数"})
     _complete(client, token, s1.get_json()["data"]["session"]["id"])
     s2 = _create(client, token, {"mode": "focus", "subject_tag": "英语"})
     _complete(client, token, s2.get_json()["data"]["session"]["id"])
+    s3 = _create(client, token, {"mode": "focus"})
+    _complete(client, token, s3.get_json()["data"]["session"]["id"])
 
     resp = _list(client, token, "?subject_tag=高数")
     data = resp.get_json()["data"]
     assert data["total"] == 1
-    assert data["items"][0]["subject_tag"] == "高数"
+    assert data["items"][0]["subject_tag"] == "数学"
+
+    resp_math = _list(client, token, "?subject_tag=数学")
+    assert resp_math.get_json()["data"]["total"] == 1
+
+    # 未知科目查询返回空集，严禁误捞出「未分类」记录
+    resp_unknown = _list(client, token, "?subject_tag=火星文")
+    assert resp_unknown.get_json()["data"]["total"] == 0
 
 
 def test_list_excludes_ongoing(client, token):

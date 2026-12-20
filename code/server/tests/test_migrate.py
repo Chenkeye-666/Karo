@@ -15,13 +15,14 @@ def _db_url(tmp_path):
 
 
 def _create_old_schema(engine):
-    """构造未应用 001~009 迁移的初始旧库表结构。"""
+    """构造未应用 001~010 迁移的初始旧库表结构。"""
     with engine.begin() as conn:
         conn.exec_driver_sql(
             "CREATE TABLE timer_session ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "user_id INTEGER NOT NULL, "
             "mode VARCHAR(16) NOT NULL DEFAULT 'pomodoro', "
+            "subject_tag VARCHAR(32) NOT NULL DEFAULT '未分类', "
             "status VARCHAR(16) NOT NULL DEFAULT 'ongoing', "
             "end_at DATETIME NULL"
             ")"
@@ -36,9 +37,19 @@ def _create_old_schema(engine):
             ")"
         )
         conn.exec_driver_sql(
+            "CREATE TABLE brain_file ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL, "
+            "title VARCHAR(128) NOT NULL, "
+            "file_type VARCHAR(16) NOT NULL, "
+            "subject_tag VARCHAR(32) NOT NULL DEFAULT ''"
+            ")"
+        )
+        conn.exec_driver_sql(
             "CREATE TABLE solve_session ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "user_id INTEGER NOT NULL, "
+            "subject_tag VARCHAR(32) NOT NULL DEFAULT '', "
             "question_text TEXT NOT NULL, "
             "knowledge_tags TEXT NULL, "
             "created_at DATETIME NOT NULL"
@@ -154,7 +165,7 @@ def test_mysql_and_sqlite_migration_pairs_and_schema_baseline_aligned():
     mysql_versions = [v for v, _ in _migration_files("mysql")]
     sqlite_versions = [v for v, _ in _migration_files("sqlite")]
     assert mysql_versions == sqlite_versions
-    assert len(mysql_versions) >= 9
+    assert len(mysql_versions) >= 10
 
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     for version in mysql_versions:
@@ -209,3 +220,55 @@ def test_migrate_non_empty_legacy_wrong_question_backfills_hashes_and_handles_du
     assert rows[3][3] == question_hash("1 + 1 = ?")
     # 用户 1 第 3 条历史重复题干未丢失且生成确定性不冲突指纹
     assert rows[2][3] != rows[0][3]
+
+
+def test_migrate_010_unifies_legacy_subject_tags_across_four_tables(tmp_path):
+    """010_unify_subject_tag 将 4 表存量「高数」（含首尾空白）归并为「数学」、空白归并为「未分类」，修剪标准科空白且不破坏未知旧值。"""
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO timer_session (user_id, mode, subject_tag, status) VALUES "
+                "(1, 'focus', '高数', 'completed'), (1, 'focus', ' 高数 ', 'completed'), "
+                "(1, 'focus', '', 'completed'), (1, 'focus', ' 英语 ', 'completed')"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO brain_file (user_id, title, file_type, subject_tag) VALUES "
+                "(1, 'a.txt', 'txt', ' 高数 '), (1, 'b.txt', 'txt', '   '), "
+                "(1, 'c.txt', 'txt', '政治 '), (1, 'd.txt', 'txt', '线代')"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO solve_session (user_id, subject_tag, question_text, created_at) VALUES "
+                "(1, '高数', 'q1', '2026-12-01 00:00:00'), (1, '', 'q2', '2026-12-01 00:00:00')"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO wrong_question (user_id, session_id, question_text) VALUES "
+                "(1, NULL, 'wq1')"
+            )
+        )
+    engine.dispose()
+
+    run_migrations(db_url)
+
+    engine = create_engine(db_url)
+    try:
+        with engine.connect() as conn:
+            t_tags = [r[0] for r in conn.execute(text("SELECT subject_tag FROM timer_session ORDER BY id")).fetchall()]
+            b_tags = [r[0] for r in conn.execute(text("SELECT subject_tag FROM brain_file ORDER BY id")).fetchall()]
+            s_tags = [r[0] for r in conn.execute(text("SELECT subject_tag FROM solve_session ORDER BY id")).fetchall()]
+            w_tags = [r[0] for r in conn.execute(text("SELECT subject_tag FROM wrong_question ORDER BY id")).fetchall()]
+    finally:
+        engine.dispose()
+
+    assert t_tags == ["数学", "数学", "未分类", "英语"]
+    assert b_tags == ["数学", "未分类", "政治", "线代"]
+    assert s_tags == ["数学", "未分类"]
+    assert w_tags == ["未分类"]

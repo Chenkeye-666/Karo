@@ -66,7 +66,7 @@ def test_upload_txt_docx_pdf_image_parse_dedupe_and_failed_retry(client):
     f_txt = r_txt.get_json()["data"]
     assert f_txt["file_type"] == "txt"
     assert f_txt["parse_status"] == "ok"
-    assert f_txt["subject_tag"] == "高数"
+    assert f_txt["subject_tag"] == "数学"
     assert "拉格朗日中值定理" in f_txt["summary"]
 
     detail = client.get(f"/api/v1/brain/files/{f_txt['id']}", headers=auth(t1)).get_json()["data"]
@@ -98,12 +98,19 @@ def test_upload_txt_docx_pdf_image_parse_dedupe_and_failed_retry(client):
     r_png = _upload(client, t1, "公式图.png", png_bytes, subject_tag="编程")
     assert r_png.status_code == 201 and r_png.get_json()["data"]["parse_status"] == "ok"
 
-    # 4. 损坏 PDF → parse_status='failed'，同 hash 再次上传可触发重试而非 409
+    # 4. 损坏 PDF → parse_status='failed'，同 hash 重试不传 subject_tag 必须保留原科目，显式传参才更新
     bad_pdf = b"not-a-valid-pdf-header"
-    r_fail = _upload(client, t1, "坏文件.pdf", bad_pdf)
+    r_fail = _upload(client, t1, "坏文件.pdf", bad_pdf, subject_tag="英语")
     assert r_fail.status_code == 201 and r_fail.get_json()["data"]["parse_status"] == "failed"
-    r_retry = _upload(client, t1, "坏文件.pdf", bad_pdf)
-    assert r_retry.status_code == 201 and r_retry.get_json()["data"]["id"] == r_fail.get_json()["data"]["id"]
+    assert r_fail.get_json()["data"]["subject_tag"] == "英语"
+    r_retry_keep = _upload(client, t1, "坏文件.pdf", bad_pdf)
+    assert r_retry_keep.status_code == 201
+    assert r_retry_keep.get_json()["data"]["id"] == r_fail.get_json()["data"]["id"]
+    assert r_retry_keep.get_json()["data"]["subject_tag"] == "英语"
+    r_retry_update = _upload(client, t1, "坏文件.pdf", bad_pdf, subject_tag="高数")
+    assert r_retry_update.status_code == 201
+    assert r_retry_update.get_json()["data"]["id"] == r_fail.get_json()["data"]["id"]
+    assert r_retry_update.get_json()["data"]["subject_tag"] == "数学"
 
 
 def test_upload_validation_and_413_too_large(app, client, monkeypatch):
@@ -177,6 +184,13 @@ def test_list_files_filters_pagination_and_isolation(client):
 
     by_subj = client.get("/api/v1/brain/files?subject_tag=英语&file_type=txt", headers=auth(t1)).get_json()["data"]
     assert by_subj["total"] == 2
+
+    # 历史别名「高数」筛选与标准「数学」等价，且未知科目不误返回「未分类」
+    assert client.get("/api/v1/brain/files?subject_tag=高数", headers=auth(t1)).get_json()["data"]["total"] == 1
+    assert client.get("/api/v1/brain/files?subject_tag=数学", headers=auth(t1)).get_json()["data"]["total"] == 1
+    _upload(client, t1, "无科目资料.txt", "随手记的资料".encode("utf-8"), subject_tag="火星文")
+    assert client.get("/api/v1/brain/files?subject_tag=未分类", headers=auth(t1)).get_json()["data"]["total"] == 1
+    assert client.get("/api/v1/brain/files?subject_tag=火星文", headers=auth(t1)).get_json()["data"]["total"] == 0
 
     by_kw = client.get("/api/v1/brain/files?keyword=作文", headers=auth(t1)).get_json()["data"]
     assert by_kw["total"] == 1 and by_kw["items"][0]["id"] == f1["id"]
@@ -276,9 +290,12 @@ def test_cross_module_get_linkable_resource_for_palace(app, client):
 
 
 def test_future_brain_endpoints_stay_501(client):
-    """标「后续」的 BRN-06 (PATCH /notes/{id}) 与 BRN-04 (POST /chat) 保持 501。"""
+    """V0.2 5 个未实现 brain 端点（GET /notes、PATCH/DELETE /notes/{id}、DELETE /files/{id}、POST /chat）保持 501。"""
     tok = _login_user(client, "13610000013")["access_token"]
+    assert client.get("/api/v1/brain/notes", headers=auth(tok)).status_code == 501
+    assert client.delete("/api/v1/brain/files/1", headers=auth(tok)).status_code == 501
     assert client.patch("/api/v1/brain/notes/1", json={"title": "改名"}, headers=auth(tok)).status_code == 501
+    assert client.delete("/api/v1/brain/notes/1", headers=auth(tok)).status_code == 501
     assert client.post("/api/v1/brain/chat", json={"question": "总结一下"}, headers=auth(tok)).status_code == 501
 
 

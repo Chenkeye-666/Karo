@@ -1,10 +1,10 @@
-"""account 路由：全量 8 个接口（ACC-01/03/04/05/06/07）已实现。"""
+"""account 路由：V0.1 8 个接口已实现，ACC-02 微信登录与 ACC-07 设备下线为 V0.2 501 占位。"""
 
 from flask import Blueprint, g
 
 from app.common.auth import auth_required
 from app.common.errors import get_json_object
-from app.common.response import success
+from app.common.response import failure, success
 from app.modules.account import service
 from app.modules.account.schemas import (
     LoginSchema,
@@ -17,6 +17,11 @@ from app.modules.account.schemas import (
 bp = Blueprint("account", __name__, url_prefix="/api/v1/account")
 
 
+def _todo(path, func, owner, sprint, spec):
+    message = f"account {path}：负责人 {owner} / Sprint {sprint} / 功能 {func} / 规格书 {spec}"
+    return failure("NOT_IMPLEMENTED", message, 501)
+
+
 @bp.post("/otp/send")
 def send_otp():
     payload = OtpSendSchema().load(get_json_object())
@@ -27,6 +32,11 @@ def send_otp():
 def login():
     payload = LoginSchema().load(get_json_object())
     return success(service.login(payload))
+
+
+@bp.post("/wechat/login")
+def wechat_login():
+    return _todo("POST /wechat/login", "ACC-02", "B", "后续", "§1 ACC-02")
 
 
 @bp.get("/me")
@@ -66,3 +76,9 @@ def submit_questionnaire():
 @auth_required
 def list_devices():
     return success(service.list_devices(g.user_id))
+
+
+@bp.delete("/devices/<int:device_id>")
+@auth_required
+def revoke_device(device_id):
+    return _todo("DELETE /devices/{id}", "ACC-07", "B", "后续", "§1 ACC-07")

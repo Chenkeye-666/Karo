@@ -15,12 +15,12 @@ class BaseSchema(Schema):
 
 class OcrSchema(BaseSchema):
     """POST /solve/ocr（SLV-01）：图片走 request.files["file"]，表单只校验可选科目。"""
-    subject_tag = fields.String(validate=validate.Length(max=32))
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
 
 class SolveCreateSchema(BaseSchema):
     """POST /solve/sessions（SLV-03）：提交题目求解。"""
     source = fields.String(required=True, validate=validate.OneOf(["photo", "manual"]))
-    subject_tag = fields.String(validate=validate.Length(max=32))
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
     question_text = fields.String(required=True, validate=validate.Length(min=1, max=2000))
     image_url = fields.String(validate=validate.Length(max=255))
 
@@ -35,7 +35,7 @@ class SolveDetailQuerySchema(BaseSchema):
 
 class SessionListSchema(BaseSchema):
     """GET /solve/sessions（SLV-06）：科目 + 分页。"""
-    subject_tag = fields.String(validate=validate.Length(max=32))
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
     page = fields.Integer(load_default=1, validate=validate.Range(min=1))
 
 class WrongCreateSchema(BaseSchema):

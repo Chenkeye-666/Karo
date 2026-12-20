@@ -14,16 +14,18 @@ from sqlalchemy import text  # noqa: E402
 
 TZ_HEADER = {"X-Client-Timezone": "Asia/Shanghai"}
 
-# 53 端点契约（唯一清单）：module / method / rule / 功能编号 / 负责人 / Sprint / 规格书章节 / 是否公开 / 状态（todo=未实现，done=已实现）
+# 58 端点契约（唯一清单）：module / method / rule / 功能编号 / 负责人 / Sprint / 规格书章节 / 是否公开 / 状态（todo=未实现，done=已实现）
 ENDPOINTS = [
     ("account", "POST", "/api/v1/account/otp/send", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
     ("account", "POST", "/api/v1/account/login", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
+    ("account", "POST", "/api/v1/account/wechat/login", "ACC-02", "B", "后续", "§1 ACC-02", True, "todo"),
     ("account", "GET", "/api/v1/account/me", "ACC-03", "B", "W1", "§1 ACC-03", False, "done"),
     ("account", "PATCH", "/api/v1/account/me", "ACC-03", "B", "W1", "§1 ACC-03", False, "done"),
     ("account", "GET", "/api/v1/account/profile", "ACC-06", "B", "W2", "§1 ACC-06", False, "done"),
     ("account", "PUT", "/api/v1/account/privacy", "ACC-06", "B", "W2", "§1 ACC-06", False, "done"),
     ("account", "POST", "/api/v1/account/questionnaire", "ACC-04", "B", "W2", "§1 ACC-04", False, "done"),
     ("account", "GET", "/api/v1/account/devices", "ACC-07", "B", "W2", "§1 ACC-07", False, "done"),
+    ("account", "DELETE", "/api/v1/account/devices/<int:device_id>", "ACC-07", "B", "后续", "§1 ACC-07", False, "todo"),
     ("timer", "POST", "/api/v1/timer/sessions", "TMR-01", "C", "W1", "§2 TMR-01", False, "done"),
     ("timer", "PATCH", "/api/v1/timer/sessions/<int:session_id>", "TMR-01", "C", "W1", "§2 TMR-01", False, "done"),
     ("timer", "POST", "/api/v1/timer/sessions/<int:session_id>/complete", "TMR-07", "C", "W1", "§2 TMR-07", False, "done"),
@@ -44,12 +46,15 @@ ENDPOINTS = [
     ("brain", "POST", "/api/v1/brain/files", "BRN-01", "B", "W4", "§4 BRN-01", False, "done"),
     ("brain", "GET", "/api/v1/brain/files", "BRN-05", "B", "W4", "§4 BRN-05", False, "done"),
     ("brain", "GET", "/api/v1/brain/files/<int:file_id>", "BRN-01", "B", "W4", "§4 BRN-01", False, "done"),
+    ("brain", "DELETE", "/api/v1/brain/files/<int:file_id>", "BRN-06", "B", "后续", "§4 BRN-06", False, "todo"),
     ("brain", "POST", "/api/v1/brain/notes", "BRN-02", "B", "W4", "§4 BRN-02", False, "done"),
+    ("brain", "GET", "/api/v1/brain/notes", "BRN-02", "B", "后续", "§4 BRN-02", False, "todo"),
     ("brain", "GET", "/api/v1/brain/notes/<int:note_id>", "BRN-02", "B", "W4", "§4 BRN-02", False, "done"),
-    ("brain", "PATCH", "/api/v1/brain/notes/<int:note_id>", "BRN-06", "B", "后续", "后续版本", False, "todo"),
+    ("brain", "PATCH", "/api/v1/brain/notes/<int:note_id>", "BRN-06", "B", "后续", "§4 BRN-06", False, "todo"),
+    ("brain", "DELETE", "/api/v1/brain/notes/<int:note_id>", "BRN-06", "B", "后续", "§4 BRN-06", False, "todo"),
     ("brain", "POST", "/api/v1/brain/diaries", "BRN-03", "B", "W4", "§4 BRN-03", False, "done"),
     ("brain", "GET", "/api/v1/brain/diaries", "BRN-03", "B", "W4", "§4 BRN-03", False, "done"),
-    ("brain", "POST", "/api/v1/brain/chat", "BRN-04", "B", "后续", "后续版本", False, "todo"),
+    ("brain", "POST", "/api/v1/brain/chat", "BRN-04", "B", "后续", "§4 BRN-04", False, "todo"),
     ("solve", "POST", "/api/v1/solve/ocr", "SLV-01", "C", "W3", "§5 SLV-01", False, "done"),
     ("solve", "POST", "/api/v1/solve/sessions", "SLV-03", "C", "W3", "§5 SLV-03", False, "done"),
     ("solve", "GET", "/api/v1/solve/sessions/<int:session_id>", "SLV-03", "C", "W3", "§5 SLV-03", False, "done"),

@@ -337,3 +337,16 @@ def test_solve_schema_ready_for_w3_delivery():
     wrong_plain, wrong_unique = _schema_indexes("wrong_question")
     assert wrong_plain.get("idx_wrong_user_subject") == ("user_id", "subject_tag")
     assert wrong_unique.get("uk_wrong_user_hash") == ("user_id", "question_hash")
+
+
+def test_subject_tag_columns_unified_across_modules():
+    """V0.2 护栏：timer / brain / solve 4 张含科目表在模型侧与 schema.sql 侧均为 VARCHAR(32) NOT NULL。"""
+    for table_name in ("timer_session", "brain_file", "solve_session", "wrong_question"):
+        model = TESTED_MODELS[table_name]
+        model_cols = _model_columns(model)
+        schema_cols = _schema_columns(table_name)
+        assert "subject_tag" in model_cols and "subject_tag" in schema_cols
+        mt, mn = model_cols["subject_tag"]
+        st, sn = schema_cols["subject_tag"]
+        assert _norm(mt, strict_string=True) == "VARCHAR(32)" and mn is True, (table_name, model_cols["subject_tag"])
+        assert _norm(st, strict_string=True) == "VARCHAR(32)" and sn is True, (table_name, schema_cols["subject_tag"])

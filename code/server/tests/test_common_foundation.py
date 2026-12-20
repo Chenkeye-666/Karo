@@ -326,3 +326,53 @@ def test_ai_client_incomplete_read_invalid_scheme_and_iso_utc_aware(app, monkeyp
         # storage 路径穿越防御
         with pytest.raises(FileNotFoundError):
             storage.read_stored_bytes("/uploads/../../etc/passwd")
+
+
+def test_unified_subject_dictionary_write_and_filter_boundaries():
+    """公共 9 科字典边界：写侧降级「未分类」+「高数」→「数学」；查侧空串不筛、未知值绝不降级「未分类」。"""
+    from app.common.subjects import (
+        DEFAULT_SUBJECT_TAG,
+        STANDARD_SUBJECTS,
+        normalize_subject_filter,
+        normalize_subject_tag,
+    )
+
+    assert STANDARD_SUBJECTS == ("未分类", "数学", "英语", "政治", "专业课", "物理", "化学", "编程", "其他")
+    for s in STANDARD_SUBJECTS:
+        assert normalize_subject_tag(s) == s
+        assert normalize_subject_tag(f"  {s}  ") == s
+        assert normalize_subject_filter(f" {s} ") == s
+
+    # 历史别名「高数」在写/查两侧统一映射「数学」
+    assert normalize_subject_tag("高数") == "数学"
+    assert normalize_subject_tag("  高数 ") == "数学"
+    assert normalize_subject_filter("高数") == "数学"
+    assert normalize_subject_filter(" 高数 ") == "数学"
+
+    # 写侧空值/非法值静默降级「未分类」
+    for raw in (None, "", "   ", 123, "火星文", "线性代数"):
+        assert normalize_subject_tag(raw) == DEFAULT_SUBJECT_TAG
+
+    # 查侧空值返回 None（不筛），未知值原样透传绝不降级为「未分类」
+    for raw in (None, "", "   ", 123):
+        assert normalize_subject_filter(raw) is None
+    assert normalize_subject_filter("火星文") == "火星文"
+    assert normalize_subject_filter("  线性代数 ") == "线性代数"
+
+
+def test_v02_predeclared_schemas_boundaries():
+    """V0.2 预声明 Schema 边界：WechatLoginSchema 空白清洗、NoteUpdateSchema.version INT32 上界。"""
+    from marshmallow import ValidationError
+
+    from app.modules.account.schemas import WechatLoginSchema
+    from app.modules.brain.schemas import MAX_INT32, NoteUpdateSchema
+
+    with pytest.raises(ValidationError):
+        WechatLoginSchema().load({"code": "   "})
+
+    loaded = WechatLoginSchema().load({"code": "  wx_code_1 ", "phone_code": "  ", "device_id": "", "platform": " ios "})
+    assert loaded == {"code": "wx_code_1", "phone_code": None, "device_id": None, "platform": "ios"}
+
+    assert NoteUpdateSchema().load({"version": MAX_INT32})["version"] == MAX_INT32
+    with pytest.raises(ValidationError):
+        NoteUpdateSchema().load({"version": MAX_INT32 + 1})

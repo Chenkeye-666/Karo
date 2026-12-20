@@ -13,6 +13,7 @@ from app.common import ai_client, storage
 from app.common.errors import ApiError
 from app.common.response import iso_utc
 from app.common.streaming import ndjson_delta, ndjson_done
+from app.common.subjects import DEFAULT_SUBJECT_TAG, normalize_subject_filter, normalize_subject_tag
 from app.extensions import db
 from app.modules.account import service as account_service
 from app.modules.solve import repository
@@ -33,7 +34,7 @@ SOLVE_TAGS_MARK = "【知识点】"
 SOLVE_REVIEW_MARK = "【是否需核对】"
 SOLVE_MAX_STEPS = 20
 SOLVE_MAX_TAGS = 5
-SUBJECT_UNCATEGORIZED = "未分类"
+SUBJECT_UNCATEGORIZED = DEFAULT_SUBJECT_TAG
 UNCERTAIN_WORDS = ("不确定", "无法确认", "信息不足")
 OCR_ALLOWED_EXTS = (".png", ".jpg", ".jpeg")
 OCR_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -224,7 +225,7 @@ def _parse_solution(text: str, subject_tag: str) -> dict:
 
 
 def _build_solve_messages(question_text: str, subject_tag: str) -> list[dict]:
-    hint = f"科目：{subject_tag}\n" if subject_tag else ""
+    hint = f"科目：{subject_tag}\n" if subject_tag and subject_tag != SUBJECT_UNCATEGORIZED else ""
     return [
         {"role": "system", "content": SOLVE_SYSTEM_PROMPT},
         {"role": "user", "content": f"{hint}题目：{question_text}"},
@@ -305,8 +306,8 @@ def ocr(user_id, file_storage, payload):
 
     image_url = storage.save_bytes(user_id, filename, raw_bytes, namespace="solve")
 
-    subject_tag = (payload.get("subject_tag") or "").strip()
-    label = f"【拍照识题占位 · {subject_tag}】" if subject_tag else "【拍照识题占位】"
+    subject_tag = normalize_subject_tag(payload.get("subject_tag"))
+    label = f"【拍照识题占位 · {subject_tag}】" if subject_tag != SUBJECT_UNCATEGORIZED else "【拍照识题占位】"
     return {
         "question_text": f"{label}请核对或补充题干后点击求解",
         "image_url": image_url,
@@ -319,7 +320,7 @@ def create_session(user_id, payload, client_tz=None):
     流结束后才解析并单事务落库，断流不落库；commit 成功后发且仅发一次 done。"""
     account_service.ensure_active_user(user_id)
     question_text = payload["question_text"]
-    subject_tag = (payload.get("subject_tag") or "").strip()
+    subject_tag = normalize_subject_tag(payload.get("subject_tag"))
     source = payload["source"]
     image_url = payload.get("image_url") or ""
     if image_url and not re.fullmatch(rf"/uploads/solve/{user_id}/[A-Za-z0-9_-]{{1,64}}\.(?:png|jpg|jpeg)", image_url):
@@ -401,7 +402,7 @@ def create_wrong(user_id, payload):
             "session_id": rec.id,
             "question_text": rec.question_text,
             "question_hash": h,
-            "subject_tag": rec.subject_tag or "",
+            "subject_tag": normalize_subject_tag(rec.subject_tag),
             "answer": rec.final_answer or "",
             "knowledge_tags": [x for x in (rec.knowledge_tags or []) if isinstance(x, str)],
             "wrong_reason": (payload.get("wrong_reason") or "").strip(),
@@ -415,9 +416,9 @@ def create_wrong(user_id, payload):
 
 
 def list_wrongs(user_id, params):
-    """SLV-05：错题筛选（subject_tag/review_status 空串不筛）。"""
+    """SLV-05：错题筛选（subject_tag/review_status 空串不筛；「高数」兼容映射「数学」）。"""
     account_service.ensure_active_user(user_id)
-    subject_tag = (params.get("subject_tag") or "").strip()
+    subject_tag = normalize_subject_filter(params.get("subject_tag")) or ""
     review_status = (params.get("review_status") or "").strip()
     rows = repository.list_wrong_questions(user_id, {
         "subject_tag": subject_tag,

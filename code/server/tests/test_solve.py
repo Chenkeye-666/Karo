@@ -321,6 +321,55 @@ def test_ocr_subject_tag_echo(client, token, app, seeded):
     assert resp.status_code == 200
     assert "数学" in resp.get_json()["data"]["question_text"]
 
+    # 历史别名「高数」自动映射为「数学」
+    resp_alias = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png"), "subject_tag": "高数"}, content_type="multipart/form-data", headers=auth(token))
+    assert resp_alias.status_code == 200
+    assert "数学" in resp_alias.get_json()["data"]["question_text"]
+
+
+def test_solve_unifies_subject_tag_on_write_and_filter(client, token, app, seeded):
+    """解题与错题本遵循 9 科字典：「高数」映射「数学」、未知写入降级「未分类」、未知筛选不误捞「未分类」。"""
+    r1 = client.post(
+        "/api/v1/solve/sessions",
+        json={"source": "manual", "question_text": "求导 x^2", "subject_tag": "高数"},
+        headers=auth(token),
+    )
+    assert r1.status_code == 200
+    sid1 = [json.loads(x) for x in r1.get_data(as_text=True).splitlines() if x.strip()][-1]["data"]["session_id"]
+    d1 = client.get(f"/api/v1/solve/sessions/{sid1}", headers=auth(token)).get_json()["data"]
+    assert d1["subject_tag"] == "数学"
+
+    r2 = client.post(
+        "/api/v1/solve/sessions",
+        json={"source": "manual", "question_text": "未知学科题", "subject_tag": "火星文"},
+        headers=auth(token),
+    )
+    assert r2.status_code == 200
+    sid2 = [json.loads(x) for x in r2.get_data(as_text=True).splitlines() if x.strip()][-1]["data"]["session_id"]
+    d2 = client.get(f"/api/v1/solve/sessions/{sid2}", headers=auth(token)).get_json()["data"]
+    assert d2["subject_tag"] == "未分类"
+
+    # subject_tag 显式传 null 静默降级为「未分类」，不报 422（与 timer / brain 口径一致）
+    r3 = client.post(
+        "/api/v1/solve/sessions",
+        json={"source": "manual", "question_text": "null 学科题", "subject_tag": None},
+        headers=auth(token),
+    )
+    assert r3.status_code == 200
+    sid3 = [json.loads(x) for x in r3.get_data(as_text=True).splitlines() if x.strip()][-1]["data"]["session_id"]
+    assert client.get(f"/api/v1/solve/sessions/{sid3}", headers=auth(token)).get_json()["data"]["subject_tag"] == "未分类"
+
+    w1 = client.post("/api/v1/solve/wrongs", json={"session_id": sid1}, headers=auth(token))
+    w2 = client.post("/api/v1/solve/wrongs", json={"session_id": sid2}, headers=auth(token))
+    assert w1.status_code == 201 and w1.get_json()["data"]["wrong"]["subject_tag"] == "数学"
+    assert w2.status_code == 201 and w2.get_json()["data"]["wrong"]["subject_tag"] == "未分类"
+
+    # 筛选「高数」等价于「数学」；筛选「火星文」返回空集，不误返回「未分类」
+    assert len(client.get("/api/v1/solve/wrongs?subject_tag=高数", headers=auth(token)).get_json()["data"]["items"]) == 1
+    assert len(client.get("/api/v1/solve/wrongs?subject_tag=数学", headers=auth(token)).get_json()["data"]["items"]) == 1
+    assert len(client.get("/api/v1/solve/wrongs?subject_tag=未分类", headers=auth(token)).get_json()["data"]["items"]) == 1
+    assert len(client.get("/api/v1/solve/wrongs?subject_tag=火星文", headers=auth(token)).get_json()["data"]["items"]) == 0
+
 
 def test_ocr_missing_file(client, token, app, seeded):
     resp = client.post("/api/v1/solve/ocr", data={}, content_type="multipart/form-data", headers=auth(token))
