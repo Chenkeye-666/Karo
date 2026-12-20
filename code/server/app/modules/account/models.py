@@ -99,6 +99,7 @@ class UserDevice(db.Model):
     platform = db.Column(db.String(16), nullable=False, default="")
     last_active_at = db.Column(db.DateTime, nullable=True)
     revoked_at = db.Column(db.DateTime, nullable=True)
+    token_version = db.Column(db.Integer, nullable=False, default=1)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
 
     def to_dict(self):

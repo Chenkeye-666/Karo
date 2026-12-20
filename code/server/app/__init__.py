@@ -100,6 +100,9 @@ def create_app(config_object=Config):
     _sync_runtime_env(app, config_object)
     _configure_database(app)
 
+    # 公共基础设施模型显式导入（确保本地 SQLite / TestingConfig 下 db.create_all() 建齐全部表）
+    from app.common import models as _common_models  # noqa: F401
+
     # 6 个业务模块显式注册（无自动发现）：routes 只声明接口，业务由团队按规格书实现
     from app.modules.account.routes import bp as account_bp
     from app.modules.brain.routes import bp as brain_bp

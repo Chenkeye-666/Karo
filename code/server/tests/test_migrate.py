@@ -15,7 +15,7 @@ def _db_url(tmp_path):
 
 
 def _create_old_schema(engine):
-    """构造未应用 001~012 迁移的初始旧库表结构。"""
+    """构造未应用 001~014 迁移的初始旧库表结构。"""
     with engine.begin() as conn:
         conn.exec_driver_sql(
             "CREATE TABLE user_account ("
@@ -30,6 +30,17 @@ def _create_old_schema(engine):
             "last_login_at DATETIME NULL, "
             "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
             "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+            ")"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE user_device ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL, "
+            "device_id VARCHAR(64) NOT NULL, "
+            "platform VARCHAR(16) NOT NULL DEFAULT '', "
+            "last_active_at DATETIME NULL, "
+            "revoked_at DATETIME NULL, "
+            "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
             ")"
         )
         conn.exec_driver_sql(
@@ -180,7 +191,7 @@ def test_mysql_and_sqlite_migration_pairs_and_schema_baseline_aligned():
     mysql_versions = [v for v, _ in _migration_files("mysql")]
     sqlite_versions = [v for v, _ in _migration_files("sqlite")]
     assert mysql_versions == sqlite_versions
-    assert len(mysql_versions) >= 12
+    assert len(mysql_versions) >= 14
 
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     for version in mysql_versions:
@@ -338,5 +349,46 @@ def test_migrate_011_012_user_oauth_and_nullable_phone_preserves_data_and_fks(tm
         with pytest.raises(IntegrityError):
             with engine.begin() as conn:
                 conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138000', '重复')"))
+    finally:
+        engine.dispose()
+
+
+def test_migrate_013_014_ai_daily_quota_and_device_token_version(tmp_path):
+    """013 + 014 建 ai_daily_quota 表并为存量 user_device 补齐 token_version=1 默认值。"""
+    from sqlalchemy.exc import IntegrityError
+
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138111', '设备老用户')"))
+        conn.execute(text("INSERT INTO user_device (user_id, device_id, platform) VALUES (1, 'dev-old', 'ios')"))
+    engine.dispose()
+
+    run_migrations(db_url)
+    assert run_migrations(db_url)[0] == 0
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            ver = conn.execute(text("SELECT token_version FROM user_device WHERE device_id = 'dev-old'")).scalar()
+            assert ver == 1
+
+            conn.execute(
+                text(
+                    "INSERT INTO ai_daily_quota (user_id, quota_date, scope, used_count) "
+                    "VALUES (1, '2026-12-20', 'llm', 2), (1, '2026-12-20', 'ocr', 1)"
+                )
+            )
+            assert conn.execute(text("SELECT COUNT(*) FROM ai_daily_quota")).scalar() == 2
+
+        with pytest.raises(IntegrityError):
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO ai_daily_quota (user_id, quota_date, scope, used_count) "
+                        "VALUES (1, '2026-12-20', 'llm', 3)"
+                    )
+                )
     finally:
         engine.dispose()

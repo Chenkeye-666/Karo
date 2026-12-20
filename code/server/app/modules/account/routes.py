@@ -1,10 +1,10 @@
-"""account 路由：ACC-01/02/03/04/05/06/07 共 9 个接口已实现，ACC-07 设备下线为 V0.2 501 占位。"""
+"""account 路由：ACC-01/02/03/04/05/06/07 共 10 个接口已全部实现。"""
 
 from flask import Blueprint, g
 
 from app.common.auth import auth_required
 from app.common.errors import get_json_object
-from app.common.response import failure, success
+from app.common.response import success
 from app.modules.account import service
 from app.modules.account.schemas import (
     LoginSchema,
@@ -16,11 +16,6 @@ from app.modules.account.schemas import (
 )
 
 bp = Blueprint("account", __name__, url_prefix="/api/v1/account")
-
-
-def _todo(path, func, owner, sprint, spec):
-    message = f"account {path}：负责人 {owner} / Sprint {sprint} / 功能 {func} / 规格书 {spec}"
-    return failure("NOT_IMPLEMENTED", message, 501)
 
 
 @bp.post("/otp/send")
@@ -83,4 +78,4 @@ def list_devices():
 @bp.delete("/devices/<int:device_id>")
 @auth_required
 def revoke_device(device_id):
-    return _todo("DELETE /devices/{id}", "ACC-07", "B", "后续", "§1 ACC-07")
+    return success(service.revoke_device(g.user_id, device_id))

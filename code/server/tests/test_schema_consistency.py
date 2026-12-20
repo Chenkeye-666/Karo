@@ -1,4 +1,4 @@
-"""已落地表（account 4 表 + timer 2 表 + twin 2 表 + brain 4 表 + solve 2 表 + palace 3 表，共 17 表）的模型 DDL 与 schema.sql 一致性测试。
+"""已落地表（account 4 表 + timer 2 表 + twin 2 表 + brain 4 表 + solve 2 表 + palace 3 表 + 公共 ai_daily_quota，共 18 表）的模型 DDL 与 schema.sql 一致性测试。
 
 比对：列名集合、类型族（沿用 _norm）、可空性、索引（名称 + 列顺序）、唯一约束（名称 + 列顺序）。
 不比对：列默认值（server_default 与 Python default 并存，语义不同）、ENUM(...) 与 VARCHAR(16) 字面差异
@@ -13,6 +13,7 @@ from sqlalchemy import UniqueConstraint
 from sqlalchemy.dialects import mysql
 from sqlalchemy.schema import CreateTable
 
+from app.common.models import AiDailyQuota
 from app.modules.account.models import UserAccount, UserDevice, UserOAuth, UserProfile
 from app.modules.brain.models import BrainChunk, BrainDiary, BrainFile, BrainNote
 from app.modules.palace.models import PalaceItem, PalaceRoom, PalaceSkin
@@ -38,12 +39,13 @@ TESTED_MODELS = {
     "palace_room": PalaceRoom,
     "palace_item": PalaceItem,
     "palace_skin": PalaceSkin,
+    "ai_daily_quota": AiDailyQuota,
 }
 
-# 基础设施表（不属于 17 张业务表）
+# 基础设施表（不走 ORM 建模）
 INFRA_TABLES = {"schema_migration"}
 
-# 只有 schema.sql 没有 Model 的表（已清空：17 张业务表全部闭环；新增表不得静默 skip）
+# 只有 schema.sql 没有 Model 的表（已清空：18 张建模表全部闭环；新增表不得静默 skip）
 SKIPPED_TABLES = []
 
 LOOSE_STRING_TABLES = set()
@@ -266,6 +268,10 @@ def test_palace_skin_consistency():
     _assert_consistent("palace_skin", PalaceSkin)
 
 
+def test_ai_daily_quota_consistency():
+    _assert_consistent("ai_daily_quota", AiDailyQuota)
+
+
 def test_timer_session_indexes_match():
     m_plain, _ = _model_indexes(TimerSession)
     s_plain, _ = _schema_indexes("timer_session")
@@ -301,11 +307,11 @@ def test_cutoff_by_max_duration_present_both_sides():
 
 
 def test_all_schema_tables_accounted_for():
-    """schema.sql 中全部 17 张业务表必须全部登记在 TESTED_MODELS 或 SKIPPED_TABLES，不得静默遗漏。"""
+    """schema.sql 中全部 18 张业务/公共持久化表必须全部登记在 TESTED_MODELS 或 SKIPPED_TABLES，不得静默遗漏。"""
     text = SCHEMA_PATH.read_text(encoding="utf-8")
     all_tables = set(re.findall(r"CREATE TABLE IF NOT EXISTS\s+`?(\w+)`?", text, re.IGNORECASE))
     business_tables = all_tables - INFRA_TABLES
-    assert len(business_tables) == 17
+    assert len(business_tables) == 18
     assert set(TESTED_MODELS) | set(SKIPPED_TABLES) == business_tables
     assert not (set(TESTED_MODELS) & set(SKIPPED_TABLES))
 

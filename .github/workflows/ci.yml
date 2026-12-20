@@ -104,18 +104,20 @@ jobs:
           python -c "
           from scripts.migrate import run_migrations
           applied, skipped = run_migrations('mysql+pymysql://root:ci-local-only@127.0.0.1:3306/karo_test?charset=utf8mb4')
-          assert applied == 0 and skipped >= 12, (applied, skipped)
+          assert applied == 0 and skipped >= 14, (applied, skipped)
           "
           MYSQL_PWD=ci-local-only mysql -h 127.0.0.1 -uroot -e "
             CREATE DATABASE karo_mig_test DEFAULT CHARSET=utf8mb4;
             USE karo_mig_test;
             CREATE TABLE user_account (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, phone VARCHAR(20) NOT NULL, nickname VARCHAR(20) NOT NULL DEFAULT '', status VARCHAR(16) NOT NULL DEFAULT 'active', UNIQUE KEY uk_user_phone (phone), KEY idx_user_status (status)) ENGINE=InnoDB;
+            CREATE TABLE user_device (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, device_id VARCHAR(64) NOT NULL, platform VARCHAR(16) NOT NULL DEFAULT '', last_active_at DATETIME(3) NULL, revoked_at DATETIME(3) NULL, created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), UNIQUE KEY uk_device_user (user_id, device_id)) ENGINE=InnoDB;
             CREATE TABLE timer_session (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, mode VARCHAR(16) NOT NULL DEFAULT 'pomodoro', subject_tag VARCHAR(32) NOT NULL DEFAULT '未分类', status VARCHAR(16) NOT NULL DEFAULT 'ongoing', end_at DATETIME(3) NULL) ENGINE=InnoDB;
             CREATE TABLE twin_message (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, role VARCHAR(16) NOT NULL, content TEXT NOT NULL, created_at DATETIME(3) NOT NULL) ENGINE=InnoDB;
             CREATE TABLE brain_file (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, title VARCHAR(128) NOT NULL, file_type VARCHAR(16) NOT NULL, subject_tag VARCHAR(32) NOT NULL DEFAULT '') ENGINE=InnoDB;
             CREATE TABLE solve_session (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, subject_tag VARCHAR(32) NOT NULL DEFAULT '', question_text TEXT NOT NULL, knowledge_tags JSON NULL, created_at DATETIME(3) NOT NULL) ENGINE=InnoDB;
             CREATE TABLE wrong_question (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, session_id BIGINT UNSIGNED NULL, question_text TEXT NOT NULL) ENGINE=InnoDB;
             INSERT INTO user_account (phone, nickname) VALUES ('13800000001', '存量用户');
+            INSERT INTO user_device (user_id, device_id, platform) VALUES (1, 'legacy-dev-1', 'ios');
             INSERT INTO timer_session (user_id, mode, subject_tag, status) VALUES (1, 'focus', '高数', 'completed'), (1, 'focus', ' 高数 ', 'completed'), (1, 'focus', '', 'completed'), (1, 'focus', ' 英语 ', 'completed');
             INSERT INTO brain_file (user_id, title, file_type, subject_tag) VALUES (1, '旧高数讲义.txt', 'txt', ' 高数 '), (1, '未分类讲义.txt', 'txt', '');
             INSERT INTO solve_session (user_id, subject_tag, question_text, created_at) VALUES (1, '高数', '1+1=?', NOW(3)), (1, '', '2+2=?', NOW(3));
@@ -135,9 +137,12 @@ jobs:
                   legacy = conn.execute(text(f"SELECT COUNT(*) FROM {tbl} WHERE TRIM(subject_tag) IN ('高数', '') OR LENGTH(subject_tag) != LENGTH(TRIM(subject_tag))")).scalar()
                   assert legacy == 0, (tbl, legacy)
               assert "user_oauth" in inspect(conn).get_table_names()
+              assert "ai_daily_quota" in inspect(conn).get_table_names()
               conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES (NULL, '微信1'), (NULL, '微信2')"))
               null_cnt = conn.execute(text("SELECT COUNT(*) FROM user_account WHERE phone IS NULL")).scalar()
               assert null_cnt == 2, null_cnt
+              dev_ver = conn.execute(text("SELECT token_version FROM user_device WHERE device_id = 'legacy-dev-1'")).scalar()
+              assert dev_ver == 1, dev_ver
           e.dispose()
           PY
 

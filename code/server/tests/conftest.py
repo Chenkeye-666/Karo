@@ -25,7 +25,7 @@ ENDPOINTS = [
     ("account", "PUT", "/api/v1/account/privacy", "ACC-06", "B", "W2", "§1 ACC-06", False, "done"),
     ("account", "POST", "/api/v1/account/questionnaire", "ACC-04", "B", "W2", "§1 ACC-04", False, "done"),
     ("account", "GET", "/api/v1/account/devices", "ACC-07", "B", "W2", "§1 ACC-07", False, "done"),
-    ("account", "DELETE", "/api/v1/account/devices/<int:device_id>", "ACC-07", "B", "后续", "§1 ACC-07", False, "todo"),
+    ("account", "DELETE", "/api/v1/account/devices/<int:device_id>", "ACC-07", "B", "W5", "§1 ACC-07", False, "done"),
     ("timer", "POST", "/api/v1/timer/sessions", "TMR-01", "C", "W1", "§2 TMR-01", False, "done"),
     ("timer", "PATCH", "/api/v1/timer/sessions/<int:session_id>", "TMR-01", "C", "W1", "§2 TMR-01", False, "done"),
     ("timer", "POST", "/api/v1/timer/sessions/<int:session_id>/complete", "TMR-07", "C", "W1", "§2 TMR-07", False, "done"),
@@ -95,6 +95,7 @@ def token(app):
 
 # MySQL（CI 直连库）用例前需要清空的业务表；schema_migration 不在其中，保持迁移状态。
 MYSQL_WIPE_TABLES = (
+    "ai_daily_quota",
     "brain_chunk", "brain_diary", "brain_file", "brain_note",
     "palace_item", "palace_room", "palace_skin",
     "solve_session", "timer_checkin", "timer_session",
