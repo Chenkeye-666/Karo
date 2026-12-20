@@ -307,7 +307,7 @@ def _parse_and_persist(user_id: int, file_id: int, title: str, file_type: str, e
             max_pdf_pages=max_pdf_pages,
         )
         rec = repository.get_file_by_id(user_id, file_id)
-        if rec is None:
+        if rec is None or rec.oss_url != oss_url or rec.parse_status != "parsing":
             return
         repository.replace_chunks(user_id, "file", file_id, chunks)
         rec.summary = summary
@@ -318,7 +318,7 @@ def _parse_and_persist(user_id: int, file_id: int, title: str, file_type: str, e
         db.session.rollback()
         try:
             rec = repository.get_file_by_id(user_id, file_id)
-            if rec is not None:
+            if rec is not None and rec.oss_url == oss_url and rec.parse_status == "parsing":
                 rec.parse_status = "failed"
                 db.session.commit()
         except Exception:
@@ -329,7 +329,7 @@ def _parse_and_persist(user_id: int, file_id: int, title: str, file_type: str, e
         db.session.rollback()
         try:
             rec = repository.get_file_by_id(user_id, file_id)
-            if rec is not None:
+            if rec is not None and rec.oss_url == oss_url and rec.parse_status == "parsing":
                 rec.parse_status = "failed"
                 db.session.commit()
         except Exception:

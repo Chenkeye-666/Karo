@@ -95,9 +95,8 @@ _STOP_BIGRAMS = frozenset(
     }
 )
 
-_STOP_SINGLE_CJK = frozenset(
-    "的了嘛吗呢吧啊呀哦嗯是在有和与或及跟对我你他她它这那里中上下来去也都很太更就只被把让给向从到以于"
-)
+# 仅切分纯语气/结构助词，严禁收入「中/上/下/有/和/向/对」等高频专业构词字（防切碎中值定理/有向图/对称矩阵/中国近代史）
+_STOP_SINGLE_CJK = frozenset("的了嘛吗呢吧啊呀哦嗯")
 
 _STOP_ASCII = frozenset(
     {
@@ -225,7 +224,12 @@ def split_semantic_chunks(
         if not current:
             current = unit
             continue
-        sep = "\n" if ("\n" in current or "\n" in unit or unit.startswith("#")) else ""
+        if "\n" in current or "\n" in unit or unit.startswith("#"):
+            sep = "\n"
+        elif current[-1].isascii() and unit[0].isascii():
+            sep = " "
+        else:
+            sep = ""
         if len(current) + len(sep) + len(unit) <= size:
             current = f"{current}{sep}{unit}"
             continue
@@ -404,7 +408,7 @@ def build_rag_messages(question: str, hits: list[dict]) -> list[dict]:
 
     ref_blocks = []
     for idx, hit in enumerate(hits, 1):
-        safe_title = _escape_reference_text(hit["title"]).replace('"', "'")
+        safe_title = re.sub(r"[\r\n]+", " ", _escape_reference_text(hit["title"])).replace('"', "'").strip()
         safe_body = _escape_reference_text(hit["content"][:RAG_CONTEXT_CHUNK_MAX_LEN])
         ref_blocks.append(
             f'<reference id="{idx}" type="{hit["source_type"]}" title="{safe_title}" seq="{hit["seq"]}">\n'

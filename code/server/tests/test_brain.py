@@ -524,9 +524,18 @@ def test_brn01_semantic_overlap_chunking():
     assert len(capped) == 3
     assert all(len(c) <= 450 for c in capped)
 
-    # 4. 理工/编程专有 token 保留（c++、http/2、x^2 不被误剥离）
+    # 4. 理工/编程专有 token 与考研核心术语不被误剥离或切碎
     tech_tokens = brain_rag.tokenize_for_rag("请问 C++ 虚函数、HTTP/2 与 x^2 偏导数是什么？", is_query=True)
     assert "c++" in tech_tokens and "http/2" in tech_tokens and "x^2" in tech_tokens
+
+    term_tokens = brain_rag.tokenize_for_rag("有向图、对称矩阵、中值定理、中国近代史与上下文切换", is_query=True)
+    for expected in ("有向", "对称", "中值", "中国", "上下"):
+        assert expected in term_tokens
+
+    # 5. 英文长句拆段后重拼保留词间空格
+    en_para = ("Linear algebra studies vector spaces. " * 20).strip()
+    en_chunks = brain_rag.split_semantic_chunks(en_para, chunk_size=450, chunk_overlap=80)
+    assert len(en_chunks) >= 2 and ".Linear" not in en_chunks[0]
 
 
 def test_brn01_image_ocr_vision_extract_quota_and_retry(app, client, monkeypatch):
@@ -576,6 +585,15 @@ def test_brn01_image_ocr_vision_extract_quota_and_retry(app, client, monkeypatch
     f_quota = r_quota.get_json()["data"]
     assert f_quota["parse_status"] == "ok"
     assert "今日识图额度已用完" in f_quota["summary"]
+
+    # 4. 过期异步解析任务晚到返回/报错，不得覆盖已 ok 或已换新 oss_url 的记录
+    with app.app_context():
+        uid = client.get("/api/v1/account/me", headers=auth(tok)).get_json()["data"]["id"]
+        brain_service._parse_and_persist(
+            uid, f_ok["id"], f_ok["title"], "image", ".png", "/uploads/brain/stale-old-url.png"
+        )
+    after_stale = client.get(f"/api/v1/brain/files/{f_ok['id']}", headers=auth(tok)).get_json()["data"]
+    assert after_stale["parse_status"] == "ok" and "狄利克雷充分条件" in after_stale["summary"]
 
 
 def test_brn04_rag_chat_citations_scope_no_hit_isolation_and_injection(app, client, monkeypatch):

@@ -460,9 +460,16 @@ def vision_extract(
     if user_id is not None:
         check_and_consume_quota(user_id, client_tz=client_tz, scope=QUOTA_SCOPE_OCR)
 
-    api_key = str(
-        current_app.config.get("VISION_API_KEY") or current_app.config.get("LLM_API_KEY") or ""
-    ).strip()
+    explicit_vision_key = str(current_app.config.get("VISION_API_KEY") or "").strip()
+    explicit_vision_model = (model or "").strip() or str(current_app.config.get("VISION_MODEL") or "").strip()
+    fallback_llm_key = str(current_app.config.get("LLM_API_KEY") or "").strip()
+
+    # 仅在显式配置了视觉密钥或视觉模型名时才发多模态请求，避免在仅配置纯文本 LLM_API_KEY（如 DeepSeek）时把图片发往纯文本接口报 400
+    if not explicit_vision_key and not explicit_vision_model:
+        api_key = ""
+    else:
+        api_key = explicit_vision_key or fallback_llm_key
+
     if not api_key:
         fallback = mock_reply() if callable(mock_reply) else mock_reply
         return (str(fallback).strip() if fallback else "") or DEFAULT_VISION_MOCK_REPLY
@@ -475,8 +482,7 @@ def vision_extract(
     safe_base = _validate_base_url(base_url)
 
     chosen_model = (
-        (model or "").strip()
-        or str(current_app.config.get("VISION_MODEL") or "").strip()
+        explicit_vision_model
         or str(current_app.config.get("LLM_MODEL") or "deepseek-chat").strip()
     )
     chosen_timeout = float(
