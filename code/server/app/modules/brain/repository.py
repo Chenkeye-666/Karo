@@ -204,6 +204,69 @@ def update_brain_note(user_id, note_id, payload):
     raise NotImplementedError("brain.update_brain_note 待实现（BRN-06）")
 
 
-def search_brain_chunks(user_id, query, scope):
-    """按 user_id + scope 查 brain_chunk Top-K；严禁跨用户。（BRN-04，后续版本）"""
-    raise NotImplementedError("brain.search_brain_chunks 待实现（BRN-04）")
+def list_rag_candidate_chunks(user_id, scope="all", limit=2000):
+    """按 user_id + scope 查询有效本人资料切片（严禁跨用户；文件仅取 parse_status='ok'）。（BRN-04）"""
+    file_titles: dict[int, str] = {}
+    note_titles: dict[int, str] = {}
+
+    if scope in ("all", "file"):
+        file_rows = db.session.execute(
+            db.select(BrainFile.id, BrainFile.title).where(
+                BrainFile.user_id == user_id,
+                BrainFile.parse_status == "ok",
+            )
+        ).all()
+        file_titles = {int(row[0]): row[1] for row in file_rows}
+
+    if scope in ("all", "note"):
+        note_rows = db.session.execute(
+            db.select(BrainNote.id, BrainNote.title).where(BrainNote.user_id == user_id)
+        ).all()
+        note_titles = {int(row[0]): row[1] for row in note_rows}
+
+    allowed_types = []
+    if file_titles:
+        allowed_types.append("file")
+    if note_titles:
+        allowed_types.append("note")
+    if not allowed_types:
+        return []
+
+    stmt = (
+        db.select(BrainChunk.source_type, BrainChunk.source_id, BrainChunk.seq, BrainChunk.content)
+        .where(
+            BrainChunk.user_id == user_id,
+            BrainChunk.source_type.in_(allowed_types),
+        )
+        .order_by(BrainChunk.id.desc())
+        .limit(limit)
+    )
+    rows = db.session.execute(stmt).all()
+
+    candidates = []
+    for source_type, source_id, seq, content in rows:
+        sid = int(source_id)
+        if source_type == "file":
+            title = file_titles.get(sid)
+        elif source_type == "note":
+            title = note_titles.get(sid)
+        else:
+            title = None
+        if title is None or not (content or "").strip():
+            continue
+        candidates.append(
+            {
+                "source_type": source_type,
+                "source_id": sid,
+                "title": title,
+                "seq": int(seq),
+                "content": content,
+            }
+        )
+    return candidates
+
+
+def search_brain_chunks(user_id, query, scope="all"):
+    """兼容旧签名入口：按 user_id + scope 检索本人资料切片。（BRN-04）"""
+    del query
+    return list_rag_candidate_chunks(user_id, scope=scope)

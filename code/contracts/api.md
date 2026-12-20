@@ -1,6 +1,6 @@
 # Karo API 契约（/api/v1 · 唯一真源 · 58 端点）
 
-> `account`（10 端点）、`timer`（9 端点）、`twin`（5 已实现，3 后续）、`brain`（7 已实现，5 后续）、`solve`（7 已实现，3 后续）与 `palace`（7 已实现，2 后续）共 45 个端点已实现，其余 13 个 V0.2 / 后续版本端点按契约返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（10 端点）、`timer`（9 端点）、`twin`（5 已实现，3 后续）、`brain`（8 已实现，4 后续）、`solve`（7 已实现，3 后续）与 `palace`（7 已实现，2 后续）共 46 个端点已实现，其余 12 个 V0.2 / 后续版本端点按契约返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login、wechat/login 外均需 `Authorization: Bearer`。
@@ -58,7 +58,7 @@
 - BRN-06 DELETE /brain/notes/{id} — 删除笔记（软删与宫殿解绑）（Sprint 后续 · V0.2 / 规格书 §4 BRN-06）
 - BRN-03 POST /brain/diaries — 写学习日记（Sprint W4 / 规格书 §4 BRN-03）
 - BRN-03 GET /brain/diaries — 日记时间线（Sprint W4 / 规格书 §4 BRN-03）
-- BRN-04 POST /brain/chat — 带引用的资料问答（Sprint 后续 · V0.2 / 规格书 §4 BRN-04）
+- BRN-04 POST /brain/chat — 带引用的资料问答（Sprint W6 / 规格书 §4 BRN-04）
 
 ## solve AI解题室（10 · C · W3-W4）
 - SLV-01 POST /solve/ocr — 拍照 OCR 识题（Sprint W3 / 规格书 §5 SLV-01）

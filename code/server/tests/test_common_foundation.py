@@ -520,7 +520,30 @@ def test_vision_extract_validation_mock_openai_and_zero_secret_leak(app, client,
         out2 = ai_client.vision_extract(jpeg_bytes, mime_type="image/jpeg", prompt="识别讲义")
         assert out2 == "分段1分段2"
 
-        # 5. 上游异常抛 AIClientError(502) 且日志绝不泄漏 api_key 或 base64 原文
+        # 5. 仅配纯文本 LLM_API_KEY（未配 VISION_API_KEY / VISION_MODEL）时安全降级 mock，绝不向纯文本模型发图报 400
+        monkeypatch.setitem(app.config, "VISION_API_KEY", "")
+        monkeypatch.setitem(app.config, "VISION_MODEL", "")
+        monkeypatch.setitem(app.config, "LLM_API_KEY", "sk-text-only-deepseek")
+        monkeypatch.setitem(app.config, "LLM_MODEL", "deepseek-flash")
+
+        def _must_not_call(*args, **kwargs):
+            raise AssertionError("text-only LLM config must not trigger vision HTTP call")
+
+        monkeypatch.setattr(ai_client.urllib.request, "urlopen", _must_not_call)
+        assert (
+            ai_client.vision_extract(png_bytes, mime_type="image/png", prompt="识图", mock_reply="text-only-safe-mock")
+            == "text-only-safe-mock"
+        )
+
+        # 显式指定 VISION_MODEL 时（同 Key 多模型中转站）可复用 LLM_API_KEY 发真实多模态请求
+        monkeypatch.setitem(app.config, "VISION_MODEL", "qwen-vl-max")
+        responses.append(json.dumps({"choices": [{"message": {"content": "同Key视觉成功"}}]}).encode("utf-8"))
+        monkeypatch.setattr(ai_client.urllib.request, "urlopen", _fake_urlopen)
+        assert ai_client.vision_extract(png_bytes, mime_type="image/png", prompt="识图") == "同Key视觉成功"
+        assert captured["auth"] == "Bearer sk-text-only-deepseek" and captured["body"]["model"] == "qwen-vl-max"
+
+        # 6. 上游异常抛 AIClientError(502) 且日志绝不泄漏 api_key 或 base64 原文
+        monkeypatch.setitem(app.config, "VISION_API_KEY", "sk-vision-super-secret")
         def _boom(req, timeout=None):
             raise urllib.error.URLError("secret-free network timeout")
 

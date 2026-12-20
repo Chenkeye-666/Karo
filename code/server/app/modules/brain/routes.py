@@ -1,12 +1,14 @@
-"""brain 路由层：已实现 W4 7 个端点（files/notes/diaries），其余 5 个 V0.2 端点保持 501 占位。"""
+"""brain 路由层：已实现 W4/W6 8 个端点（files/notes/diaries/chat），其余 4 个 V0.2 W7 端点保持 501 占位。"""
 
 from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
 from app.common.errors import get_json_object
 from app.common.response import failure, success
+from app.common.streaming import stream_ndjson
 from app.modules.brain import service
 from app.modules.brain.schemas import (
+    ChatSchema,
     DiaryCreateSchema,
     DiaryListSchema,
     FileListSchema,
@@ -97,4 +99,5 @@ def list_diaries():
 @bp.post("/chat")
 @auth_required
 def chat():
-    return _todo("POST /chat", "BRN-04", "B", "后续", "§4 BRN-04")
+    payload = ChatSchema().load(get_json_object())
+    return stream_ndjson(service.stream_chat_events(g.user_id, payload, g.client_tz))
