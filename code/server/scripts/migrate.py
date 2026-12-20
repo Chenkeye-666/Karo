@@ -197,9 +197,63 @@ def _unify_subject_tags(conn) -> int:
     return updated
 
 
+def _rebuild_sqlite_user_account_nullable_phone(conn) -> int:
+    """SQLite 不支持 MODIFY COLUMN：在 012 迁移前安全重建 user_account，令 phone 允许 NULL 且保留唯一约束与存量数据。"""
+    if conn.dialect.name != "sqlite":
+        return 0
+    inspector = inspect(conn)
+    if "user_account" not in set(inspector.get_table_names()):
+        return 0
+    rows = conn.execute(text("PRAGMA table_info(user_account)")).fetchall()
+    phone_col = next((r for r in rows if r[1] == "phone"), None)
+    if phone_col is None or int(phone_col[3]) == 0:
+        return 0
+
+    existing_cols = [r[1] for r in rows]
+    standard_cols = (
+        "id",
+        "phone",
+        "nickname",
+        "avatar_url",
+        "grade",
+        "major",
+        "goal",
+        "status",
+        "last_login_at",
+        "created_at",
+        "updated_at",
+    )
+    copy_cols = [c for c in standard_cols if c in existing_cols]
+    col_sql = ", ".join(copy_cols)
+
+    conn.exec_driver_sql("DROP TABLE IF EXISTS user_account__new")
+    conn.exec_driver_sql(
+        "CREATE TABLE user_account__new ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "phone VARCHAR(20) NULL, "
+        "nickname VARCHAR(20) NOT NULL DEFAULT '', "
+        "avatar_url VARCHAR(255) NOT NULL DEFAULT '', "
+        "grade VARCHAR(16) NOT NULL DEFAULT '', "
+        "major VARCHAR(32) NOT NULL DEFAULT '', "
+        "goal VARCHAR(128) NOT NULL DEFAULT '', "
+        "status VARCHAR(16) NOT NULL DEFAULT 'active', "
+        "last_login_at DATETIME NULL, "
+        "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        ")"
+    )
+    conn.exec_driver_sql(f"INSERT INTO user_account__new ({col_sql}) SELECT {col_sql} FROM user_account")
+    conn.exec_driver_sql("DROP TABLE user_account")
+    conn.exec_driver_sql("ALTER TABLE user_account__new RENAME TO user_account")
+    conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uk_user_phone ON user_account (phone)")
+    conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS idx_user_status ON user_account (status)")
+    return 1
+
+
 _PRE_MIGRATION_HOOKS = {
     "008_wrong_hash_uk": _backfill_wrong_question_hash,
     "010_unify_subject_tag": _unify_subject_tags,
+    "012_user_phone_nullable": _rebuild_sqlite_user_account_nullable_phone,
 }
 
 

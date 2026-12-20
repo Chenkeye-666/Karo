@@ -6,7 +6,7 @@ import pytest
 from app.common.auth import create_token
 from app.extensions import db
 from app.modules.account import repository, service
-from app.modules.account.models import UserAccount, UserDevice, UserProfile, utcnow_naive
+from app.modules.account.models import UserAccount, UserDevice, UserOAuth, UserProfile, utcnow_naive
 from conftest import TZ_HEADER, auth
 
 
@@ -432,3 +432,197 @@ def test_account_security_validation_and_portrait_pii_minimization(app, client):
         snap = service.get_portrait_snapshot(u["user"]["id"])
         assert "phone" not in snap["user"]
         assert service.ensure_active_user(u["user"]["id"]) == u["user"]["id"]
+
+
+def test_wechat_login_mock_first_repeat_multi_null_phone_and_downstream(app, client):
+    """ACC-02：个人主体微信登录建档/重登/多用户 NULL 手机号共存/下游全链路正常，且 get_user_by_phone(None) 不误命中。"""
+    r1 = client.post(
+        "/api/v1/account/wechat/login",
+        json={"code": "wx-code-alice", "device_id": "wx-dev-a", "platform": "ios"},
+        headers=TZ_HEADER,
+    )
+    assert r1.status_code == 200
+    d1 = r1.get_json()["data"]
+    assert d1["is_new"] is True
+    assert d1["user"]["phone"] == ""
+    assert d1["user"]["nickname"].startswith("微信同学")
+    assert d1["user"]["last_login_at"].endswith("Z")
+
+    decoded = jwt.decode(d1["access_token"], app.config["SECRET_KEY"], algorithms=["HS256"])
+    assert int(decoded["sub"]) == d1["user"]["id"]
+
+    # 同一 code（同一 openid）再次登录 → is_new=False 且不重复建档
+    r1_again = client.post(
+        "/api/v1/account/wechat/login",
+        json={"code": "wx-code-alice", "device_id": "wx-dev-a2", "platform": "android"},
+        headers=TZ_HEADER,
+    )
+    assert r1_again.status_code == 200
+    d1_again = r1_again.get_json()["data"]
+    assert d1_again["is_new"] is False and d1_again["user"]["id"] == d1["user"]["id"]
+
+    # 第二个微信用户同样无手机号（phone=NULL），不得撞 uk_user_phone 唯一约束
+    r2 = client.post(
+        "/api/v1/account/wechat/login",
+        json={"code": "wx-code-bob"},
+        headers=TZ_HEADER,
+    )
+    assert r2.status_code == 200
+    d2 = r2.get_json()["data"]
+    assert d2["is_new"] is True and d2["user"]["id"] != d1["user"]["id"] and d2["user"]["phone"] == ""
+
+    # 微信账号可正常使用下游资料/画像/设备/专注接口
+    h1 = auth(d1["access_token"])
+    assert client.get("/api/v1/account/me", headers=h1).status_code == 200
+    assert client.patch("/api/v1/account/me", json={"nickname": "小林同学"}, headers=h1).get_json()["data"]["nickname"] == "小林同学"
+    assert len(client.get("/api/v1/account/devices", headers=h1).get_json()["data"]["items"]) == 2
+    assert client.post("/api/v1/timer/sessions", json={"mode": "focus", "subject_tag": "数学"}, headers=h1).status_code == 201
+
+    with app.app_context():
+        assert db.session.query(UserOAuth).count() == 2
+        assert db.session.query(UserAccount).filter(UserAccount.phone.is_(None)).count() == 2
+        assert repository.get_user_by_phone(None) is None
+        assert repository.get_user_by_phone("") is None
+
+
+def test_wechat_login_real_jscode2session_unionid_and_upstream_errors(app, client, monkeypatch, caplog):
+    """配置 WX_APPID/WX_APPSECRET 时走真实 jscode2session；异常/错误码一律 502 WECHAT_AUTH_FAILED 且不落库、不泄密钥。"""
+    import http.client
+    import io
+    import json as json_mod
+    import urllib.error
+    import urllib.parse
+
+    secret_val = "super-secret-wx-key-999"
+    monkeypatch.setitem(app.config, "WX_APPID", "wx1234567890abcdef")
+    monkeypatch.setitem(app.config, "WX_APPSECRET", secret_val)
+    monkeypatch.setitem(app.config, "WX_API_BASE_URL", "https://api.weixin.qq.com")
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+
+    captured = {}
+
+    def _ok_urlopen(req, timeout=None):
+        captured["url"] = req.full_url
+        captured["timeout"] = timeout
+        return _FakeResp(json_mod.dumps({"openid": "oRealOpenId001", "session_key": "sk1"}).encode("utf-8"))
+
+    monkeypatch.setattr(service.urllib.request, "urlopen", _ok_urlopen)
+    r1 = client.post("/api/v1/account/wechat/login", json={"code": "real_code_1"}, headers=TZ_HEADER)
+    assert r1.status_code == 200
+    d1 = r1.get_json()["data"]
+    assert d1["is_new"] is True
+    parsed_q = urllib.parse.parse_qs(urllib.parse.urlparse(captured["url"]).query)
+    assert parsed_q == {
+        "appid": ["wx1234567890abcdef"],
+        "secret": [secret_val],
+        "js_code": ["real_code_1"],
+        "grant_type": ["authorization_code"],
+    }
+
+    # 再次登录携带 unionid 时自动补全更新
+    monkeypatch.setattr(
+        service.urllib.request,
+        "urlopen",
+        lambda req, timeout=None: _FakeResp(
+            json_mod.dumps({"errcode": 0, "openid": "oRealOpenId001", "unionid": "uRealUnion001"}).encode("utf-8")
+        ),
+    )
+    r2 = client.post("/api/v1/account/wechat/login", json={"code": "real_code_2"}, headers=TZ_HEADER)
+    assert r2.status_code == 200 and r2.get_json()["data"]["is_new"] is False
+    with app.app_context():
+        oa = db.session.query(UserOAuth).filter_by(openid="oRealOpenId001").one()
+        assert oa.unionid == "uRealUnion001"
+        user_cnt_before = db.session.query(UserAccount).count()
+
+    # 微信错误码 / 缺 openid / 非法 JSON / 网络异常均返 502 WECHAT_AUTH_FAILED、不落库、不泄 secret
+    failure_stubs = [
+        lambda req, timeout=None: _FakeResp(b'{"errcode":40029,"errmsg":"invalid code"}'),
+        lambda req, timeout=None: _FakeResp(b'{"errcode":true,"openid":"oBad"}'),
+        lambda req, timeout=None: _FakeResp(b'{"session_key":"no_openid"}'),
+        lambda req, timeout=None: _FakeResp(b'{"openid":12345}'),
+        lambda req, timeout=None: _FakeResp(b"not-json"),
+        lambda req, timeout=None: (_ for _ in ()).throw(urllib.error.URLError("dns error")),
+        lambda req, timeout=None: (_ for _ in ()).throw(http.client.IncompleteRead(b"cut")),
+    ]
+    caplog.clear()
+    for stub in failure_stubs:
+        monkeypatch.setattr(service.urllib.request, "urlopen", stub)
+        resp = client.post("/api/v1/account/wechat/login", json={"code": "bad_code"}, headers=TZ_HEADER)
+        assert resp.status_code == 502
+        assert resp.get_json()["error"]["code"] == "WECHAT_AUTH_FAILED"
+        assert secret_val not in resp.get_data(as_text=True)
+
+    assert secret_val not in caplog.text
+    with app.app_context():
+        assert db.session.query(UserAccount).count() == user_cnt_before
+
+
+def test_wechat_login_prod_forbids_mock_locked_401_422_and_concurrent_retry(app, client, monkeypatch):
+    """非开发环境缺密钥必须 502 严禁 mock；锁定账号 401；畸形入参 422；并发双击撞唯一键回滚无孤儿账号。"""
+    from sqlalchemy.exc import IntegrityError
+
+    # 1. 非法入参 422
+    for bad in ({}, {"code": "   "}):
+        r = client.post("/api/v1/account/wechat/login", json=bad, headers=TZ_HEADER)
+        assert r.status_code == 422 and r.get_json()["error"]["code"] == "VALIDATION_ERROR"
+    assert client.post("/api/v1/account/wechat/login", data="[]", content_type="application/json", headers=TZ_HEADER).status_code == 422
+
+    # 2. 生产/关闭 mock 且无密钥 → 502 WECHAT_AUTH_FAILED（绝不放行 mock）
+    monkeypatch.setitem(app.config, "WX_APPID", "")
+    monkeypatch.setitem(app.config, "WX_APPSECRET", "")
+    monkeypatch.setitem(app.config, "ALLOW_MOCK_WECHAT_LOGIN", False)
+    r_prod = client.post("/api/v1/account/wechat/login", json={"code": "prod-attempt"}, headers=TZ_HEADER)
+    assert r_prod.status_code == 502 and r_prod.get_json()["error"]["code"] == "WECHAT_AUTH_FAILED"
+
+    monkeypatch.setitem(app.config, "ALLOW_MOCK_WECHAT_LOGIN", True)
+    monkeypatch.setitem(app.config, "TESTING", False)
+    monkeypatch.setitem(app.config, "ENV", "production")
+    r_prod2 = client.post("/api/v1/account/wechat/login", json={"code": "prod-attempt-2"}, headers=TZ_HEADER)
+    assert r_prod2.status_code == 502 and r_prod2.get_json()["error"]["code"] == "WECHAT_AUTH_FAILED"
+
+    # 恢复测试态，验证锁定账号 401
+    monkeypatch.setitem(app.config, "TESTING", True)
+    ok = client.post("/api/v1/account/wechat/login", json={"code": "lock-me"}, headers=TZ_HEADER).get_json()["data"]
+    with app.app_context():
+        db.session.get(UserAccount, ok["user"]["id"]).status = "locked"
+        db.session.commit()
+    r_locked = client.post("/api/v1/account/wechat/login", json={"code": "lock-me"}, headers=TZ_HEADER)
+    assert r_locked.status_code == 401 and r_locked.get_json()["error"]["code"] == "UNAUTHORIZED"
+
+    # 3. 并发双击首次登录撞 IntegrityError：回滚未提交的孤儿 user_account 后重查已有绑定
+    winner = client.post("/api/v1/account/wechat/login", json={"code": "race-code"}, headers=TZ_HEADER).get_json()["data"]
+    with app.app_context():
+        before_users = db.session.query(UserAccount).count()
+
+    orig_get_oauth = repository.get_oauth
+    calls = {"n": 0}
+
+    def _stale_then_real_get_oauth(provider, openid):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return None  # 模拟并发前首次查询未看到胜出方提交
+        return orig_get_oauth(provider, openid)
+
+    orig_create = repository.create_oauth_user_with_profile
+
+    def _race_create(*args, **kwargs):
+        # 模拟先插入了一个未提交 user_account，再在 user_oauth 撞 uk_oauth_provider_openid
+        try:
+            return orig_create(*args, **kwargs)
+        except IntegrityError:
+            raise
+
+    monkeypatch.setattr(repository, "get_oauth", _stale_then_real_get_oauth)
+    monkeypatch.setattr(repository, "create_oauth_user_with_profile", _race_create)
+    r_race = client.post("/api/v1/account/wechat/login", json={"code": "race-code"}, headers=TZ_HEADER)
+    assert r_race.status_code == 200
+    d_race = r_race.get_json()["data"]
+    assert d_race["is_new"] is False and d_race["user"]["id"] == winner["user"]["id"]
+    with app.app_context():
+        assert db.session.query(UserAccount).count() == before_users

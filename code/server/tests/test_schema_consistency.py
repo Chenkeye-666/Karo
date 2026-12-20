@@ -1,4 +1,4 @@
-"""已落地表（account 3 表 + timer 2 表 + twin 2 表 + brain 4 表 + solve 2 表 + palace 3 表）的模型 DDL 与 schema.sql 一致性测试。
+"""已落地表（account 4 表 + timer 2 表 + twin 2 表 + brain 4 表 + solve 2 表 + palace 3 表，共 17 表）的模型 DDL 与 schema.sql 一致性测试。
 
 比对：列名集合、类型族（沿用 _norm）、可空性、索引（名称 + 列顺序）、唯一约束（名称 + 列顺序）。
 不比对：列默认值（server_default 与 Python default 并存，语义不同）、ENUM(...) 与 VARCHAR(16) 字面差异
@@ -13,7 +13,7 @@ from sqlalchemy import UniqueConstraint
 from sqlalchemy.dialects import mysql
 from sqlalchemy.schema import CreateTable
 
-from app.modules.account.models import UserAccount, UserDevice, UserProfile
+from app.modules.account.models import UserAccount, UserDevice, UserOAuth, UserProfile
 from app.modules.brain.models import BrainChunk, BrainDiary, BrainFile, BrainNote
 from app.modules.palace.models import PalaceItem, PalaceRoom, PalaceSkin
 from app.modules.solve.models import SolveSession, WrongQuestion
@@ -24,6 +24,7 @@ TESTED_MODELS = {
     "user_account": UserAccount,
     "user_profile": UserProfile,
     "user_device": UserDevice,
+    "user_oauth": UserOAuth,
     "twin_profile": TwinProfile,
     "twin_message": TwinMessage,
     "brain_file": BrainFile,
@@ -39,10 +40,10 @@ TESTED_MODELS = {
     "palace_skin": PalaceSkin,
 }
 
-# 基础设施表（不属于 16 张业务表）
+# 基础设施表（不属于 17 张业务表）
 INFRA_TABLES = {"schema_migration"}
 
-# 只有 schema.sql 没有 Model 的表（已清空：16 张业务表全部闭环；新增表不得静默 skip）
+# 只有 schema.sql 没有 Model 的表（已清空：17 张业务表全部闭环；新增表不得静默 skip）
 SKIPPED_TABLES = []
 
 LOOSE_STRING_TABLES = set()
@@ -209,6 +210,10 @@ def test_user_device_consistency():
     _assert_consistent("user_device", UserDevice)
 
 
+def test_user_oauth_consistency():
+    _assert_consistent("user_oauth", UserOAuth)
+
+
 def test_twin_profile_consistency():
     _assert_consistent("twin_profile", TwinProfile)
 
@@ -296,11 +301,11 @@ def test_cutoff_by_max_duration_present_both_sides():
 
 
 def test_all_schema_tables_accounted_for():
-    """schema.sql 中全部 16 张业务表必须全部登记在 TESTED_MODELS 或 SKIPPED_TABLES，不得静默遗漏。"""
+    """schema.sql 中全部 17 张业务表必须全部登记在 TESTED_MODELS 或 SKIPPED_TABLES，不得静默遗漏。"""
     text = SCHEMA_PATH.read_text(encoding="utf-8")
     all_tables = set(re.findall(r"CREATE TABLE IF NOT EXISTS\s+`?(\w+)`?", text, re.IGNORECASE))
     business_tables = all_tables - INFRA_TABLES
-    assert len(business_tables) == 16
+    assert len(business_tables) == 17
     assert set(TESTED_MODELS) | set(SKIPPED_TABLES) == business_tables
     assert not (set(TESTED_MODELS) & set(SKIPPED_TABLES))
 

@@ -4,7 +4,7 @@
 
 CREATE TABLE IF NOT EXISTS user_account (
   id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  phone         VARCHAR(20)  NOT NULL COMMENT '手机号（后续加密+盲索引）',
+  phone         VARCHAR(20)  NULL COMMENT '手机号（微信登录未绑定时可为 NULL）',
   nickname      VARCHAR(20)  NOT NULL DEFAULT '',
   avatar_url    VARCHAR(255) NOT NULL DEFAULT '',
   grade         VARCHAR(16)  NOT NULL DEFAULT '',
@@ -51,6 +51,20 @@ CREATE TABLE IF NOT EXISTS user_device (
   UNIQUE KEY uk_device_user (user_id, device_id),
   CONSTRAINT fk_device_user FOREIGN KEY (user_id) REFERENCES user_account (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='登录设备';
+
+CREATE TABLE IF NOT EXISTS user_oauth (
+  id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id    BIGINT UNSIGNED NOT NULL,
+  provider   VARCHAR(16) NOT NULL DEFAULT 'wechat' COMMENT 'wechat',
+  openid     VARCHAR(64) NOT NULL,
+  unionid    VARCHAR(64) NOT NULL DEFAULT '',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_oauth_provider_openid (provider, openid),
+  KEY idx_oauth_user (user_id),
+  CONSTRAINT fk_oauth_user FOREIGN KEY (user_id) REFERENCES user_account (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='第三方登录绑定';
 
 CREATE TABLE IF NOT EXISTS timer_session (
   id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -280,4 +294,6 @@ INSERT IGNORE INTO schema_migration (version, applied_at) VALUES
   ('007_wrong_subject_idx', CURRENT_TIMESTAMP(3)),
   ('008_wrong_hash_uk', CURRENT_TIMESTAMP(3)),
   ('009_timer_status_end_idx', CURRENT_TIMESTAMP(3)),
-  ('010_unify_subject_tag', CURRENT_TIMESTAMP(3));
+  ('010_unify_subject_tag', CURRENT_TIMESTAMP(3)),
+  ('011_user_oauth', CURRENT_TIMESTAMP(3)),
+  ('012_user_phone_nullable', CURRENT_TIMESTAMP(3));

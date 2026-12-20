@@ -54,9 +54,15 @@ def _sync_runtime_env(app, config_object):
         else:
             app.config["CREATE_ALL"] = str(app.config.get("ENV", "")).strip().lower() in DEV_ENVS
 
+    if config_object is Config or "WX_APPID" not in cls_dict:
+        app.config["WX_APPID"] = (os.getenv("WX_APPID") or "").strip()
+    if config_object is Config or "WX_APPSECRET" not in cls_dict:
+        app.config["WX_APPSECRET"] = (os.getenv("WX_APPSECRET") or "").strip()
+
     env_name = str(app.config.get("ENV", "")).strip().lower()
     if not app.config.get("TESTING", False) and env_name not in DEV_ENVS:
         app.config["ALLOW_DEV_OTP"] = False
+        app.config["ALLOW_MOCK_WECHAT_LOGIN"] = False
         secret = str(app.config.get("SECRET_KEY") or "").strip()
         if not secret or secret == DEV_SECRET_KEY:
             raise RuntimeError("非开发环境必须通过环境变量提供非默认 SECRET_KEY，禁止使用开发默认值")

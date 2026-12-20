@@ -4,7 +4,7 @@ import secrets
 import threading
 
 from app.extensions import db
-from app.modules.account.models import UserAccount, UserDevice, UserProfile
+from app.modules.account.models import UserAccount, UserDevice, UserOAuth, UserProfile
 
 # V0.1 暂不落库：进程内线程安全内存保存验证码与发送冷却（多 worker / 生产上线前替换为短信通道 + Redis）
 _OTP_LOCK = threading.Lock()
@@ -103,8 +103,46 @@ def delete_otp_code(phone):
 
 
 def get_user_by_phone(phone):
-    """查 user_account.phone（唯一索引）；登录入口，无需 user_id 过滤。（ACC-01）"""
+    """查 user_account.phone（唯一索引）；登录入口，无需 user_id 过滤；空值直接返回 None 防止误命中 NULL。（ACC-01）"""
+    if not phone:
+        return None
     return db.session.execute(db.select(UserAccount).where(UserAccount.phone == phone)).scalar_one_or_none()
+
+
+def get_oauth(provider, openid):
+    """按 (provider, openid) 查第三方绑定；登录入口，无需 user_id 过滤。（ACC-02）"""
+    if not provider or not openid:
+        return None
+    stmt = db.select(UserOAuth).where(UserOAuth.provider == provider, UserOAuth.openid == openid)
+    return db.session.execute(stmt).scalar_one_or_none()
+
+
+def create_oauth_user_with_profile(provider, openid, unionid, nickname, now):
+    """首次第三方登录自动建档：创建 user_account（phone=None）、初始 user_profile 与 user_oauth 绑定。（ACC-02）"""
+    user = UserAccount(phone=None, nickname=nickname, status="active", last_login_at=now)
+    db.session.add(user)
+    db.session.flush()
+    profile = UserProfile(
+        user_id=user.id,
+        personality=[],
+        habits=[],
+        aesthetic=[],
+        weakness=[],
+        emotion_tendency=[],
+        questionnaire_version="v0",
+    )
+    db.session.add(profile)
+    oauth = UserOAuth(
+        user_id=user.id,
+        provider=provider,
+        openid=openid,
+        unionid=unionid or "",
+        created_at=now,
+        updated_at=now,
+    )
+    db.session.add(oauth)
+    db.session.flush()
+    return user, oauth
 
 
 def create_user_with_profile(phone, nickname, now):

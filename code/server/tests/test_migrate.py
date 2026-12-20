@@ -15,8 +15,23 @@ def _db_url(tmp_path):
 
 
 def _create_old_schema(engine):
-    """构造未应用 001~010 迁移的初始旧库表结构。"""
+    """构造未应用 001~012 迁移的初始旧库表结构。"""
     with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE user_account ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "phone VARCHAR(20) NOT NULL UNIQUE, "
+            "nickname VARCHAR(20) NOT NULL DEFAULT '', "
+            "avatar_url VARCHAR(255) NOT NULL DEFAULT '', "
+            "grade VARCHAR(16) NOT NULL DEFAULT '', "
+            "major VARCHAR(32) NOT NULL DEFAULT '', "
+            "goal VARCHAR(128) NOT NULL DEFAULT '', "
+            "status VARCHAR(16) NOT NULL DEFAULT 'active', "
+            "last_login_at DATETIME NULL, "
+            "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+            ")"
+        )
         conn.exec_driver_sql(
             "CREATE TABLE timer_session ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
@@ -165,7 +180,7 @@ def test_mysql_and_sqlite_migration_pairs_and_schema_baseline_aligned():
     mysql_versions = [v for v, _ in _migration_files("mysql")]
     sqlite_versions = [v for v, _ in _migration_files("sqlite")]
     assert mysql_versions == sqlite_versions
-    assert len(mysql_versions) >= 10
+    assert len(mysql_versions) >= 12
 
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     for version in mysql_versions:
@@ -272,3 +287,56 @@ def test_migrate_010_unifies_legacy_subject_tags_across_four_tables(tmp_path):
     assert b_tags == ["数学", "未分类", "政治", "线代"]
     assert s_tags == ["数学", "未分类"]
     assert w_tags == ["未分类"]
+
+
+def test_migrate_011_012_user_oauth_and_nullable_phone_preserves_data_and_fks(tmp_path):
+    """011 + 012 建 user_oauth 且重建 SQLite user_account 令 phone 允许多个 NULL，同时保留存量数据、唯一索引与子表外键。"""
+    from sqlalchemy.exc import IntegrityError
+
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE user_profile ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL UNIQUE, "
+            "FOREIGN KEY (user_id) REFERENCES user_account (id)"
+            ")"
+        )
+        conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138000', '老同学')"))
+        conn.execute(text("INSERT INTO user_profile (user_id) VALUES (1)"))
+    engine.dispose()
+
+    run_migrations(db_url)
+    # 再次运行完全幂等
+    assert run_migrations(db_url)[0] == 0
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            # 1. 原数据保留完整
+            old = conn.execute(text("SELECT id, phone, nickname FROM user_account WHERE id = 1")).fetchone()
+            assert old == (1, "13800138000", "老同学")
+
+            # 2. 支持多个微信用户 phone=NULL 且可写入 user_oauth
+            conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES (NULL, '微信A'), (NULL, '微信B')"))
+            conn.execute(
+                text(
+                    "INSERT INTO user_oauth (user_id, provider, openid, unionid) "
+                    "VALUES (2, 'wechat', 'openid_a', ''), (3, 'wechat', 'openid_b', 'u_b')"
+                )
+            )
+            assert conn.execute(text("SELECT COUNT(*) FROM user_account WHERE phone IS NULL")).scalar() == 2
+            assert conn.execute(text("SELECT COUNT(*) FROM user_oauth")).scalar() == 2
+
+            # 3. 外键完整性检查零异常
+            conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+            assert conn.execute(text("PRAGMA foreign_key_check")).fetchall() == []
+
+        # 4. 非空手机号唯一约束依然生效
+        with pytest.raises(IntegrityError):
+            with engine.begin() as conn:
+                conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138000', '重复')"))
+    finally:
+        engine.dispose()
