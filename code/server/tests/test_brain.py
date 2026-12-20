@@ -1,4 +1,4 @@
-"""brain 模块全量测试：BRN-01/02/03/05、上传解析/去重/413、异步解析、笔记/日记、跨用户隔离与 palace 只读归属校验。"""
+"""brain 模块全量测试：BRN-01~06 上传解析/去重/413、异步解析、笔记列表/乐观锁编辑、软删与宫殿联动、日记、RAG 与隔离。"""
 
 import io
 import time
@@ -294,13 +294,293 @@ def test_cross_module_get_linkable_resource_for_palace(app, client):
         assert brain_service.get_linkable_resource(uid1, "wrong", fid) is None
 
 
-def test_future_brain_endpoints_stay_501(client):
-    """V0.2 W7 尚未实现的 4 个 brain 端点（GET /notes、PATCH/DELETE /notes/{id}、DELETE /files/{id}）保持 501。"""
-    tok = _login_user(client, "13610000013")["access_token"]
-    assert client.get("/api/v1/brain/notes", headers=auth(tok)).status_code == 501
-    assert client.delete("/api/v1/brain/files/1", headers=auth(tok)).status_code == 501
-    assert client.patch("/api/v1/brain/notes/1", json={"title": "改名"}, headers=auth(tok)).status_code == 501
-    assert client.delete("/api/v1/brain/notes/1", headers=auth(tok)).status_code == 501
+def test_brn02_list_notes_order_keyword_tag_escape_pagination_and_isolation(app, client):
+    """BRN-02 W7：笔记分页列表（updated_at DESC, id DESC）、摘要截断、keyword/LIKE 转义、tag 精确数组匹配与跨用户隔离。"""
+    from datetime import timedelta
+
+    from app.modules.account.models import UserAccount
+    from app.modules.brain.models import BrainNote
+
+    u1 = _login_user(client, "13610000013")
+    u2 = _login_user(client, "13610000019")
+    t1, t2 = u1["access_token"], u2["access_token"]
+
+    empty = client.get("/api/v1/brain/notes", headers=auth(t1))
+    assert empty.status_code == 200 and empty.get_json()["data"] == {"items": [], "total": 0, "page": 1}
+
+    n1 = client.post(
+        "/api/v1/brain/notes",
+        json={"title": "高数极限总结", "content_md": "ε-δ 定义与重要极限推导" * 20, "tags": ["数学", "微积分"]},
+        headers=auth(t1),
+    ).get_json()["data"]
+    n2 = client.post(
+        "/api/v1/brain/notes",
+        json={"title": "英语长难句", "content_md": "定语从句与倒装结构，含 50% 考点", "tags": ["英语", "c++", 'a"b', r"\alpha"]},
+        headers=auth(t1),
+    ).get_json()["data"]
+    n3 = client.post(
+        "/api/v1/brain/notes",
+        json={"title": "数论入门", "content_md": "欧拉定理与费马小定理", "tags": ["数学竞赛"]},
+        headers=auth(t1),
+    ).get_json()["data"]
+
+    # 显式拉开 updated_at，验证按 updated_at DESC, id DESC 排序
+    with app.app_context():
+        r1 = db.session.get(BrainNote, n1["id"])
+        r2 = db.session.get(BrainNote, n2["id"])
+        r3 = db.session.get(BrainNote, n3["id"])
+        base_ts = r1.updated_at
+        r1.updated_at = base_ts + timedelta(seconds=30)
+        r2.updated_at = base_ts + timedelta(seconds=20)
+        r3.updated_at = base_ts + timedelta(seconds=10)
+        db.session.commit()
+
+    page1 = client.get("/api/v1/brain/notes?page=1&page_size=2", headers=auth(t1)).get_json()["data"]
+    assert page1["total"] == 3 and page1["page"] == 1
+    assert [it["id"] for it in page1["items"]] == [n1["id"], n2["id"]]
+    # 返回项精确 6 键且超长正文被截断为 summary
+    assert set(page1["items"][0].keys()) == {"id", "title", "summary", "tags", "version", "updated_at"}
+    assert len(page1["items"][0]["summary"]) <= 200 and page1["items"][0]["summary"].endswith("…")
+
+    page2 = client.get("/api/v1/brain/notes?page=2&page_size=2", headers=auth(t1)).get_json()["data"]
+    assert page2["total"] == 3 and [it["id"] for it in page2["items"]] == [n3["id"]]
+    page3 = client.get("/api/v1/brain/notes?page=3&page_size=2", headers=auth(t1)).get_json()["data"]
+    assert page3["total"] == 3 and page3["items"] == []
+
+    # 关键词同时命中标题与正文，且 LIKE 通配符 % 正确转义
+    by_kw = client.get("/api/v1/brain/notes?keyword=欧拉定理", headers=auth(t1)).get_json()["data"]
+    assert by_kw["total"] == 1 and by_kw["items"][0]["id"] == n3["id"]
+    by_pct = client.get("/api/v1/brain/notes?keyword=50%25", headers=auth(t1)).get_json()["data"]
+    assert by_pct["total"] == 1 and by_pct["items"][0]["id"] == n2["id"]
+    by_wild = client.get("/api/v1/brain/notes?keyword=%25", headers=auth(t1)).get_json()["data"]
+    assert by_wild["total"] == 1 and by_wild["items"][0]["id"] == n2["id"]
+
+    # tag 精确数组匹配：不产生子串误命中（"数" 不命中 "数学"，"数学" 不命中 "数学竞赛"），支持特殊字符与引号
+    assert [it["id"] for it in client.get("/api/v1/brain/notes?tag=数学", headers=auth(t1)).get_json()["data"]["items"]] == [n1["id"]]
+    assert client.get("/api/v1/brain/notes?tag=数", headers=auth(t1)).get_json()["data"]["total"] == 0
+    assert [it["id"] for it in client.get("/api/v1/brain/notes?tag=c%2B%2B", headers=auth(t1)).get_json()["data"]["items"]] == [n2["id"]]
+    assert [it["id"] for it in client.get("/api/v1/brain/notes", query_string={"tag": 'a"b'}, headers=auth(t1)).get_json()["data"]["items"]] == [n2["id"]]
+    assert [it["id"] for it in client.get("/api/v1/brain/notes", query_string={"tag": r"\alpha"}, headers=auth(t1)).get_json()["data"]["items"]] == [n2["id"]]
+
+    # 跨用户隔离 + 锁定用户 401
+    assert client.get("/api/v1/brain/notes", headers=auth(t2)).get_json()["data"]["total"] == 0
+    with app.app_context():
+        db.session.get(UserAccount, u2["user"]["id"]).status = "locked"
+        db.session.commit()
+    assert client.get("/api/v1/brain/notes", headers=auth(t2)).status_code == 401
+
+
+def test_brn06_patch_note_optimistic_lock_wechat_override_and_rechunk(app, client):
+    """BRN-06 W7：编辑笔记校验、乐观锁 409、微信 PATCH 转发、无 version 覆盖、正文重切片与越权 404。"""
+    u1 = _login_user(client, "13610000020")
+    u2 = _login_user(client, "13610000021")
+    t1, t2 = u1["access_token"], u2["access_token"]
+
+    note = client.post(
+        "/api/v1/brain/notes",
+        json={"title": "初版笔记", "content_md": "旧内容：伯努利不等式基础推导", "tags": ["数学"]},
+        headers=auth(t1),
+    ).get_json()["data"]
+    nid = note["id"]
+    assert note["version"] == 1
+
+    # 1. 非法入参一律 422（含空更新、仅 version、纯空白、非法 tags、bool/0 version）
+    for bad in (
+        {},
+        {"version": 1},
+        {"title": "   "},
+        {"content_md": "  \n "},
+        {"title": None},
+        {"tags": [123]},
+        {"tags": [f"t{i}" for i in range(21)]},
+        {"title": "ok", "version": 0},
+        {"title": "ok", "version": True},
+    ):
+        r = client.patch(f"/api/v1/brain/notes/{nid}", json=bad, headers=auth(t1))
+        assert r.status_code == 422 and r.get_json()["error"]["code"] == "VALIDATION_ERROR", bad
+
+    # 2. 携带正确 version=1 更新正文和标签 → version 升至 2 且同步重切片
+    r_v2 = client.patch(
+        f"/api/v1/brain/notes/{nid}",
+        json={
+            "title": "  修订版笔记  ",
+            "content_md": "新内容：施托尔茨定理与数列极限求解技巧",
+            "tags": ["高数", "极限", "高数"],
+            "version": 1,
+        },
+        headers=auth(t1),
+    )
+    assert r_v2.status_code == 200
+    d_v2 = r_v2.get_json()["data"]
+    assert d_v2["title"] == "修订版笔记"
+    assert d_v2["tags"] == ["高数", "极限"]
+    assert d_v2["version"] == 2
+
+    # 旧切片被替换：RAG 查旧词零命中，查新词命中
+    old_chat = _parse_ndjson(
+        client.post("/api/v1/brain/chat", json={"question": "伯努利不等式", "scope": "note"}, headers=auth(t1))
+    )
+    assert old_chat[-1]["data"]["citations"] == []
+    new_chat = _parse_ndjson(
+        client.post("/api/v1/brain/chat", json={"question": "施托尔茨定理", "scope": "note"}, headers=auth(t1))
+    )
+    assert len(new_chat[-1]["data"]["citations"]) == 1 and new_chat[-1]["data"]["citations"][0]["source_id"] == nid
+
+    # 3. 携带过期 version=1 → 409 NOTE_VERSION_CONFLICT 且未篡改记录
+    r_conflict = client.patch(
+        f"/api/v1/brain/notes/{nid}",
+        json={"title": "过期覆盖", "version": 1},
+        headers=auth(t1),
+    )
+    assert r_conflict.status_code == 409 and r_conflict.get_json()["error"]["code"] == "NOTE_VERSION_CONFLICT"
+    assert client.get(f"/api/v1/brain/notes/{nid}", headers=auth(t1)).get_json()["data"]["title"] == "修订版笔记"
+
+    # 4. 微信 POST + X-HTTP-Method-Override: PATCH 清空 tags（不传 version 仍递增为 3，且保留既有切片）
+    r_v3 = client.post(
+        f"/api/v1/brain/notes/{nid}",
+        json={"tags": []},
+        headers={**auth(t1), "X-HTTP-Method-Override": "PATCH"},
+    )
+    assert r_v3.status_code == 200
+    d_v3 = r_v3.get_json()["data"]
+    assert d_v3["tags"] == [] and d_v3["version"] == 3
+    with app.app_context():
+        assert db.session.query(BrainChunk).filter_by(source_type="note", source_id=nid).count() == 1
+
+    # 5. 越权 / 不存在 / 超大 ID → 404
+    assert client.patch(f"/api/v1/brain/notes/{nid}", json={"title": "盗改"}, headers=auth(t2)).status_code == 404
+    assert client.patch("/api/v1/brain/notes/999999", json={"title": "无"}, headers=auth(t1)).status_code == 404
+    assert client.patch("/api/v1/brain/notes/99999999999999999999999", json={"title": "无"}, headers=auth(t1)).status_code == 404
+
+
+def test_brn06_delete_file_soft_delete_reupload_storage_rag_and_palace_hook(app, client, monkeypatch):
+    """BRN-06 W7：软删文件清切片与磁盘、改写 hash 支持重传、联动宫殿解绑钩子（失败完整回滚）、阻断过期异步写回。"""
+    from pathlib import Path
+
+    from app.modules.brain.models import BrainFile
+    from app.modules.palace import service as palace_service
+
+    u1 = _login_user(client, "13610000022")
+    u2 = _login_user(client, "13610000023")
+    t1, t2 = u1["access_token"], u2["access_token"]
+    uid1 = u1["user"]["id"]
+
+    payload_bytes = "拉普拉斯变换与卷积定理核心笔记。".encode("utf-8")
+    f1 = _upload(client, t1, "复变函数.txt", payload_bytes, subject_tag="数学").get_json()["data"]
+    fid1 = f1["id"]
+    stored_path = Path(app.config["UPLOAD_DIR"]) / f1["oss_url"].removeprefix("/uploads/")
+    assert stored_path.is_file()
+
+    # 1. 越权删除 / 超大 ID → 404 且原文件完好
+    assert client.delete(f"/api/v1/brain/files/{fid1}", headers=auth(t2)).status_code == 404
+    assert client.delete("/api/v1/brain/files/99999999999999999999999", headers=auth(t1)).status_code == 404
+    assert stored_path.is_file()
+
+    # 2. 若宫殿解绑钩子抛错，事务必须回滚且不误删磁盘文件
+    def _boom(*args, **kwargs):
+        raise RuntimeError("palace unlink error")
+
+    monkeypatch.setattr(palace_service, "unlink_by_resource", _boom, raising=False)
+    r_err = client.delete(f"/api/v1/brain/files/{fid1}", headers=auth(t1))
+    assert r_err.status_code == 500
+    assert stored_path.is_file()
+    assert client.get(f"/api/v1/brain/files/{fid1}", headers=auth(t1)).status_code == 200
+
+    # 3. 正常软删：调用宫殿解绑钩子、返回 200 {}、清切片、删磁盘文件、改写 hash
+    unlinked = []
+    monkeypatch.setattr(
+        palace_service,
+        "unlink_by_resource",
+        lambda uid, rtype, rid: unlinked.append((uid, rtype, rid)),
+        raising=False,
+    )
+    r_del = client.delete(f"/api/v1/brain/files/{fid1}", headers=auth(t1))
+    assert r_del.status_code == 200 and r_del.get_json()["data"] == {}
+    assert unlinked == [(uid1, "file", fid1)]
+    assert not stored_path.exists()
+
+    with app.app_context():
+        raw = db.session.get(BrainFile, fid1)
+        assert raw is not None and raw.deleted_at is not None
+        assert raw.oss_url == "" and raw.hash.startswith(f"deleted:{fid1}:") and len(raw.hash) <= 64
+        assert db.session.query(BrainChunk).filter_by(source_type="file", source_id=fid1).count() == 0
+        assert brain_service.get_linkable_resource(uid1, "file", fid1) is None
+
+    # 4. 软删后列表/详情/重复删除/RAG 均不可见，且过期异步解析回调无法复活或写入孤儿切片
+    assert client.get("/api/v1/brain/files", headers=auth(t1)).get_json()["data"]["total"] == 0
+    assert client.get(f"/api/v1/brain/files/{fid1}", headers=auth(t1)).status_code == 404
+    assert client.delete(f"/api/v1/brain/files/{fid1}", headers=auth(t1)).status_code == 404
+    rag_after = _parse_ndjson(
+        client.post("/api/v1/brain/chat", json={"question": "拉普拉斯变换", "scope": "file"}, headers=auth(t1))
+    )
+    assert rag_after[-1]["data"]["citations"] == []
+
+    with app.app_context():
+        brain_service._parse_and_persist(uid1, fid1, f1["title"], "txt", ".txt", f1["oss_url"])
+        assert db.session.query(BrainChunk).filter_by(source_type="file", source_id=fid1).count() == 0
+
+    # 5. 同内容文件反复重传再删除绝不撞 409 FILE_DUPLICATE 或 uk_file_user_hash
+    f2 = _upload(client, t1, "复变函数.txt", payload_bytes, subject_tag="数学")
+    assert f2.status_code == 201
+    fid2 = f2.get_json()["data"]["id"]
+    assert fid2 != fid1
+    assert client.delete(f"/api/v1/brain/files/{fid2}", headers=auth(t1)).status_code == 200
+    f3 = _upload(client, t1, "复变函数.txt", payload_bytes, subject_tag="数学")
+    assert f3.status_code == 201 and f3.get_json()["data"]["id"] != fid2
+
+    # 6. parse_status='failed' 的坏文件同样支持软删清理
+    bad_f = _upload(client, t1, "损坏文档.pdf", b"broken-pdf-body", subject_tag="数学").get_json()["data"]
+    assert bad_f["parse_status"] == "failed"
+    assert client.delete(f"/api/v1/brain/files/{bad_f['id']}", headers=auth(t1)).status_code == 200
+    assert client.get(f"/api/v1/brain/files/{bad_f['id']}", headers=auth(t1)).status_code == 404
+
+
+def test_brn06_delete_note_soft_delete_chunks_rag_palace_and_isolation(app, client, monkeypatch):
+    """BRN-06 W7：软删笔记返回 200 {}、清切片、退出列表/详情/编辑/RAG/宫殿关联、触发解绑钩子与跨用户隔离。"""
+    from app.modules.brain.models import BrainNote
+    from app.modules.palace import service as palace_service
+
+    u1 = _login_user(client, "13610000024")
+    u2 = _login_user(client, "13610000025")
+    t1, t2 = u1["access_token"], u2["access_token"]
+    uid1 = u1["user"]["id"]
+
+    note = client.post(
+        "/api/v1/brain/notes",
+        json={"title": "格林公式笔记", "content_md": "格林公式把平面闭曲线积分转化为二重积分。", "tags": ["数学"]},
+        headers=auth(t1),
+    ).get_json()["data"]
+    nid = note["id"]
+
+    # 越权删除 / 超大 ID → 404
+    assert client.delete(f"/api/v1/brain/notes/{nid}", headers=auth(t2)).status_code == 404
+    assert client.delete("/api/v1/brain/notes/99999999999999999999999", headers=auth(t1)).status_code == 404
+
+    unlinked = []
+    monkeypatch.setattr(
+        palace_service,
+        "unlink_by_resource",
+        lambda uid, rtype, rid: unlinked.append((uid, rtype, rid)),
+        raising=False,
+    )
+    r_del = client.delete(f"/api/v1/brain/notes/{nid}", headers=auth(t1))
+    assert r_del.status_code == 200 and r_del.get_json()["data"] == {}
+    assert unlinked == [(uid1, "note", nid)]
+
+    with app.app_context():
+        raw = db.session.get(BrainNote, nid)
+        assert raw is not None and raw.deleted_at is not None
+        assert db.session.query(BrainChunk).filter_by(source_type="note", source_id=nid).count() == 0
+        assert brain_service.get_linkable_resource(uid1, "note", nid) is None
+
+    assert client.get("/api/v1/brain/notes", headers=auth(t1)).get_json()["data"]["total"] == 0
+    assert client.get(f"/api/v1/brain/notes/{nid}", headers=auth(t1)).status_code == 404
+    assert client.patch(f"/api/v1/brain/notes/{nid}", json={"title": "已删改名"}, headers=auth(t1)).status_code == 404
+    assert client.delete(f"/api/v1/brain/notes/{nid}", headers=auth(t1)).status_code == 404
+    rag_after = _parse_ndjson(
+        client.post("/api/v1/brain/chat", json={"question": "格林公式", "scope": "note"}, headers=auth(t1))
+    )
+    assert rag_after[-1]["data"]["citations"] == []
 
 
 def test_brain_security_docx_bomb_filename_override_retry_and_like_escape(app, client, monkeypatch):

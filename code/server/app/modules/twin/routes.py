@@ -1,4 +1,4 @@
-"""twin 路由层：已实现 W3 5 个端点（config/profile/messages GET+POST/intimacy），其余 3 个后续端点保持 501。"""
+"""twin 路由层：已实现 6 个端点（config/profile/messages GET+POST/intimacy/mood），其余 2 个 V0.3 端点保持 501。"""
 
 from flask import Blueprint, g, request
 
@@ -66,10 +66,10 @@ def list_proactive():
 @auth_required
 def add_intimacy():
     payload = IntimacySchema().load(get_json_object())
-    return success(service.add_intimacy(g.user_id, payload))
+    return success(service.add_intimacy(g.user_id, payload, client_tz=g.client_tz))
 
 
 @bp.get("/mood")
 @auth_required
 def get_mood():
-    return _todo("GET /mood", "TWN-05", "B", "后续", "§3 TWN-05")
+    return success(service.get_mood(g.user_id, client_tz=g.client_tz))

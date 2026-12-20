@@ -1,10 +1,12 @@
 """twin 服务层：实现 TWN-01/02/03/05/07/08，其余标「后续」端点保持 NotImplementedError。"""
 
+from datetime import datetime, timedelta, timezone
 import re
 
 from sqlalchemy.exc import IntegrityError
 
 from app.common import ai_client
+from app.common.response import iso_utc
 from app.common.streaming import ndjson_delta, ndjson_done
 from app.extensions import db
 from app.modules.account import service as account_service
@@ -91,6 +93,27 @@ _EMOTION_GUIDANCE = {
     "calm": "用户当前情绪平稳：保持温和清晰、结构化且简洁的备考陪伴风格。",
 }
 
+_EMOTION_META = {
+    "crushed": {"label": "低落疲惫", "tone": "empathy", "reduce_push": True},
+    "anxious": {"label": "焦虑卡壳", "tone": "encourage", "reduce_push": False},
+    "happy": {"label": "积极开心", "tone": "celebrate", "reduce_push": False},
+    "calm": {"label": "平静平稳", "tone": "calm", "reduce_push": False},
+}
+
+
+def _local_today_bounds(client_tz=None) -> tuple[str, datetime, datetime]:
+    """按客户端时区返回 (YYYY-MM-DD, 当日零点 UTC naive, 次日零点 UTC naive)。"""
+    tz = client_tz or timezone.utc
+    today = datetime.now(tz).date()
+    tomorrow = today + timedelta(days=1)
+    start_utc = datetime(today.year, today.month, today.day, tzinfo=tz).astimezone(timezone.utc).replace(tzinfo=None)
+    end_utc = (
+        datetime(tomorrow.year, tomorrow.month, tomorrow.day, tzinfo=tz)
+        .astimezone(timezone.utc)
+        .replace(tzinfo=None)
+    )
+    return today.isoformat(), start_utc, end_utc
+
 
 def _clean_prompt_field(text: str, fallback: str, max_len: int = 80) -> str:
     cleaned = re.sub(r"[\r\n\t\x00-\x1f\x7f]+", " ", str(text or "")).strip()
@@ -141,7 +164,8 @@ def _serialize_profile(profile, portrait: dict) -> dict:
     intimacy = int(profile.intimacy) if profile is not None else 0
     level, level_title = compute_level(intimacy)
     derived = _derive_persona_from_portrait(portrait, avatar_id)
-    emotion = (profile.emotion if profile is not None else "calm") or "calm"
+    raw_emotion = (profile.emotion if profile is not None else "calm") or "calm"
+    emotion = raw_emotion if raw_emotion in _EMOTION_META else "calm"
 
     return {
         "avatar_id": avatar_id,
@@ -348,25 +372,60 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
     return _events()
 
 
-def add_intimacy(user_id: int, payload: dict) -> dict:
-    """TWN-07：亲密度事件上报（SQL 原子累加防并发丢失更新，达到阈值自动升级）。"""
+def _ensure_profile_row(user_id: int, portrait: dict):
+    """仅确保 twin_profile 行存在（已存在时零写库、不改 updated_at，避免幂等请求空写行锁）。"""
+    profile = repository.get_twin_profile(user_id)
+    if profile is not None:
+        return profile
+    derived = _derive_persona_from_portrait(portrait, DEFAULT_AVATAR_ID)
+    try:
+        with db.session.begin_nested():
+            return repository.create_twin_profile(
+                user_id,
+                avatar_id=DEFAULT_AVATAR_ID,
+                personality=derived["personality"],
+                catchphrases=derived["catchphrases"],
+                weakness=derived["weakness"],
+                emotion="calm",
+                intimacy=0,
+                mood_today="",
+            )
+    except IntegrityError:
+        profile = repository.get_twin_profile(user_id, for_update=True)
+        if profile is None:
+            db.session.rollback()
+            profile = repository.get_twin_profile(user_id)
+        if profile is None:
+            raise
+        return profile
+
+
+def add_intimacy(user_id: int, payload: dict, client_tz=None) -> dict:
+    """TWN-07：亲密度事件上报（SQL 原子累加防并发丢失更新；daily_login 按客户端自然日幂等且重复调用零写库）。"""
     portrait = account_service.get_portrait_snapshot(user_id)
     event_type = payload["event_type"]
-    delta = INTIMACY_EVENT_POINTS[event_type]
+    points = INTIMACY_EVENT_POINTS[event_type]
 
-    _get_or_create_profile(user_id, portrait)
-    db.session.flush()
-    repository.increment_intimacy(user_id, delta, now=utcnow_naive())
+    profile = _ensure_profile_row(user_id, portrait)
+    now = utcnow_naive()
+    if event_type == "daily_login":
+        local_date, _, _ = _local_today_bounds(client_tz)
+        claimed = repository.claim_daily_login_intimacy(user_id, local_date, points, now=now)
+        effective_delta = points if claimed else 0
+    else:
+        repository.increment_intimacy(user_id, points, now=now)
+        effective_delta = points
     db.session.commit()
 
+    db.session.expire(profile)
     profile = repository.get_twin_profile(user_id)
-    intimacy = int(profile.intimacy) if profile is not None else delta
+    intimacy = int(profile.intimacy) if profile is not None else effective_delta
     level, level_title = compute_level(intimacy)
     return {
         "intimacy": intimacy,
         "level": level,
         "level_title": level_title,
-        "delta": delta,
+        "delta": effective_delta,
     }
 
 
@@ -380,6 +439,24 @@ def list_proactive(user_id):
     raise NotImplementedError("twin.list_proactive 待实现（TWN-06）")
 
 
-def get_mood(user_id):
-    """TWN-05：当前情绪状态独立查询（后续版本）。"""
-    raise NotImplementedError("twin.get_mood 待实现（TWN-05）")
+def get_mood(user_id: int, client_tz=None) -> dict:
+    """TWN-05：返回当前情绪、自然日今日情绪与对应语气策略（未建档/低置信度按 calm）。"""
+    account_service.ensure_active_user(user_id)
+    profile = repository.get_twin_mood(user_id)
+    raw_emotion = (profile.emotion if profile is not None else "calm") or "calm"
+    emotion = raw_emotion if raw_emotion in _EMOTION_META else "calm"
+
+    _, start_utc, end_utc = _local_today_bounds(client_tz)
+    today_emotion = repository.get_latest_user_message_emotion_between(user_id, start_utc, end_utc)
+    mood_today = today_emotion if today_emotion in _EMOTION_META else ""
+
+    meta = _EMOTION_META[emotion]
+    return {
+        "emotion": emotion,
+        "label": meta["label"],
+        "mood_today": mood_today,
+        "tone": meta["tone"],
+        "tone_guidance": _EMOTION_GUIDANCE[emotion],
+        "reduce_push": meta["reduce_push"],
+        "updated_at": iso_utc(profile.updated_at) if profile is not None else None,
+    }

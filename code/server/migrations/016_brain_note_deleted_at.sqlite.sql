@@ -1,0 +1,1 @@
+ALTER TABLE brain_note ADD COLUMN deleted_at DATETIME NULL;
