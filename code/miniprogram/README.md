@@ -11,7 +11,7 @@
 | W4 智脑 | 资料上传（透传原名）、筛选、解析状态、切片、带标签笔记、按日期筛选日记 | 7 个通过 |
 | W4 宫殿 | 房间网格、摆放避让、移动改名、文件/笔记/错题三类绑定与复习计数 | 7 个通过 |
 
-> **V0.2 前端 W5 优先接入项（`main@57a06b5` 后端已就绪）**：`pages/login` 接入个人主体微信一键登录（`wx.login()` → `POST /api/v1/account/wechat/login`，保留手机验证码作开发/备用入口）；`timer`/`solve`/`brain` 科目标签统一收敛为 9 科标准字典（未分类/数学/英语/政治/专业课/物理/化学/编程/其他）；完整 V0.2 联调协议见 [api.md](../contracts/api.md) 与根目录 `开发排期表.xlsx`。
+> **V0.2 前端联调接入项（`main@f2d2d60`，后端 B 全部 V0.2 能力已合入并上线公网测试服，全站已达 51/58）**：`pages/login` 接入个人主体微信一键登录（`wx.login()` → `POST /api/v1/account/wechat/login`，保留手机验证码作开发/备用入口）；`timer`/`solve`/`brain` 科目标签统一收敛为 9 科标准字典（未分类/数学/英语/政治/专业课/物理/化学/编程/其他）；`pages/me` 可接 `DELETE /account/devices/{id}` 设备下线；`pages/brain` 可接 `POST /brain/chat` 带引用流式问答、`GET /brain/notes` 云端分页列表、`PATCH /brain/notes/{id}` 乐观锁编辑及 `DELETE /brain/files|notes/{id}` 删除；`pages/twin` 可接 `GET /twin/mood`；完整 V0.2 联调协议见 [api.md](../contracts/api.md) 与根目录 `开发排期表.xlsx`。
 
 ## 本地启动
 
