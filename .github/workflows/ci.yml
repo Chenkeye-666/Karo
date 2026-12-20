@@ -114,8 +114,8 @@ jobs:
             CREATE TABLE brain_file (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, title VARCHAR(128) NOT NULL, file_type VARCHAR(16) NOT NULL, subject_tag VARCHAR(32) NOT NULL DEFAULT '') ENGINE=InnoDB;
             CREATE TABLE solve_session (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, subject_tag VARCHAR(32) NOT NULL DEFAULT '', question_text TEXT NOT NULL, knowledge_tags JSON NULL, created_at DATETIME(3) NOT NULL) ENGINE=InnoDB;
             CREATE TABLE wrong_question (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, session_id BIGINT UNSIGNED NULL, question_text TEXT NOT NULL) ENGINE=InnoDB;
-            INSERT INTO timer_session (user_id, mode, subject_tag, status) VALUES (1, 'focus', '高数', 'completed'), (1, 'focus', '', 'completed');
-            INSERT INTO brain_file (user_id, title, file_type, subject_tag) VALUES (1, '旧高数讲义.txt', 'txt', '高数'), (1, '未分类讲义.txt', 'txt', '');
+            INSERT INTO timer_session (user_id, mode, subject_tag, status) VALUES (1, 'focus', '高数', 'completed'), (1, 'focus', ' 高数 ', 'completed'), (1, 'focus', '', 'completed'), (1, 'focus', ' 英语 ', 'completed');
+            INSERT INTO brain_file (user_id, title, file_type, subject_tag) VALUES (1, '旧高数讲义.txt', 'txt', ' 高数 '), (1, '未分类讲义.txt', 'txt', '');
             INSERT INTO solve_session (user_id, subject_tag, question_text, created_at) VALUES (1, '高数', '1+1=?', NOW(3)), (1, '', '2+2=?', NOW(3));
             INSERT INTO wrong_question (user_id, session_id, question_text) VALUES
               (1, NULL, '1 + 1 = ?'),
@@ -130,7 +130,7 @@ jobs:
           e = create_engine("mysql+pymysql://root:ci-local-only@127.0.0.1:3306/karo_mig_test?charset=utf8mb4")
           with e.connect() as conn:
               for tbl in ("timer_session", "brain_file", "solve_session", "wrong_question"):
-                  legacy = conn.execute(text(f"SELECT COUNT(*) FROM {tbl} WHERE subject_tag IN ('高数', '')")).scalar()
+                  legacy = conn.execute(text(f"SELECT COUNT(*) FROM {tbl} WHERE TRIM(subject_tag) IN ('高数', '') OR LENGTH(subject_tag) != LENGTH(TRIM(subject_tag))")).scalar()
                   assert legacy == 0, (tbl, legacy)
           e.dispose()
           PY

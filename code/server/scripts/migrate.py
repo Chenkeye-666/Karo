@@ -174,7 +174,7 @@ def _backfill_wrong_question_hash(conn) -> int:
 
 
 def _unify_subject_tags(conn) -> int:
-    """在 010_unify_subject_tag 迁移前，将存量 4 表的历史「高数」归并为「数学」、空白归并为「未分类」。"""
+    """在 010_unify_subject_tag 迁移前，将存量 4 表的历史「高数」归并为「数学」、空白归并为「未分类」，并修剪 9 科标准值首尾空格。"""
     inspector = inspect(conn)
     existing_tables = set(inspector.get_table_names())
     updated = 0
@@ -184,9 +184,16 @@ def _unify_subject_tags(conn) -> int:
         cols = {col["name"] for col in inspector.get_columns(table)}
         if "subject_tag" not in cols:
             continue
-        r1 = conn.execute(text(f"UPDATE {table} SET subject_tag = '数学' WHERE subject_tag = '高数'"))
+        r1 = conn.execute(text(f"UPDATE {table} SET subject_tag = '数学' WHERE TRIM(subject_tag) = '高数'"))
         r2 = conn.execute(text(f"UPDATE {table} SET subject_tag = '未分类' WHERE TRIM(subject_tag) = ''"))
-        updated += (r1.rowcount or 0) + (r2.rowcount or 0)
+        r3 = conn.execute(
+            text(
+                f"UPDATE {table} SET subject_tag = TRIM(subject_tag) "
+                "WHERE LENGTH(subject_tag) != LENGTH(TRIM(subject_tag)) "
+                "AND TRIM(subject_tag) IN ('未分类', '数学', '英语', '政治', '专业课', '物理', '化学', '编程', '其他')"
+            )
+        )
+        updated += (r1.rowcount or 0) + (r2.rowcount or 0) + (r3.rowcount or 0)
     return updated
 
 

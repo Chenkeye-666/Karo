@@ -98,12 +98,19 @@ def test_upload_txt_docx_pdf_image_parse_dedupe_and_failed_retry(client):
     r_png = _upload(client, t1, "公式图.png", png_bytes, subject_tag="编程")
     assert r_png.status_code == 201 and r_png.get_json()["data"]["parse_status"] == "ok"
 
-    # 4. 损坏 PDF → parse_status='failed'，同 hash 再次上传可触发重试而非 409
+    # 4. 损坏 PDF → parse_status='failed'，同 hash 重试不传 subject_tag 必须保留原科目，显式传参才更新
     bad_pdf = b"not-a-valid-pdf-header"
-    r_fail = _upload(client, t1, "坏文件.pdf", bad_pdf)
+    r_fail = _upload(client, t1, "坏文件.pdf", bad_pdf, subject_tag="英语")
     assert r_fail.status_code == 201 and r_fail.get_json()["data"]["parse_status"] == "failed"
-    r_retry = _upload(client, t1, "坏文件.pdf", bad_pdf)
-    assert r_retry.status_code == 201 and r_retry.get_json()["data"]["id"] == r_fail.get_json()["data"]["id"]
+    assert r_fail.get_json()["data"]["subject_tag"] == "英语"
+    r_retry_keep = _upload(client, t1, "坏文件.pdf", bad_pdf)
+    assert r_retry_keep.status_code == 201
+    assert r_retry_keep.get_json()["data"]["id"] == r_fail.get_json()["data"]["id"]
+    assert r_retry_keep.get_json()["data"]["subject_tag"] == "英语"
+    r_retry_update = _upload(client, t1, "坏文件.pdf", bad_pdf, subject_tag="高数")
+    assert r_retry_update.status_code == 201
+    assert r_retry_update.get_json()["data"]["id"] == r_fail.get_json()["data"]["id"]
+    assert r_retry_update.get_json()["data"]["subject_tag"] == "数学"
 
 
 def test_upload_validation_and_413_too_large(app, client, monkeypatch):

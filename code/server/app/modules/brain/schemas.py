@@ -3,6 +3,7 @@
 from marshmallow import EXCLUDE, Schema, ValidationError, fields, pre_load, validate, validates_schema
 
 MAX_PAGE = 10_000
+MAX_INT32 = 2_147_483_647
 
 
 class BaseSchema(Schema):
@@ -127,7 +128,7 @@ class NoteUpdateSchema(BaseSchema):
     title = fields.String(validate=validate.Length(min=1, max=128))
     content_md = fields.String(validate=validate.Length(min=1, max=20000))
     tags = fields.List(fields.String())
-    version = fields.Integer(validate=validate.Range(min=1))
+    version = fields.Integer(validate=validate.Range(min=1, max=MAX_INT32))
 
 
 class DiaryCreateSchema(BaseSchema):

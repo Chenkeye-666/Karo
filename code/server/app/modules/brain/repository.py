@@ -2,6 +2,7 @@
 
 from sqlalchemy import and_, func, or_
 
+from app.common.subjects import DEFAULT_SUBJECT_TAG
 from app.extensions import db
 from app.modules.brain.models import BrainChunk, BrainDiary, BrainFile, BrainNote, utcnow_naive
 
@@ -24,7 +25,7 @@ def get_file_by_id(user_id, file_id):
     ).scalar_one_or_none()
 
 
-def create_brain_file(user_id, *, title, file_type, oss_url, file_hash, subject_tag="", now=None):
+def create_brain_file(user_id, *, title, file_type, oss_url, file_hash, subject_tag=DEFAULT_SUBJECT_TAG, now=None):
     """创建 brain_file（初始 parse_status='parsing'）并 flush（不 commit）。（BRN-01）"""
     ts = now or utcnow_naive()
     rec = BrainFile(
@@ -33,7 +34,7 @@ def create_brain_file(user_id, *, title, file_type, oss_url, file_hash, subject_
         file_type=file_type,
         oss_url=oss_url,
         hash=file_hash,
-        subject_tag=subject_tag or "",
+        subject_tag=subject_tag or DEFAULT_SUBJECT_TAG,
         parse_status="parsing",
         summary="",
         created_at=ts,

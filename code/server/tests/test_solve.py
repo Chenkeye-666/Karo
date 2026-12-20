@@ -349,6 +349,16 @@ def test_solve_unifies_subject_tag_on_write_and_filter(client, token, app, seede
     d2 = client.get(f"/api/v1/solve/sessions/{sid2}", headers=auth(token)).get_json()["data"]
     assert d2["subject_tag"] == "未分类"
 
+    # subject_tag 显式传 null 静默降级为「未分类」，不报 422（与 timer / brain 口径一致）
+    r3 = client.post(
+        "/api/v1/solve/sessions",
+        json={"source": "manual", "question_text": "null 学科题", "subject_tag": None},
+        headers=auth(token),
+    )
+    assert r3.status_code == 200
+    sid3 = [json.loads(x) for x in r3.get_data(as_text=True).splitlines() if x.strip()][-1]["data"]["session_id"]
+    assert client.get(f"/api/v1/solve/sessions/{sid3}", headers=auth(token)).get_json()["data"]["subject_tag"] == "未分类"
+
     w1 = client.post("/api/v1/solve/wrongs", json={"session_id": sid1}, headers=auth(token))
     w2 = client.post("/api/v1/solve/wrongs", json={"session_id": sid2}, headers=auth(token))
     assert w1.status_code == 201 and w1.get_json()["data"]["wrong"]["subject_tag"] == "数学"

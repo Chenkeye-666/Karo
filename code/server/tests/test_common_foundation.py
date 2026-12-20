@@ -358,3 +358,21 @@ def test_unified_subject_dictionary_write_and_filter_boundaries():
         assert normalize_subject_filter(raw) is None
     assert normalize_subject_filter("火星文") == "火星文"
     assert normalize_subject_filter("  线性代数 ") == "线性代数"
+
+
+def test_v02_predeclared_schemas_boundaries():
+    """V0.2 预声明 Schema 边界：WechatLoginSchema 空白清洗、NoteUpdateSchema.version INT32 上界。"""
+    from marshmallow import ValidationError
+
+    from app.modules.account.schemas import WechatLoginSchema
+    from app.modules.brain.schemas import MAX_INT32, NoteUpdateSchema
+
+    with pytest.raises(ValidationError):
+        WechatLoginSchema().load({"code": "   "})
+
+    loaded = WechatLoginSchema().load({"code": "  wx_code_1 ", "phone_code": "  ", "device_id": "", "platform": " ios "})
+    assert loaded == {"code": "wx_code_1", "phone_code": None, "device_id": None, "platform": "ios"}
+
+    assert NoteUpdateSchema().load({"version": MAX_INT32})["version"] == MAX_INT32
+    with pytest.raises(ValidationError):
+        NoteUpdateSchema().load({"version": MAX_INT32 + 1})

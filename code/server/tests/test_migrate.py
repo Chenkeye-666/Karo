@@ -223,7 +223,7 @@ def test_migrate_non_empty_legacy_wrong_question_backfills_hashes_and_handles_du
 
 
 def test_migrate_010_unifies_legacy_subject_tags_across_four_tables(tmp_path):
-    """010_unify_subject_tag 将 4 表存量「高数」归并为「数学」、空白归并为「未分类」，保留其他合法科目。"""
+    """010_unify_subject_tag 将 4 表存量「高数」（含首尾空白）归并为「数学」、空白归并为「未分类」，修剪标准科空白且不破坏未知旧值。"""
     db_url = _db_url(tmp_path)
     engine = create_engine(db_url)
     _create_old_schema(engine)
@@ -231,13 +231,15 @@ def test_migrate_010_unifies_legacy_subject_tags_across_four_tables(tmp_path):
         conn.execute(
             text(
                 "INSERT INTO timer_session (user_id, mode, subject_tag, status) VALUES "
-                "(1, 'focus', '高数', 'completed'), (1, 'focus', '', 'completed'), (1, 'focus', '英语', 'completed')"
+                "(1, 'focus', '高数', 'completed'), (1, 'focus', ' 高数 ', 'completed'), "
+                "(1, 'focus', '', 'completed'), (1, 'focus', ' 英语 ', 'completed')"
             )
         )
         conn.execute(
             text(
                 "INSERT INTO brain_file (user_id, title, file_type, subject_tag) VALUES "
-                "(1, 'a.txt', 'txt', '高数'), (1, 'b.txt', 'txt', '   '), (1, 'c.txt', 'txt', '政治')"
+                "(1, 'a.txt', 'txt', ' 高数 '), (1, 'b.txt', 'txt', '   '), "
+                "(1, 'c.txt', 'txt', '政治 '), (1, 'd.txt', 'txt', '线代')"
             )
         )
         conn.execute(
@@ -266,7 +268,7 @@ def test_migrate_010_unifies_legacy_subject_tags_across_four_tables(tmp_path):
     finally:
         engine.dispose()
 
-    assert t_tags == ["数学", "未分类", "英语"]
-    assert b_tags == ["数学", "未分类", "政治"]
+    assert t_tags == ["数学", "数学", "未分类", "英语"]
+    assert b_tags == ["数学", "未分类", "政治", "线代"]
     assert s_tags == ["数学", "未分类"]
     assert w_tags == ["未分类"]

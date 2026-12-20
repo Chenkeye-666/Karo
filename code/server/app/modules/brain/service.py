@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.common import storage
 from app.common.errors import ApiError
-from app.common.subjects import normalize_subject_filter, normalize_subject_tag
+from app.common.subjects import DEFAULT_SUBJECT_TAG, normalize_subject_filter, normalize_subject_tag
 from app.extensions import db
 from app.modules.account import service as account_service
 from app.modules.brain import repository
@@ -302,7 +302,8 @@ def upload_file(user_id: int, file_storage, payload: dict) -> dict:
 
     file_hash = hashlib.sha256(raw_bytes).hexdigest()
     title = _normalize_title(filename)
-    subject_tag = normalize_subject_tag(payload.get("subject_tag"))
+    raw_subject = (payload.get("subject_tag") or "").strip()
+    subject_tag = normalize_subject_tag(raw_subject)
     now = utcnow_naive()
     stale_seconds = int(current_app.config.get("BRAIN_STALE_PARSING_SECONDS", 300))
     stale_before = now - timedelta(seconds=stale_seconds)
@@ -317,6 +318,12 @@ def upload_file(user_id: int, file_storage, payload: dict) -> dict:
 
         oss_url = storage.save_bytes(user_id, filename, raw_bytes, namespace="brain")
         old_url = existing.oss_url
+        if raw_subject:
+            retry_subject = subject_tag
+        elif not (existing.subject_tag or "").strip():
+            retry_subject = DEFAULT_SUBJECT_TAG
+        else:
+            retry_subject = None
         try:
             claimed = repository.claim_file_for_retry(
                 user_id,
@@ -324,7 +331,7 @@ def upload_file(user_id: int, file_storage, payload: dict) -> dict:
                 title=title,
                 file_type=file_type,
                 oss_url=oss_url,
-                subject_tag=subject_tag,
+                subject_tag=retry_subject,
                 stale_before=stale_before,
                 now=now,
             )
