@@ -15,7 +15,7 @@ def _db_url(tmp_path):
 
 
 def _create_old_schema(engine):
-    """构造未应用 001~014 迁移的初始旧库表结构。"""
+    """构造未应用 001~018 迁移的初始旧库表结构。"""
     with engine.begin() as conn:
         conn.exec_driver_sql(
             "CREATE TABLE user_account ("
@@ -54,6 +54,16 @@ def _create_old_schema(engine):
             ")"
         )
         conn.exec_driver_sql(
+            "CREATE TABLE twin_profile ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL UNIQUE, "
+            "avatar_id VARCHAR(32) NOT NULL DEFAULT 'a1', "
+            "emotion VARCHAR(16) NOT NULL DEFAULT 'calm', "
+            "intimacy INTEGER NOT NULL DEFAULT 0, "
+            "mood_today VARCHAR(16) NOT NULL DEFAULT ''"
+            ")"
+        )
+        conn.exec_driver_sql(
             "CREATE TABLE twin_message ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "user_id INTEGER NOT NULL, "
@@ -69,6 +79,17 @@ def _create_old_schema(engine):
             "title VARCHAR(128) NOT NULL, "
             "file_type VARCHAR(16) NOT NULL, "
             "subject_tag VARCHAR(32) NOT NULL DEFAULT ''"
+            ")"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE brain_note ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL, "
+            "title VARCHAR(128) NOT NULL, "
+            "content_md TEXT NOT NULL, "
+            "version INTEGER NOT NULL DEFAULT 1, "
+            "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
             ")"
         )
         conn.exec_driver_sql(
@@ -191,7 +212,7 @@ def test_mysql_and_sqlite_migration_pairs_and_schema_baseline_aligned():
     mysql_versions = [v for v, _ in _migration_files("mysql")]
     sqlite_versions = [v for v, _ in _migration_files("sqlite")]
     assert mysql_versions == sqlite_versions
-    assert len(mysql_versions) >= 14
+    assert len(mysql_versions) >= 18
 
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     for version in mysql_versions:
@@ -390,5 +411,35 @@ def test_migrate_013_014_ai_daily_quota_and_device_token_version(tmp_path):
                         "VALUES (1, '2026-12-20', 'llm', 3)"
                     )
                 )
+    finally:
+        engine.dispose()
+
+
+def test_migrate_015_018_brain_soft_delete_and_twin_daily_login(tmp_path):
+    """015~018 为 brain_file/brain_note 补 deleted_at 与 updated_at 索引，为 twin_profile 补 last_daily_login_date。"""
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138222', 'W7老用户')"))
+        conn.execute(text("INSERT INTO brain_file (user_id, title, file_type, subject_tag) VALUES (1, '旧讲义.txt', 'txt', '数学')"))
+        conn.execute(text("INSERT INTO brain_note (user_id, title, content_md) VALUES (1, '旧笔记', '# 正文')"))
+        conn.execute(text("INSERT INTO twin_profile (user_id, avatar_id, emotion, intimacy) VALUES (1, 'a2', 'calm', 6)"))
+    engine.dispose()
+
+    run_migrations(db_url)
+    assert run_migrations(db_url)[0] == 0
+
+    assert "deleted_at" in _columns(db_url, "brain_file")
+    assert "deleted_at" in _columns(db_url, "brain_note")
+    assert "idx_note_user_updated" in _indexes(db_url, "brain_note")
+    assert "last_daily_login_date" in _columns(db_url, "twin_profile")
+
+    engine = create_engine(db_url)
+    try:
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT deleted_at FROM brain_file WHERE id = 1")).scalar() is None
+            assert conn.execute(text("SELECT deleted_at FROM brain_note WHERE id = 1")).scalar() is None
+            assert conn.execute(text("SELECT last_daily_login_date FROM twin_profile WHERE user_id = 1")).scalar() == ""
     finally:
         engine.dispose()

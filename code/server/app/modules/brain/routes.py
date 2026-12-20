@@ -1,10 +1,10 @@
-"""brain 路由层：已实现 W4/W6 8 个端点（files/notes/diaries/chat），其余 4 个 V0.2 W7 端点保持 501 占位。"""
+"""brain 路由层：全部 12 个端点已落地（files / notes / diaries / chat）。"""
 
 from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
 from app.common.errors import get_json_object
-from app.common.response import failure, success
+from app.common.response import success
 from app.common.streaming import stream_ndjson
 from app.modules.brain import service
 from app.modules.brain.schemas import (
@@ -14,14 +14,11 @@ from app.modules.brain.schemas import (
     FileListSchema,
     FileUploadSchema,
     NoteCreateSchema,
+    NoteListSchema,
+    NoteUpdateSchema,
 )
 
 bp = Blueprint("brain", __name__, url_prefix="/api/v1/brain")
-
-
-def _todo(path, func, owner, sprint, spec):
-    message = f"brain {path}：负责人 {owner} / Sprint {sprint} / 功能 {func} / 规格书 {spec}"
-    return failure("NOT_IMPLEMENTED", message, 501)
 
 
 @bp.post("/files")
@@ -48,7 +45,7 @@ def get_file(file_id):
 @bp.delete("/files/<int:file_id>")
 @auth_required
 def delete_file(file_id):
-    return _todo("DELETE /files/{id}", "BRN-06", "B", "后续", "§4 BRN-06")
+    return success(service.delete_file(g.user_id, file_id))
 
 
 @bp.post("/notes")
@@ -61,7 +58,8 @@ def create_note():
 @bp.get("/notes")
 @auth_required
 def list_notes():
-    return _todo("GET /notes", "BRN-02", "B", "后续", "§4 BRN-02")
+    params = NoteListSchema().load(request.args)
+    return success(service.list_notes(g.user_id, params))
 
 
 @bp.get("/notes/<int:note_id>")
@@ -73,13 +71,14 @@ def get_note(note_id):
 @bp.patch("/notes/<int:note_id>")
 @auth_required
 def update_note(note_id):
-    return _todo("PATCH /notes/{id}", "BRN-06", "B", "后续", "§4 BRN-06")
+    payload = NoteUpdateSchema().load(get_json_object())
+    return success(service.update_note(g.user_id, note_id, payload))
 
 
 @bp.delete("/notes/<int:note_id>")
 @auth_required
 def delete_note(note_id):
-    return _todo("DELETE /notes/{id}", "BRN-06", "B", "后续", "§4 BRN-06")
+    return success(service.delete_note(g.user_id, note_id))
 
 
 @bp.post("/diaries")

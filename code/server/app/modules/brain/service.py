@@ -1,4 +1,4 @@
-"""brain 服务层：实现 W4/W6 8 个端点（BRN-01/02/03/04/05）及供 palace PLS-03/04 调用的只读归属校验。"""
+"""brain 服务层：实现全部 12 个端点（BRN-01~06）及供 palace PLS-03/04 调用的只读归属校验。"""
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -627,9 +627,144 @@ def get_linkable_resource(user_id: int, resource_type: str, resource_id: int) ->
     return None
 
 
-def update_note(user_id, note_id, payload):
-    """BRN-06：编辑笔记 / 自动草稿（后续版本）。"""
-    raise NotImplementedError("brain.update_note 待实现（BRN-06）")
+def _unlink_palace_resource(user_id: int, resource_type: str, resource_id: int) -> None:
+    """跨模块联动解绑记忆宫殿关联物品（延迟导入避免与 palace/service.py 循环依赖）。"""
+    from app.modules.palace import service as palace_service
+
+    unlink_fn = getattr(palace_service, "unlink_by_resource", None)
+    if callable(unlink_fn):
+        unlink_fn(user_id, resource_type, resource_id)
+
+
+def delete_file(user_id: int, file_id: int) -> dict:
+    """BRN-06：软删本人文件、物理清理切片、改写 hash 防重传 409、联动解绑宫殿物品并在提交后清理存储对象。"""
+    account_service.ensure_active_user(user_id)
+    if file_id < 1 or file_id > MAX_INT64:
+        raise ApiError("NOT_FOUND", "文件不存在或不属于当前用户", 404)
+
+    rec = repository.get_file_by_id(user_id, file_id)
+    if rec is None:
+        raise ApiError("NOT_FOUND", "文件不存在或不属于当前用户", 404)
+
+    old_oss_url = rec.oss_url
+    deleted_hash = f"deleted:{rec.id}:{(rec.hash or '')[:32]}"[:64]
+    now = utcnow_naive()
+    try:
+        deleted = repository.soft_delete_brain_file(user_id, file_id, deleted_hash=deleted_hash, now=now)
+        if not deleted:
+            db.session.rollback()
+            raise ApiError("NOT_FOUND", "文件不存在或不属于当前用户", 404)
+        repository.delete_chunks(user_id, "file", file_id)
+        db.session.flush()
+        _unlink_palace_resource(user_id, "file", file_id)
+        db.session.commit()
+    except ApiError:
+        raise
+    except Exception:
+        db.session.rollback()
+        raise
+
+    if old_oss_url:
+        try:
+            storage.delete_stored_file(old_oss_url)
+        except Exception:
+            logger.warning("brain delete stored file failed: user_id=%s file_id=%s", user_id, file_id, exc_info=True)
+    return {}
+
+
+def list_notes(user_id: int, params: dict) -> dict:
+    """BRN-02：按关键词 / 标签筛选分页返回本人未删笔记列表（updated_at DESC, id DESC）。"""
+    account_service.ensure_active_user(user_id)
+    items, total = repository.list_brain_notes(
+        user_id,
+        keyword=params.get("keyword"),
+        tag=params.get("tag"),
+        page=params["page"],
+        page_size=params["page_size"],
+    )
+    return {
+        "items": [note.to_list_dict(_make_summary(note.content_md, note.title)) for note in items],
+        "total": total,
+        "page": params["page"],
+    }
+
+
+def update_note(user_id: int, note_id: int, payload: dict) -> dict:
+    """BRN-06：编辑 Markdown 笔记（支持 version 乐观锁冲突 409、正文变更同步重切片）。"""
+    account_service.ensure_active_user(user_id)
+    if note_id < 1 or note_id > MAX_INT64:
+        raise ApiError("NOT_FOUND", "笔记不存在或不属于当前用户", 404)
+
+    note = repository.get_note_by_id(user_id, note_id)
+    if note is None:
+        raise ApiError("NOT_FOUND", "笔记不存在或不属于当前用户", 404)
+
+    expected_version = payload.get("version")
+    if expected_version is not None and int(note.version) != int(expected_version):
+        raise ApiError("NOTE_VERSION_CONFLICT", "笔记已在其他位置更新，请刷新后重试", 409)
+
+    update_fields = {k: payload[k] for k in ("title", "content_md", "tags") if k in payload}
+    now = utcnow_naive()
+    try:
+        updated = repository.update_brain_note(
+            user_id,
+            note_id,
+            update_fields,
+            expected_version=expected_version,
+            now=now,
+        )
+        if not updated:
+            db.session.rollback()
+            latest = repository.get_note_by_id(user_id, note_id)
+            if latest is None:
+                raise ApiError("NOT_FOUND", "笔记不存在或不属于当前用户", 404)
+            raise ApiError("NOTE_VERSION_CONFLICT", "笔记已在其他位置更新，请刷新后重试", 409)
+
+        if "content_md" in update_fields:
+            max_chunks = int(current_app.config.get("BRAIN_MAX_CHUNKS", DEFAULT_MAX_CHUNKS))
+            chunks = _split_chunks(update_fields["content_md"], max_chunks=max_chunks)
+            repository.replace_chunks(user_id, "note", note_id, chunks, now=now)
+        db.session.commit()
+    except ApiError:
+        raise
+    except Exception:
+        db.session.rollback()
+        raise
+
+    db.session.expire(note)
+    refreshed = repository.get_note_by_id(user_id, note_id)
+    if refreshed is None:
+        raise ApiError("NOT_FOUND", "笔记不存在或不属于当前用户", 404)
+    return refreshed.to_dict()
+
+
+def delete_note(user_id: int, note_id: int) -> dict:
+    """BRN-06：软删本人笔记、物理清理切片并联动解绑宫殿物品。"""
+    account_service.ensure_active_user(user_id)
+    if note_id < 1 or note_id > MAX_INT64:
+        raise ApiError("NOT_FOUND", "笔记不存在或不属于当前用户", 404)
+
+    note = repository.get_note_by_id(user_id, note_id)
+    if note is None:
+        raise ApiError("NOT_FOUND", "笔记不存在或不属于当前用户", 404)
+
+    now = utcnow_naive()
+    try:
+        deleted = repository.soft_delete_brain_note(user_id, note_id, now=now)
+        if not deleted:
+            db.session.rollback()
+            raise ApiError("NOT_FOUND", "笔记不存在或不属于当前用户", 404)
+        repository.delete_chunks(user_id, "note", note_id)
+        db.session.flush()
+        _unlink_palace_resource(user_id, "note", note_id)
+        db.session.commit()
+    except ApiError:
+        raise
+    except Exception:
+        db.session.rollback()
+        raise
+
+    return {}
 
 
 def stream_chat_events(user_id: int, payload: dict, client_tz=None):

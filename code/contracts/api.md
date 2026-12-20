@@ -1,6 +1,6 @@
 # Karo API 契约（/api/v1 · 唯一真源 · 58 端点）
 
-> `account`（10 端点）、`timer`（9 端点）、`twin`（5 已实现，3 后续）、`brain`（8 已实现，4 后续）、`solve`（7 已实现，3 后续）与 `palace`（7 已实现，2 后续）共 46 个端点已实现，其余 12 个 V0.2 / 后续版本端点按契约返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（10 端点）、`timer`（9 端点）、`twin`（6 已实现，2 后续）、`brain`（12 端点）、`solve`（7 已实现，3 后续）与 `palace`（7 已实现，2 后续）共 51 个端点已实现，其余 7 个 V0.2 / 后续版本端点按契约返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login、wechat/login 外均需 `Authorization: Bearer`。
@@ -44,18 +44,18 @@
 - TWN-04 POST /twin/memory/search — 长期记忆检索（Sprint 后续 / 规格书 后续版本）
 - TWN-06 GET /twin/proactive — 主动消息列表（Sprint 后续 / 规格书 后续版本）
 - TWN-07 POST /twin/intimacy — 亲密度事件上报（Sprint W3 / 规格书 §3 TWN-07）
-- TWN-05 GET /twin/mood — 当前情绪状态（Sprint 后续 / 规格书 §3 TWN-05）
+- TWN-05 GET /twin/mood — 当前情绪状态（Sprint W7 / 规格书 §3 TWN-05）
 
 ## brain 智脑（学习大脑）（12 · B · W4 / V0.2）
 - ★ BRN-01 POST /brain/files — 上传并解析文件（Sprint W4 / 规格书 §4 BRN-01）
 - ★ BRN-05 GET /brain/files — 文件列表 / 搜索筛选（Sprint W4 / 规格书 §4 BRN-05）
 - ★ BRN-01 GET /brain/files/{id} — 文件详情与切片（Sprint W4 / 规格书 §4 BRN-01）
-- BRN-06 DELETE /brain/files/{id} — 删除文件（软删与宫殿解绑）（Sprint 后续 · V0.2 / 规格书 §4 BRN-06）
+- BRN-06 DELETE /brain/files/{id} — 删除文件（软删与宫殿解绑）（Sprint W7 / 规格书 §4 BRN-06）
 - ★ BRN-02 POST /brain/notes — 写 Markdown 笔记（Sprint W4 / 规格书 §4 BRN-02）
-- BRN-02 GET /brain/notes — 笔记列表 / 搜索筛选（Sprint 后续 · V0.2 / 规格书 §4 BRN-02）
+- BRN-02 GET /brain/notes — 笔记列表 / 搜索筛选（Sprint W7 / 规格书 §4 BRN-02）
 - ★ BRN-02 GET /brain/notes/{id} — 笔记详情（Sprint W4 / 规格书 §4 BRN-02）
-- BRN-06 PATCH /brain/notes/{id} — 编辑笔记 / 自动草稿（Sprint 后续 · V0.2 / 规格书 §4 BRN-06）
-- BRN-06 DELETE /brain/notes/{id} — 删除笔记（软删与宫殿解绑）（Sprint 后续 · V0.2 / 规格书 §4 BRN-06）
+- BRN-06 PATCH /brain/notes/{id} — 编辑笔记 / 自动草稿（Sprint W7 / 规格书 §4 BRN-06）
+- BRN-06 DELETE /brain/notes/{id} — 删除笔记（软删与宫殿解绑）（Sprint W7 / 规格书 §4 BRN-06）
 - BRN-03 POST /brain/diaries — 写学习日记（Sprint W4 / 规格书 §4 BRN-03）
 - BRN-03 GET /brain/diaries — 日记时间线（Sprint W4 / 规格书 §4 BRN-03）
 - BRN-04 POST /brain/chat — 带引用的资料问答（Sprint W6 / 规格书 §4 BRN-04）
@@ -128,7 +128,10 @@
   - `PATCH /brain/notes/{id}`（已在微信 PATCH 白名单内）：可选传 `title`/`content_md`/`tags` 与乐观锁 `version`；版本冲突返回 `409 NOTE_VERSION_CONFLICT`；
   - `DELETE /brain/files/{id}` 与 `DELETE /brain/notes/{id}`：软删本人记录、清理 `brain_chunk`（文件同步删存储对象并改写 hash 防重传 409），并调用 `palace/service.py` 公开函数自动解绑关联宫殿物品，成功固定回 `200 {"data": {}, "meta": {...}}`；
   - `POST /brain/chat`（`{question, scope?: "file"|"note"|"all"}`）：复用统一 NDJSON 流式协议，末帧 `done.data` 回 `{answer, citations: [{source_type, source_id, title, seq, snippet}]}`；零命中时不调大模型直接返回确定性提示与 `citations: []`。
-- **AI 解题室与记忆宫殿（`SLV-01/06/07` / `PLS-03/06/07` / `TWN-05`）**：
+- **学伴情绪与亲密度幂等（`TWN-05` / `TWN-07`）**：
+  - `GET /twin/mood`：返回当前情绪与对应语气策略 `{emotion, label, mood_today, tone, tone_guidance, reduce_push, updated_at}`（未对话默认 `emotion="calm"`、`mood_today=""`；`mood_today` 按 `X-Client-Timezone` 自然日实时计算；`crushed` 时 `reduce_push=true`）；
+  - `POST /twin/intimacy`：`event_type="daily_login"` 按客户端自然日单调递增幂等计分（同日重复或切回旧时区回退返回 `delta: 0` 且不重复累加）；`chat` / `proactive_click` 保持每次上报原子累加。
+- **AI 解题室与记忆宫殿（`SLV-01/06/07` / `PLS-03/06/07`）**：
   - `POST /solve/ocr`（及 `BRN-01` 图片解析）：复用现有 OpenAI 兼容视觉大模型接口，走独立 `scope="ocr"` 日额度桶（`OCR_DAILY_QUOTA_PER_USER`，不挤占聊天/解题 `AI_DAILY_QUOTA_PER_USER`）；
   - `POST /palace/items/{id}/link` 扩展支持显式解绑：入参 `{"link_type": "none", "link_id": null}` 将物品重置为未关联状态；
   - `PATCH /palace/room`（已在微信 PATCH 白名单内）：切换未解锁主题返回 `409 PALACE_THEME_LOCKED`。

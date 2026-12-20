@@ -374,9 +374,11 @@ def test_v02_predeclared_schemas_boundaries():
     loaded = WechatLoginSchema().load({"code": "  wx_code_1 ", "phone_code": "  ", "device_id": "", "platform": " ios "})
     assert loaded == {"code": "wx_code_1", "phone_code": None, "device_id": None, "platform": "ios"}
 
-    assert NoteUpdateSchema().load({"version": MAX_INT32})["version"] == MAX_INT32
+    assert NoteUpdateSchema().load({"title": "笔记标题", "version": MAX_INT32})["version"] == MAX_INT32
     with pytest.raises(ValidationError):
-        NoteUpdateSchema().load({"version": MAX_INT32 + 1})
+        NoteUpdateSchema().load({"title": "笔记标题", "version": MAX_INT32 + 1})
+    with pytest.raises(ValidationError):
+        NoteUpdateSchema().load({"version": 1})
 
 
 def test_ai_quota_persists_in_db_and_isolates_llm_and_ocr_scopes(app, monkeypatch):

@@ -57,6 +57,40 @@ def increment_intimacy(user_id, delta, now=None):
     return res.rowcount
 
 
+def claim_daily_login_intimacy(user_id, local_date, delta, now=None):
+    """按客户端自然日单调递增原子抢占 daily_login 亲密度（防同日重刷与时区回退刷分；不 commit）。（TWN-07）"""
+    ts = now or utcnow_naive()
+    base = case((TwinProfile.intimacy < 0, 0), else_=TwinProfile.intimacy)
+    res = db.session.execute(
+        db.update(TwinProfile)
+        .where(
+            TwinProfile.user_id == user_id,
+            TwinProfile.last_daily_login_date < local_date,
+        )
+        .values(
+            intimacy=base + int(delta),
+            last_daily_login_date=local_date,
+            updated_at=ts,
+        )
+    )
+    return res.rowcount == 1
+
+
+def get_latest_user_message_emotion_between(user_id, start_utc, end_utc):
+    """查询指定 UTC 区间内用户最新一条消息的情绪标签（用于计算自然日 mood_today）。（TWN-05）"""
+    return db.session.execute(
+        db.select(TwinMessage.emotion)
+        .where(
+            TwinMessage.user_id == user_id,
+            TwinMessage.role == "user",
+            TwinMessage.created_at >= start_utc,
+            TwinMessage.created_at < end_utc,
+        )
+        .order_by(TwinMessage.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
 def list_twin_messages(user_id, *, before_id=None, limit=20):
     """按 id 倒序游标分页查询 twin_message，多查 1 条判断是否存在下一页。（TWN-08）"""
     stmt = db.select(TwinMessage).where(TwinMessage.user_id == user_id)
@@ -131,5 +165,5 @@ def list_proactive_messages(user_id):
 
 
 def get_twin_mood(user_id):
-    """查 twin_profile.emotion/mood_today；必须带 user_id。（TWN-05，后续版本）"""
-    raise NotImplementedError("twin.get_twin_mood 待实现（TWN-05）")
+    """查 twin_profile.emotion/mood_today；必须带 user_id。（TWN-05）"""
+    return get_twin_profile(user_id)

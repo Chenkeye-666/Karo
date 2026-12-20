@@ -58,6 +58,22 @@ class FileDetailQuerySchema(BaseSchema):
     """GET /brain/files/{id}（BRN-01）：无入参。"""
 
 
+def _clean_and_validate_tags(raw_tags) -> list[str]:
+    tags = raw_tags or []
+    if len(tags) > 20:
+        raise ValidationError({"tags": ["标签最多 20 个"]})
+    cleaned = []
+    for item in tags:
+        if not isinstance(item, str):
+            raise ValidationError({"tags": ["每个标签必须为字符串"]})
+        s = item.strip()
+        if len(s) > 32:
+            raise ValidationError({"tags": ["单个标签长度不能超过 32 字"]})
+        if s and s not in cleaned:
+            cleaned.append(s)
+    return cleaned
+
+
 class NoteCreateSchema(BaseSchema):
     """POST /brain/notes（BRN-02）：标题 + Markdown 正文（≤2 万字）+ 可选标签数组。"""
 
@@ -79,19 +95,7 @@ class NoteCreateSchema(BaseSchema):
 
     @validates_schema
     def validate_tags(self, data, **kwargs):
-        tags = data.get("tags") or []
-        if len(tags) > 20:
-            raise ValidationError({"tags": ["标签最多 20 个"]})
-        cleaned = []
-        for item in tags:
-            if not isinstance(item, str):
-                raise ValidationError({"tags": ["每个标签必须为字符串"]})
-            s = item.strip()
-            if len(s) > 32:
-                raise ValidationError({"tags": ["单个标签长度不能超过 32 字"]})
-            if s and s not in cleaned:
-                cleaned.append(s)
-        data["tags"] = cleaned
+        data["tags"] = _clean_and_validate_tags(data.get("tags"))
 
 
 class NoteListSchema(BaseSchema):
@@ -123,12 +127,29 @@ class NoteDetailQuerySchema(BaseSchema):
 
 
 class NoteUpdateSchema(BaseSchema):
-    """PATCH /brain/notes/{id}（BRN-06，V0.2）：标题/正文/标签均可选，支持 version 乐观锁。"""
+    """PATCH /brain/notes/{id}（BRN-06，V0.2）：标题/正文/标签至少传一项，支持 version 乐观锁。"""
 
     title = fields.String(validate=validate.Length(min=1, max=128))
     content_md = fields.String(validate=validate.Length(min=1, max=20000))
-    tags = fields.List(fields.String())
-    version = fields.Integer(validate=validate.Range(min=1, max=MAX_INT32))
+    tags = fields.List(fields.Raw())
+    version = fields.Integer(strict=True, validate=validate.Range(min=1, max=MAX_INT32))
+
+    @pre_load
+    def strip_fields(self, data, **kwargs):
+        if isinstance(data, dict):
+            data = dict(data)
+            if isinstance(data.get("title"), str):
+                data["title"] = data["title"].strip()
+            if isinstance(data.get("content_md"), str):
+                data["content_md"] = data["content_md"].strip()
+        return data
+
+    @validates_schema
+    def validate_patch(self, data, **kwargs):
+        if not any(k in data for k in ("title", "content_md", "tags")):
+            raise ValidationError({"_schema": ["至少提供一个待更新字段（title / content_md / tags）"]})
+        if "tags" in data:
+            data["tags"] = _clean_and_validate_tags(data["tags"])
 
 
 class DiaryCreateSchema(BaseSchema):

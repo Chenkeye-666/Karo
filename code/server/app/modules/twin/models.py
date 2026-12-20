@@ -28,6 +28,7 @@ class TwinProfile(db.Model):
     emotion = db.Column(db.String(16), nullable=False, default="calm")
     intimacy = db.Column(db.Integer, nullable=False, default=0)
     mood_today = db.Column(db.String(16), nullable=False, default="")
+    last_daily_login_date = db.Column(db.String(10), nullable=False, default="")
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive, onupdate=utcnow_naive)
 

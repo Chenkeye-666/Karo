@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS twin_profile (
   emotion       VARCHAR(16) NOT NULL DEFAULT 'calm' COMMENT 'happy/calm/anxious/crushed',
   intimacy      INT NOT NULL DEFAULT 0,
   mood_today    VARCHAR(16) NOT NULL DEFAULT '',
+  last_daily_login_date VARCHAR(10) NOT NULL DEFAULT '' COMMENT '最近一次 daily_login 计分客户端自然日 YYYY-MM-DD',
   created_at    DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at    DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
@@ -145,6 +146,7 @@ CREATE TABLE IF NOT EXISTS brain_file (
   subject_tag  VARCHAR(32) NOT NULL DEFAULT '未分类',
   parse_status VARCHAR(16) NOT NULL DEFAULT 'parsing' COMMENT 'parsing/ok/failed',
   summary      TEXT NULL,
+  deleted_at   DATETIME(3) NULL COMMENT '软删除时间（UTC，NULL 表示未删除）',
   created_at   DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   UNIQUE KEY uk_file_user_hash (user_id, hash),
@@ -158,10 +160,12 @@ CREATE TABLE IF NOT EXISTS brain_note (
   content_md MEDIUMTEXT NOT NULL,
   tags       JSON NULL,
   version    INT NOT NULL DEFAULT 1,
+  deleted_at DATETIME(3) NULL COMMENT '软删除时间（UTC，NULL 表示未删除）',
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   KEY idx_note_user_time (user_id, created_at),
+  KEY idx_note_user_updated (user_id, updated_at),
   CONSTRAINT fk_note_user FOREIGN KEY (user_id) REFERENCES user_account (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Markdown 笔记';
 
@@ -309,4 +313,8 @@ INSERT IGNORE INTO schema_migration (version, applied_at) VALUES
   ('011_user_oauth', CURRENT_TIMESTAMP(3)),
   ('012_user_phone_nullable', CURRENT_TIMESTAMP(3)),
   ('013_ai_daily_quota', CURRENT_TIMESTAMP(3)),
-  ('014_device_token_version', CURRENT_TIMESTAMP(3));
+  ('014_device_token_version', CURRENT_TIMESTAMP(3)),
+  ('015_brain_file_deleted_at', CURRENT_TIMESTAMP(3)),
+  ('016_brain_note_deleted_at', CURRENT_TIMESTAMP(3)),
+  ('017_brain_note_user_updated_idx', CURRENT_TIMESTAMP(3)),
+  ('018_twin_daily_login_date', CURRENT_TIMESTAMP(3));
