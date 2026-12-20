@@ -1,4 +1,4 @@
-"""account 服务层：ACC-01/02/03/04/05/06/07 共 9 个端点已实现（规格书 §1）。"""
+"""account 服务层：ACC-01/02/03/04/05/06/07 共 10 个端点已全部实现（规格书 §1）。"""
 
 import hashlib
 import http.client
@@ -10,7 +10,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from flask import current_app
+from flask import current_app, g, has_request_context
 from sqlalchemy.exc import IntegrityError
 
 from app.common.auth import create_token
@@ -28,6 +28,7 @@ OTP_TTL_SECONDS = 300
 OTP_MAX_ATTEMPTS = 5
 WECHAT_PROVIDER = "wechat"
 WECHAT_MAX_OPENID_LEN = 64
+MAX_INT64 = (1 << 63) - 1
 
 
 def _allow_dev_otp():
@@ -96,12 +97,17 @@ def login(payload):
     platform = payload.get("platform") or ""
     try:
         with db.session.begin_nested():
-            repository.upsert_device(user.id, device_id, platform, now_dt)
+            device = repository.upsert_device(user.id, device_id, platform, now_dt)
     except IntegrityError:
-        repository.upsert_device(user.id, device_id, platform, now_dt)
+        device = repository.upsert_device(user.id, device_id, platform, now_dt, for_update=True)
 
     db.session.commit()
-    return {"access_token": create_token(user.id), "is_new": is_new, "user": user.to_dict()}
+    token = create_token(
+        user.id,
+        device_pk=device.id,
+        device_token_version=int(device.token_version or 1),
+    )
+    return {"access_token": token, "is_new": is_new, "user": user.to_dict()}
 
 
 def _allow_mock_wechat_login() -> bool:
@@ -215,12 +221,17 @@ def wechat_login(payload):
     platform = payload.get("platform") or "wechat"
     try:
         with db.session.begin_nested():
-            repository.upsert_device(user.id, device_id, platform, now_dt)
+            device = repository.upsert_device(user.id, device_id, platform, now_dt)
     except IntegrityError:
-        repository.upsert_device(user.id, device_id, platform, now_dt)
+        device = repository.upsert_device(user.id, device_id, platform, now_dt, for_update=True)
 
     db.session.commit()
-    return {"access_token": create_token(user.id), "is_new": is_new, "user": user.to_dict()}
+    token = create_token(
+        user.id,
+        device_pk=device.id,
+        device_token_version=int(device.token_version or 1),
+    )
+    return {"access_token": token, "is_new": is_new, "user": user.to_dict()}
 
 
 def _get_active_user(user_id):
@@ -229,6 +240,19 @@ def _get_active_user(user_id):
         raise ApiError("NOT_FOUND", "用户不存在", 404)
     if user.status != "active":
         raise ApiError("UNAUTHORIZED", "账号状态异常", 401)
+    if has_request_context() and getattr(g, "user_id", None) == user_id:
+        device_pk = getattr(g, "device_pk", None)
+        if device_pk is not None:
+            if device_pk > MAX_INT64:
+                raise ApiError("UNAUTHORIZED", "登录态已失效，请重新登录", 401)
+            device = repository.get_device_by_id(user_id, device_pk)
+            token_ver = getattr(g, "device_token_version", None)
+            if (
+                device is None
+                or device.revoked_at is not None
+                or (token_ver is not None and int(device.token_version or 1) != int(token_ver))
+            ):
+                raise ApiError("UNAUTHORIZED", "登录态已失效，请重新登录", 401)
     return user
 
 
@@ -304,6 +328,17 @@ def list_devices(user_id):
     _get_active_user(user_id)
     devices = repository.list_devices(user_id)
     return {"items": [device.to_dict() for device in devices]}
+
+
+def revoke_device(user_id: int, device_id: int) -> dict:
+    """ACC-07：下线本人指定登录设备，置 revoked_at 并递增 token_version 吊销对应 JWT。"""
+    _get_active_user(user_id)
+    if device_id <= 0 or device_id > MAX_INT64:
+        raise ApiError("NOT_FOUND", "设备不存在", 404)
+    if not repository.revoke_device(user_id, device_id, utcnow_naive()):
+        raise ApiError("NOT_FOUND", "设备不存在", 404)
+    db.session.commit()
+    return {}
 
 
 def get_portrait_snapshot(user_id):

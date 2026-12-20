@@ -163,12 +163,20 @@ def create_user_with_profile(phone, nickname, now):
     return user
 
 
-def upsert_device(user_id, device_id, platform, now):
-    """登录时 upsert 当前设备；必须带 user_id 过滤。（ACC-01 / ACC-07）"""
+def upsert_device(user_id, device_id, platform, now, *, for_update=False):
+    """登录时 upsert 当前设备；必须带 user_id 过滤；并发回退传 for_update=True 走 MySQL 当前读。（ACC-01 / ACC-02 / ACC-07）"""
     stmt = db.select(UserDevice).where(UserDevice.user_id == user_id, UserDevice.device_id == device_id)
+    if for_update:
+        stmt = stmt.with_for_update()
     device = db.session.execute(stmt).scalar_one_or_none()
     if device is None:
-        device = UserDevice(user_id=user_id, device_id=device_id, platform=platform, last_active_at=now)
+        device = UserDevice(
+            user_id=user_id,
+            device_id=device_id,
+            platform=platform,
+            last_active_at=now,
+            token_version=1,
+        )
         db.session.add(device)
         db.session.flush()
     else:
@@ -176,6 +184,9 @@ def upsert_device(user_id, device_id, platform, now):
             device.platform = platform
         device.last_active_at = now
         device.revoked_at = None
+        if not device.token_version:
+            device.token_version = 1
+        db.session.flush()
     return device
 
 
@@ -266,3 +277,24 @@ def list_devices(user_id):
         .order_by(UserDevice.last_active_at.desc(), UserDevice.id.desc())
     )
     return list(db.session.execute(stmt).scalars().all())
+
+
+def get_device_by_id(user_id, device_id):
+    """按主键查询本人设备记录（用于会话吊销校验）；必须带 user_id 过滤。（ACC-07）"""
+    stmt = db.select(UserDevice).where(UserDevice.id == device_id, UserDevice.user_id == user_id)
+    return db.session.execute(stmt).scalar_one_or_none()
+
+
+def revoke_device(user_id, device_id, now) -> bool:
+    """原子下线本人指定活跃设备：置 revoked_at 并递增 token_version 防重登复活旧 token。（ACC-07）"""
+    stmt = (
+        db.update(UserDevice)
+        .where(
+            UserDevice.id == device_id,
+            UserDevice.user_id == user_id,
+            UserDevice.revoked_at.is_(None),
+        )
+        .values(revoked_at=now, token_version=UserDevice.token_version + 1)
+    )
+    result = db.session.execute(stmt)
+    return (result.rowcount or 0) > 0

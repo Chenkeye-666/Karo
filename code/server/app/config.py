@@ -39,6 +39,14 @@ class Config:
     LLM_STREAM_MAX_SECONDS = float(os.getenv("LLM_STREAM_MAX_SECONDS", "120"))
     AI_DAILY_QUOTA_PER_USER = int(os.getenv("AI_DAILY_QUOTA_PER_USER", "100"))
 
+    # 视觉大模型 OCR 公共层配置（缺省自动回退复用 LLM_*；走独立 scope='ocr' 日额度桶不挤占对话/解题）
+    VISION_API_KEY = os.getenv("VISION_API_KEY", "").strip()
+    VISION_BASE_URL = os.getenv("VISION_BASE_URL", "").strip().rstrip("/")
+    VISION_MODEL = os.getenv("VISION_MODEL", "").strip()
+    VISION_TIMEOUT_SECONDS = float(os.getenv("VISION_TIMEOUT_SECONDS", "45"))
+    VISION_MAX_IMAGE_BYTES = int(os.getenv("VISION_MAX_IMAGE_BYTES", str(10 * 1024 * 1024)))
+    OCR_DAILY_QUOTA_PER_USER = int(os.getenv("OCR_DAILY_QUOTA_PER_USER", "30"))
+
     # 存储与智脑解析配置（本地 uploads/ 与后续 OSS/COS 一键切换）
     STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "local").strip().lower()
     UPLOAD_DIR = os.getenv("UPLOAD_DIR", os.path.join(BASE_DIR, "uploads"))
@@ -61,5 +69,7 @@ class TestingConfig(Config):
     WX_APPSECRET = ""
     ALLOW_MOCK_WECHAT_LOGIN = True
     LLM_API_KEY = ""
+    VISION_API_KEY = ""
     AI_DAILY_QUOTA_PER_USER = 100
+    OCR_DAILY_QUOTA_PER_USER = 30
     BRAIN_ASYNC_PARSE = False

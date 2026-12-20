@@ -1,6 +1,6 @@
 # Karo API 契约（/api/v1 · 唯一真源 · 58 端点）
 
-> `account`（9 已实现，1 后续）、`timer`（9 端点）、`twin`（5 已实现，3 后续）、`brain`（7 已实现，5 后续）、`solve`（7 已实现，3 后续）与 `palace`（7 已实现，2 后续）共 44 个端点已实现，其余 14 个 V0.2 / 后续版本端点按契约返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（10 端点）、`timer`（9 端点）、`twin`（5 已实现，3 后续）、`brain`（7 已实现，5 后续）、`solve`（7 已实现，3 后续）与 `palace`（7 已实现，2 后续）共 45 个端点已实现，其余 13 个 V0.2 / 后续版本端点按契约返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login、wechat/login 外均需 `Authorization: Bearer`。
@@ -23,7 +23,7 @@
 - ★ ACC-06 PUT /account/privacy — 更新隐私偏好（Sprint W2 / 规格书 §1 ACC-06）
 - ACC-04 POST /account/questionnaire — 提交 / 重测 25 题问卷（Sprint W2 / 规格书 §1 ACC-04）
 - ACC-07 GET /account/devices — 登录设备列表（Sprint W2 / 规格书 §1 ACC-07）
-- ACC-07 DELETE /account/devices/{id} — 下线指定登录设备（Sprint 后续 · V0.2 / 规格书 §1 ACC-07）
+- ACC-07 DELETE /account/devices/{id} — 下线指定登录设备（Sprint W5 / 规格书 §1 ACC-07）
 
 ## timer 专注时钟（9 · C · W1-W2）
 - ★ TMR-01 POST /timer/sessions — 开始专注（Sprint W1 / 规格书 §2 TMR-01）

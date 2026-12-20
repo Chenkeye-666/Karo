@@ -127,9 +127,9 @@ def test_login_wrong_code_expired_locked_and_422(app, client, monkeypatch):
     assert bad.status_code == 422 and bad.get_json()["error"]["code"] == "VALIDATION_ERROR"
 
 
-def _login_user(client, phone):
+def _login_user(client, phone, **extra):
     code = _send(client, phone).get_json()["data"]["dev_code"]
-    return _login(client, phone, code).get_json()["data"]
+    return _login(client, phone, code, **extra).get_json()["data"]
 
 
 def test_me_requires_auth_and_handles_missing_or_locked(app, client):
@@ -234,7 +234,8 @@ def test_devices_list_order_revoked_and_isolation(app, client):
     # 同一用户换第二个设备登录，应返回 2 条且按最近活跃倒序
     repository.clear_otp_store()
     c2 = _send(client, phone1).get_json()["data"]["dev_code"]
-    _login(client, phone1, c2, device_id="dev-new", platform="android")
+    u2 = _login(client, phone1, c2, device_id="dev-new", platform="android").get_json()["data"]
+    h2 = auth(u2["access_token"])
 
     # 另一用户登录不串数据
     c3 = _send(client, phone2).get_json()["data"]["dev_code"]
@@ -252,12 +253,13 @@ def test_devices_list_order_revoked_and_isolation(app, client):
     assert [d["device_id"] for d in items] == ["dev-new", "dev-old"]
     assert items[0]["platform"] == "android" and items[0]["last_active_at"].endswith("Z")
 
-    # 已下线（revoked_at 非空）的设备不再返回
+    # 已下线（revoked_at 非空）的设备不再返回，且其旧 token 立即 401
     with app.app_context():
         old_dev = db.session.query(UserDevice).filter_by(user_id=u1["user"]["id"], device_id="dev-old").one()
         old_dev.revoked_at = utcnow_naive()
         db.session.commit()
-    after_revoke = client.get("/api/v1/account/devices", headers=h1).get_json()["data"]["items"]
+    assert client.get("/api/v1/account/devices", headers=h1).status_code == 401
+    after_revoke = client.get("/api/v1/account/devices", headers=h2).get_json()["data"]["items"]
     assert [d["device_id"] for d in after_revoke] == ["dev-new"]
 
 
@@ -626,3 +628,91 @@ def test_wechat_login_prod_forbids_mock_locked_401_422_and_concurrent_retry(app,
     assert d_race["is_new"] is False and d_race["user"]["id"] == winner["user"]["id"]
     with app.app_context():
         assert db.session.query(UserAccount).count() == before_users
+
+
+def test_revoke_device_invalidates_token_and_prevents_relogin_resurrection(app, client):
+    """ACC-07：设备下线置 revoked_at + token_version 递增；旧 token 立即跨模块 401 且重登永不复活；越权/重复下线 404。"""
+    from datetime import datetime, timedelta, timezone
+
+    from app.common.auth import create_token
+
+    # 1. 同一用户在两个设备登录（含手机号登录 + 微信登录校验双入口均写入 did/dv）
+    dev1 = _login_user(client, "13900139001", device_id="phone-ios", platform="ios")
+    repository.clear_otp_store()
+    dev2 = _login_user(client, "13900139001", device_id="ipad-os", platform="ipad")
+    other = _login_user(client, "13900139002", device_id="other-phone", platform="android")
+
+    h1 = auth(dev1["access_token"])
+    h2 = auth(dev2["access_token"])
+    h_other = auth(other["access_token"])
+
+    decoded1 = jwt.decode(dev1["access_token"], app.config["SECRET_KEY"], algorithms=["HS256"])
+    decoded2 = jwt.decode(dev2["access_token"], app.config["SECRET_KEY"], algorithms=["HS256"])
+    assert decoded1["did"] != decoded2["did"]
+    assert decoded1["dv"] == 1 and decoded2["dv"] == 1
+
+    # 微信登录同样签发 did / dv
+    wx = client.post(
+        "/api/v1/account/wechat/login",
+        json={"code": "wx-revoke-test", "device_id": "wx-mini-1", "platform": "mp-weixin"},
+        headers=TZ_HEADER,
+    ).get_json()["data"]
+    wx_decoded = jwt.decode(wx["access_token"], app.config["SECRET_KEY"], algorithms=["HS256"])
+    assert wx_decoded["did"] > 0 and wx_decoded["dv"] == 1
+
+    # 2. 跨用户越权下线他人设备 → 404 NOT_FOUND，且不影响他人设备
+    r_cross = client.delete(f"/api/v1/account/devices/{decoded2['did']}", headers=h_other)
+    assert r_cross.status_code == 404 and r_cross.get_json()["error"]["code"] == "NOT_FOUND"
+    assert client.get("/api/v1/account/me", headers=h2).status_code == 200
+
+    # 3. 不存在 / 超大 ID → 404 NOT_FOUND
+    assert client.delete("/api/v1/account/devices/999999", headers=h1).status_code == 404
+    assert client.delete(f"/api/v1/account/devices/{(1 << 63) + 1}", headers=h1).status_code == 404
+
+    # 4. 设备 1 下线设备 2 → 固定返回 200 {}，设备列表只剩设备 1
+    r_del = client.delete(f"/api/v1/account/devices/{decoded2['did']}", headers=h1)
+    assert r_del.status_code == 200
+    assert r_del.get_json()["data"] == {}
+
+    dev_list = client.get("/api/v1/account/devices", headers=h1).get_json()["data"]["items"]
+    assert [d["device_id"] for d in dev_list] == ["phone-ios"]
+
+    # 重复下线同一设备 → 404 NOT_FOUND
+    r_del_again = client.delete(f"/api/v1/account/devices/{decoded2['did']}", headers=h1)
+    assert r_del_again.status_code == 404 and r_del_again.get_json()["error"]["code"] == "NOT_FOUND"
+
+    # 5. 设备 2 的旧 token 立即全站 401（account + 跨模块 timer），设备 1 照常 200
+    for path in ("/api/v1/account/me", "/api/v1/timer/stats"):
+        r_revoked = client.get(path, headers=h2)
+        assert r_revoked.status_code == 401 and r_revoked.get_json()["error"]["code"] == "UNAUTHORIZED"
+    assert client.get("/api/v1/account/me", headers=h1).status_code == 200
+
+    # 6. 关键安全反例：设备 2 重新登录后拿到新 token（dv=2）可用，但下线前泄露的旧 token（dv=1）永久 401 绝不复活！
+    repository.clear_otp_store()
+    dev2_relogin = _login_user(client, "13900139001", device_id="ipad-os", platform="ipad")
+    decoded2_new = jwt.decode(dev2_relogin["access_token"], app.config["SECRET_KEY"], algorithms=["HS256"])
+    assert decoded2_new["did"] == decoded2["did"]
+    assert decoded2_new["dv"] == 2
+    assert client.get("/api/v1/account/me", headers=auth(dev2_relogin["access_token"])).status_code == 200
+    r_zombie = client.get("/api/v1/account/me", headers=h2)
+    assert r_zombie.status_code == 401 and r_zombie.get_json()["error"]["code"] == "UNAUTHORIZED"
+
+    # 7. 自下线当前设备：本次返回 200 {}，紧接着下一次请求立即 401
+    r_self_del = client.delete(f"/api/v1/account/devices/{decoded1['did']}", headers=h1)
+    assert r_self_del.status_code == 200 and r_self_del.get_json()["data"] == {}
+    assert client.get("/api/v1/account/me", headers=h1).status_code == 401
+
+    # 8. 向后兼容无 did 的存量旧 JWT；伪造非法 did/dv（bool/负数/字符串）一律 401
+    with app.app_context():
+        legacy_tok = create_token(dev1["user"]["id"])
+    assert client.get("/api/v1/account/me", headers=auth(legacy_tok)).status_code == 200
+
+    now = datetime.now(timezone.utc)
+    for bad_claims in ({"did": 0}, {"did": -1}, {"did": True}, {"did": "1"}, {"did": decoded2["did"], "dv": 0}, {"dv": "bad"}):
+        forged = jwt.encode(
+            {"sub": str(dev1["user"]["id"]), "iat": now, "exp": now + timedelta(hours=1), **bad_claims},
+            app.config["SECRET_KEY"],
+            algorithm="HS256",
+        )
+        r_bad = client.get("/api/v1/account/me", headers=auth(forged))
+        assert r_bad.status_code == 401 and r_bad.get_json()["error"]["code"] == "UNAUTHORIZED"

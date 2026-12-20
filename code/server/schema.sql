@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS user_device (
   platform       VARCHAR(16) NOT NULL DEFAULT '',
   last_active_at DATETIME(3) NULL,
   revoked_at     DATETIME(3) NULL,
+  token_version  INT NOT NULL DEFAULT 1 COMMENT '设备会话版本号，下线递增防重登复活旧 token',
   created_at     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   UNIQUE KEY uk_device_user (user_id, device_id),
@@ -277,6 +278,16 @@ CREATE TABLE IF NOT EXISTS palace_skin (
   PRIMARY KEY (skin_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='物品皮肤字典';
 
+CREATE TABLE IF NOT EXISTS ai_daily_quota (
+  user_id    BIGINT UNSIGNED NOT NULL,
+  quota_date VARCHAR(10) NOT NULL COMMENT '服务端 UTC 日 YYYY-MM-DD',
+  scope      VARCHAR(16) NOT NULL DEFAULT 'llm' COMMENT 'llm/ocr',
+  used_count INT NOT NULL DEFAULT 0,
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (user_id, quota_date, scope),
+  KEY idx_quota_date (quota_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='单用户每日 AI 调用额度计数';
+
 -- 迁移版本表与基线预置：新库建表即登记已内置的全部迁移版本，后续新增迁移可直接幂等运行 scripts/migrate.py
 CREATE TABLE IF NOT EXISTS schema_migration (
   version    VARCHAR(64) NOT NULL,
@@ -296,4 +307,6 @@ INSERT IGNORE INTO schema_migration (version, applied_at) VALUES
   ('009_timer_status_end_idx', CURRENT_TIMESTAMP(3)),
   ('010_unify_subject_tag', CURRENT_TIMESTAMP(3)),
   ('011_user_oauth', CURRENT_TIMESTAMP(3)),
-  ('012_user_phone_nullable', CURRENT_TIMESTAMP(3));
+  ('012_user_phone_nullable', CURRENT_TIMESTAMP(3)),
+  ('013_ai_daily_quota', CURRENT_TIMESTAMP(3)),
+  ('014_device_token_version', CURRENT_TIMESTAMP(3));
