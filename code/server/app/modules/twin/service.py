@@ -372,14 +372,41 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
     return _events()
 
 
+def _ensure_profile_row(user_id: int, portrait: dict):
+    """仅确保 twin_profile 行存在（已存在时零写库、不改 updated_at，避免幂等请求空写行锁）。"""
+    profile = repository.get_twin_profile(user_id)
+    if profile is not None:
+        return profile
+    derived = _derive_persona_from_portrait(portrait, DEFAULT_AVATAR_ID)
+    try:
+        with db.session.begin_nested():
+            return repository.create_twin_profile(
+                user_id,
+                avatar_id=DEFAULT_AVATAR_ID,
+                personality=derived["personality"],
+                catchphrases=derived["catchphrases"],
+                weakness=derived["weakness"],
+                emotion="calm",
+                intimacy=0,
+                mood_today="",
+            )
+    except IntegrityError:
+        profile = repository.get_twin_profile(user_id, for_update=True)
+        if profile is None:
+            db.session.rollback()
+            profile = repository.get_twin_profile(user_id)
+        if profile is None:
+            raise
+        return profile
+
+
 def add_intimacy(user_id: int, payload: dict, client_tz=None) -> dict:
-    """TWN-07：亲密度事件上报（SQL 原子累加防并发丢失更新；daily_login 按客户端自然日幂等）。"""
+    """TWN-07：亲密度事件上报（SQL 原子累加防并发丢失更新；daily_login 按客户端自然日幂等且重复调用零写库）。"""
     portrait = account_service.get_portrait_snapshot(user_id)
     event_type = payload["event_type"]
     points = INTIMACY_EVENT_POINTS[event_type]
 
-    profile = _get_or_create_profile(user_id, portrait)
-    db.session.flush()
+    profile = _ensure_profile_row(user_id, portrait)
     now = utcnow_naive()
     if event_type == "daily_login":
         local_date, _, _ = _local_today_bounds(client_tz)

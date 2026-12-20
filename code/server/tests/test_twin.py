@@ -321,9 +321,19 @@ def test_twn07_daily_login_intimacy_idempotent_timezone_and_next_day(app, client
     r1 = client.post("/api/v1/twin/intimacy", json={"event_type": "daily_login"}, headers=east_headers).get_json()["data"]
     assert r1["delta"] == 3 and r1["intimacy"] == 3
 
-    # 2. 同日重复调用 → delta=0 不重复累加
+    # 将 updated_at 回拨为历史时间，验证后续幂等重复调用绝不空写污染 twin_profile.updated_at
+    with app.app_context():
+        from datetime import datetime
+        sentinel_ts = datetime(2026, 12, 1, 8, 0, 0)
+        prof = db.session.query(TwinProfile).filter_by(user_id=uid).one()
+        prof.updated_at = sentinel_ts
+        db.session.commit()
+
+    # 2. 同日重复调用 → delta=0 不重复累加，且不修改 updated_at
     r2 = client.post("/api/v1/twin/intimacy", json={"event_type": "daily_login"}, headers=east_headers).get_json()["data"]
     assert r2["delta"] == 0 and r2["intimacy"] == 3
+    with app.app_context():
+        assert db.session.query(TwinProfile).filter_by(user_id=uid).one().updated_at == sentinel_ts
 
     # 3. 切回最西时区（本地日期比 UTC+14 晚一天）企图刷分 → 单调日期防回退，delta=0
     r_back = client.post("/api/v1/twin/intimacy", json={"event_type": "daily_login"}, headers=west_headers).get_json()["data"]

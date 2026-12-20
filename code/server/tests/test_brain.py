@@ -315,7 +315,7 @@ def test_brn02_list_notes_order_keyword_tag_escape_pagination_and_isolation(app,
     ).get_json()["data"]
     n2 = client.post(
         "/api/v1/brain/notes",
-        json={"title": "英语长难句", "content_md": "定语从句与倒装结构，含 50% 考点", "tags": ["英语", 'c++', 'a"b']},
+        json={"title": "英语长难句", "content_md": "定语从句与倒装结构，含 50% 考点", "tags": ["英语", "c++", 'a"b', r"\alpha"]},
         headers=auth(t1),
     ).get_json()["data"]
     n3 = client.post(
@@ -360,6 +360,7 @@ def test_brn02_list_notes_order_keyword_tag_escape_pagination_and_isolation(app,
     assert client.get("/api/v1/brain/notes?tag=数", headers=auth(t1)).get_json()["data"]["total"] == 0
     assert [it["id"] for it in client.get("/api/v1/brain/notes?tag=c%2B%2B", headers=auth(t1)).get_json()["data"]["items"]] == [n2["id"]]
     assert [it["id"] for it in client.get("/api/v1/brain/notes", query_string={"tag": 'a"b'}, headers=auth(t1)).get_json()["data"]["items"]] == [n2["id"]]
+    assert [it["id"] for it in client.get("/api/v1/brain/notes", query_string={"tag": r"\alpha"}, headers=auth(t1)).get_json()["data"]["items"]] == [n2["id"]]
 
     # 跨用户隔离 + 锁定用户 401
     assert client.get("/api/v1/brain/notes", headers=auth(t2)).get_json()["data"]["total"] == 0

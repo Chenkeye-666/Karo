@@ -642,14 +642,16 @@ def delete_file(user_id: int, file_id: int) -> dict:
     if file_id < 1 or file_id > MAX_INT64:
         raise ApiError("NOT_FOUND", "文件不存在或不属于当前用户", 404)
 
-    rec = repository.get_file_by_id(user_id, file_id)
-    if rec is None:
-        raise ApiError("NOT_FOUND", "文件不存在或不属于当前用户", 404)
-
-    old_oss_url = rec.oss_url
-    deleted_hash = f"deleted:{rec.id}:{(rec.hash or '')[:32]}"[:64]
-    now = utcnow_naive()
     try:
+        # 锁行后再读取 oss_url / hash，防止与并发失败重试上传竞态导致新落盘文件成孤儿
+        rec = repository.get_file_by_id(user_id, file_id, for_update=True)
+        if rec is None:
+            db.session.rollback()
+            raise ApiError("NOT_FOUND", "文件不存在或不属于当前用户", 404)
+
+        old_oss_url = rec.oss_url
+        deleted_hash = f"deleted:{rec.id}:{(rec.hash or '')[:32]}"[:64]
+        now = utcnow_naive()
         deleted = repository.soft_delete_brain_file(user_id, file_id, deleted_hash=deleted_hash, now=now)
         if not deleted:
             db.session.rollback()
@@ -724,6 +726,14 @@ def update_note(user_id: int, note_id: int, payload: dict) -> dict:
             max_chunks = int(current_app.config.get("BRAIN_MAX_CHUNKS", DEFAULT_MAX_CHUNKS))
             chunks = _split_chunks(update_fields["content_md"], max_chunks=max_chunks)
             repository.replace_chunks(user_id, "note", note_id, chunks, now=now)
+
+        # 仍在 UPDATE 行锁保护内重读并序列化，避免提交后被并发删除导致已成功的 PATCH 误报 404
+        db.session.expire(note)
+        refreshed = repository.get_note_by_id(user_id, note_id)
+        if refreshed is None:
+            db.session.rollback()
+            raise ApiError("NOT_FOUND", "笔记不存在或不属于当前用户", 404)
+        result = refreshed.to_dict()
         db.session.commit()
     except ApiError:
         raise
@@ -731,11 +741,7 @@ def update_note(user_id: int, note_id: int, payload: dict) -> dict:
         db.session.rollback()
         raise
 
-    db.session.expire(note)
-    refreshed = repository.get_note_by_id(user_id, note_id)
-    if refreshed is None:
-        raise ApiError("NOT_FOUND", "笔记不存在或不属于当前用户", 404)
-    return refreshed.to_dict()
+    return result
 
 
 def delete_note(user_id: int, note_id: int) -> dict:

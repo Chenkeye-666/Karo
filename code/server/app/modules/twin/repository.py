@@ -77,7 +77,7 @@ def claim_daily_login_intimacy(user_id, local_date, delta, now=None):
 
 
 def get_latest_user_message_emotion_between(user_id, start_utc, end_utc):
-    """查询指定 UTC 区间内用户最新一条消息的情绪标签（用于计算自然日 mood_today）。（TWN-05）"""
+    """查询指定 UTC 区间内用户最新一条消息的情绪标签（对齐 idx_msg_user_time 索引）。（TWN-05）"""
     return db.session.execute(
         db.select(TwinMessage.emotion)
         .where(
@@ -86,7 +86,7 @@ def get_latest_user_message_emotion_between(user_id, start_utc, end_utc):
             TwinMessage.created_at >= start_utc,
             TwinMessage.created_at < end_utc,
         )
-        .order_by(TwinMessage.id.desc())
+        .order_by(TwinMessage.created_at.desc(), TwinMessage.id.desc())
         .limit(1)
     ).scalar_one_or_none()
 

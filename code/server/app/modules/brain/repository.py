@@ -24,15 +24,16 @@ def get_file_by_hash(user_id, file_hash):
     ).scalar_one_or_none()
 
 
-def get_file_by_id(user_id, file_id):
-    """按 user_id + id 查未软删文件详情。（BRN-01）"""
-    return db.session.execute(
-        db.select(BrainFile).where(
-            BrainFile.user_id == user_id,
-            BrainFile.id == file_id,
-            BrainFile.deleted_at.is_(None),
-        )
-    ).scalar_one_or_none()
+def get_file_by_id(user_id, file_id, *, for_update=False):
+    """按 user_id + id 查未软删文件详情。（BRN-01 / BRN-06）"""
+    stmt = db.select(BrainFile).where(
+        BrainFile.user_id == user_id,
+        BrainFile.id == file_id,
+        BrainFile.deleted_at.is_(None),
+    )
+    if for_update:
+        stmt = stmt.with_for_update()
+    return db.session.execute(stmt).scalar_one_or_none()
 
 
 def create_brain_file(user_id, *, title, file_type, oss_url, file_hash, subject_tag=DEFAULT_SUBJECT_TAG, now=None):
