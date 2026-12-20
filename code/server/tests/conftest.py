@@ -54,7 +54,7 @@ ENDPOINTS = [
     ("brain", "DELETE", "/api/v1/brain/notes/<int:note_id>", "BRN-06", "B", "后续", "§4 BRN-06", False, "todo"),
     ("brain", "POST", "/api/v1/brain/diaries", "BRN-03", "B", "W4", "§4 BRN-03", False, "done"),
     ("brain", "GET", "/api/v1/brain/diaries", "BRN-03", "B", "W4", "§4 BRN-03", False, "done"),
-    ("brain", "POST", "/api/v1/brain/chat", "BRN-04", "B", "后续", "§4 BRN-04", False, "todo"),
+    ("brain", "POST", "/api/v1/brain/chat", "BRN-04", "B", "W6", "§4 BRN-04", False, "done"),
     ("solve", "POST", "/api/v1/solve/ocr", "SLV-01", "C", "W3", "§5 SLV-01", False, "done"),
     ("solve", "POST", "/api/v1/solve/sessions", "SLV-03", "C", "W3", "§5 SLV-03", False, "done"),
     ("solve", "GET", "/api/v1/solve/sessions/<int:session_id>", "SLV-03", "C", "W3", "§5 SLV-03", False, "done"),

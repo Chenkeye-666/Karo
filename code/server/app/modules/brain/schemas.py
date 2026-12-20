@@ -182,7 +182,21 @@ class DiaryListSchema(BaseSchema):
 
 
 class ChatSchema(BaseSchema):
-    """POST /brain/chat（BRN-04，后续版本）：question 必填 + 检索范围。"""
+    """POST /brain/chat（BRN-04，W6）：question 必填（去首尾空白 1–500 字）+ 检索范围。"""
 
     question = fields.String(required=True, validate=validate.Length(min=1, max=500))
     scope = fields.String(load_default="all", validate=validate.OneOf(["file", "note", "all"]))
+
+    @pre_load
+    def normalize(self, data, **kwargs):
+        if isinstance(data, dict):
+            data = dict(data)
+            if isinstance(data.get("question"), str):
+                data["question"] = data["question"].strip()
+            raw_scope = data.get("scope")
+            if raw_scope is None:
+                data["scope"] = "all"
+            elif isinstance(raw_scope, str):
+                cleaned = raw_scope.strip().lower()
+                data["scope"] = cleaned or "all"
+        return data
