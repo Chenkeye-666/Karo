@@ -1,4 +1,4 @@
-"""已落地表（account 4 表 + timer 2 表 + twin 2 表 + brain 4 表 + solve 2 表 + palace 3 表 + 公共 ai_daily_quota，共 18 表）的模型 DDL 与 schema.sql 一致性测试。
+"""已落地表（account 4 表 + timer 2 表 + twin 4 表 + brain 4 表 + solve 2 表 + palace 3 表 + 公共 ai_daily_quota，共 20 表）的模型 DDL 与 schema.sql 一致性测试。
 
 比对：列名集合、类型族（沿用 _norm）、可空性、索引（名称 + 列顺序）、唯一约束（名称 + 列顺序）。
 不比对：列默认值（server_default 与 Python default 并存，语义不同）、ENUM(...) 与 VARCHAR(16) 字面差异
@@ -19,7 +19,7 @@ from app.modules.brain.models import BrainChunk, BrainDiary, BrainFile, BrainNot
 from app.modules.palace.models import PalaceItem, PalaceRoom, PalaceSkin
 from app.modules.solve.models import SolveSession, WrongQuestion
 from app.modules.timer.models import TimerSession, TimerCheckin
-from app.modules.twin.models import TwinMessage, TwinProfile
+from app.modules.twin.models import NotificationLog, TwinMemory, TwinMessage, TwinProfile
 
 TESTED_MODELS = {
     "user_account": UserAccount,
@@ -28,6 +28,8 @@ TESTED_MODELS = {
     "user_oauth": UserOAuth,
     "twin_profile": TwinProfile,
     "twin_message": TwinMessage,
+    "twin_memory": TwinMemory,
+    "notification_log": NotificationLog,
     "brain_file": BrainFile,
     "brain_note": BrainNote,
     "brain_diary": BrainDiary,
@@ -45,7 +47,7 @@ TESTED_MODELS = {
 # 基础设施表（不走 ORM 建模）
 INFRA_TABLES = {"schema_migration"}
 
-# 只有 schema.sql 没有 Model 的表（已清空：18 张建模表全部闭环；新增表不得静默 skip）
+# 只有 schema.sql 没有 Model 的表（已清空：20 张建模表全部闭环；新增表不得静默 skip）
 SKIPPED_TABLES = []
 
 LOOSE_STRING_TABLES = set()
@@ -224,6 +226,14 @@ def test_twin_message_consistency():
     _assert_consistent("twin_message", TwinMessage)
 
 
+def test_twin_memory_consistency():
+    _assert_consistent("twin_memory", TwinMemory)
+
+
+def test_notification_log_consistency():
+    _assert_consistent("notification_log", NotificationLog)
+
+
 def test_brain_file_consistency():
     _assert_consistent("brain_file", BrainFile)
 
@@ -307,11 +317,11 @@ def test_cutoff_by_max_duration_present_both_sides():
 
 
 def test_all_schema_tables_accounted_for():
-    """schema.sql 中全部 18 张业务/公共持久化表必须全部登记在 TESTED_MODELS 或 SKIPPED_TABLES，不得静默遗漏。"""
+    """schema.sql 中全部 20 张业务/公共持久化表必须全部登记在 TESTED_MODELS 或 SKIPPED_TABLES，不得静默遗漏。"""
     text = SCHEMA_PATH.read_text(encoding="utf-8")
     all_tables = set(re.findall(r"CREATE TABLE IF NOT EXISTS\s+`?(\w+)`?", text, re.IGNORECASE))
     business_tables = all_tables - INFRA_TABLES
-    assert len(business_tables) == 18
+    assert len(business_tables) == 20
     assert set(TESTED_MODELS) | set(SKIPPED_TABLES) == business_tables
     assert not (set(TESTED_MODELS) & set(SKIPPED_TABLES))
 

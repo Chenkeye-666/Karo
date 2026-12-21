@@ -136,6 +136,36 @@ CREATE TABLE IF NOT EXISTS twin_message (
   CONSTRAINT fk_msg_user FOREIGN KEY (user_id) REFERENCES user_account (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='学伴消息';
 
+CREATE TABLE IF NOT EXISTS twin_memory (
+  id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id           BIGINT UNSIGNED NOT NULL,
+  memory_type       VARCHAR(16) NOT NULL DEFAULT 'fact' COMMENT 'weakness/goal/habit/emotion/fact',
+  content           VARCHAR(500) NOT NULL,
+  content_hash      VARCHAR(64) NOT NULL,
+  source_message_id BIGINT UNSIGNED NULL,
+  created_at        DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at        DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_memory_user_hash (user_id, content_hash),
+  KEY idx_memory_user_time (user_id, created_at),
+  CONSTRAINT fk_memory_user FOREIGN KEY (user_id) REFERENCES user_account (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='学伴长期记忆';
+
+CREATE TABLE IF NOT EXISTS notification_log (
+  id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id     BIGINT UNSIGNED NOT NULL,
+  scene       VARCHAR(32) NOT NULL COMMENT 'care_crushed/encourage_anxious/celebrate_happy/check_in/welcome',
+  title       VARCHAR(64) NOT NULL DEFAULT '',
+  content     VARCHAR(500) NOT NULL,
+  local_date  VARCHAR(10) NOT NULL COMMENT '客户端自然日 YYYY-MM-DD',
+  status      VARCHAR(16) NOT NULL DEFAULT 'delivered' COMMENT 'delivered/clicked',
+  created_at  DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  KEY idx_notif_user_date (user_id, local_date),
+  KEY idx_notif_user_scene_time (user_id, scene, created_at),
+  CONSTRAINT fk_notif_user FOREIGN KEY (user_id) REFERENCES user_account (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='学伴主动消息与频控日志';
+
 CREATE TABLE IF NOT EXISTS brain_file (
   id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id      BIGINT UNSIGNED NOT NULL,
@@ -317,4 +347,6 @@ INSERT IGNORE INTO schema_migration (version, applied_at) VALUES
   ('015_brain_file_deleted_at', CURRENT_TIMESTAMP(3)),
   ('016_brain_note_deleted_at', CURRENT_TIMESTAMP(3)),
   ('017_brain_note_user_updated_idx', CURRENT_TIMESTAMP(3)),
-  ('018_twin_daily_login_date', CURRENT_TIMESTAMP(3));
+  ('018_twin_daily_login_date', CURRENT_TIMESTAMP(3)),
+  ('019_twin_memory', CURRENT_TIMESTAMP(3)),
+  ('020_notification_log', CURRENT_TIMESTAMP(3));

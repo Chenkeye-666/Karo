@@ -39,8 +39,8 @@ ENDPOINTS = [
     ("twin", "GET", "/api/v1/twin/profile", "TWN-07", "B", "W3", "§3 TWN-07", False, "done"),
     ("twin", "GET", "/api/v1/twin/messages", "TWN-08", "B", "W3", "§3 TWN-08", False, "done"),
     ("twin", "POST", "/api/v1/twin/messages", "TWN-03", "B", "W3", "§3 TWN-03", False, "done"),
-    ("twin", "POST", "/api/v1/twin/memory/search", "TWN-04", "B", "后续", "后续版本", False, "todo"),
-    ("twin", "GET", "/api/v1/twin/proactive", "TWN-06", "B", "后续", "后续版本", False, "todo"),
+    ("twin", "POST", "/api/v1/twin/memory/search", "TWN-04", "B", "V0.3", "§3 TWN-04", False, "done"),
+    ("twin", "GET", "/api/v1/twin/proactive", "TWN-06", "B", "V0.3", "§3 TWN-06", False, "done"),
     ("twin", "POST", "/api/v1/twin/intimacy", "TWN-07", "B", "W3", "§3 TWN-07", False, "done"),
     ("twin", "GET", "/api/v1/twin/mood", "TWN-05", "B", "W7", "§3 TWN-05", False, "done"),
     ("brain", "POST", "/api/v1/brain/files", "BRN-01", "B", "W4", "§4 BRN-01", False, "done"),
@@ -99,7 +99,7 @@ MYSQL_WIPE_TABLES = (
     "brain_chunk", "brain_diary", "brain_file", "brain_note",
     "palace_item", "palace_room", "palace_skin",
     "solve_session", "timer_checkin", "timer_session",
-    "twin_message", "twin_profile",
+    "notification_log", "twin_memory", "twin_message", "twin_profile",
     "user_oauth", "user_device", "user_profile", "user_account", "wrong_question",
 )
 
@@ -166,6 +166,8 @@ def other_user(app):
                 "solve_session",
                 "timer_checkin",
                 "timer_session",
+                "notification_log",
+                "twin_memory",
                 "twin_message",
                 "twin_profile",
                 "user_oauth",
