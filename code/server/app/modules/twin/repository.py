@@ -1,10 +1,14 @@
 """twin 数据访问层：所有查询必须带 user_id 过滤，禁止跨模块查表，不在本层 commit。"""
 
+import logging
+
 from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
 
 from app.extensions import db
 from app.modules.twin.models import NotificationLog, TwinMemory, TwinMessage, TwinProfile, utcnow_naive
+
+logger = logging.getLogger(__name__)
 
 
 def get_twin_profile(user_id, *, for_update=False):
@@ -219,11 +223,14 @@ def upsert_twin_memory(
             db.session.add(mem)
             db.session.flush()
     except IntegrityError:
+        # MySQL REPEATABLE READ 下 SAVEPOINT 回滚不刷新读快照，必须走当前读（FOR UPDATE）穿透旧快照
         existing = db.session.execute(
-            db.select(TwinMemory).where(
+            db.select(TwinMemory)
+            .where(
                 TwinMemory.user_id == user_id,
                 TwinMemory.content_hash == content_hash,
             )
+            .with_for_update()
         ).scalar_one_or_none()
         if existing is not None:
             existing.updated_at = ts
@@ -231,7 +238,9 @@ def upsert_twin_memory(
                 existing.source_message_id = source_message_id
             db.session.flush()
             return existing
-        raise
+        # 极端并发下刚被淘汰或外部删行时仅记日志，绝不因辅助记忆写入冲突回滚主对话消息
+        logger.warning("twin_memory concurrent upsert skipped after IntegrityError: user_id=%s", user_id)
+        return None
 
     total = db.session.execute(
         db.select(func.count(TwinMemory.id)).where(TwinMemory.user_id == user_id)

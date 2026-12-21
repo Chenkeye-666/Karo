@@ -256,8 +256,13 @@ def test_twn04_long_term_memory_extract_search_injection_privacy_cap_and_isolati
         r_bad = client.post("/api/v1/twin/memory/search", json=bad, headers=auth(t1))
         assert r_bad.status_code == 422 and r_bad.get_json()["error"]["code"] == "VALIDATION_ERROR", bad
 
-    # 2. 寒暄短句不入长期记忆；否定句「没做错」绝不误标 weakness
+    # 2. 寒暄短句、非第一人称纯问句、否定目标均不污染记忆库；否定句「没做错」绝不误标 weakness
     _parse_ndjson(client.post("/api/v1/twin/messages", json={"content": "你好"}, headers=auth(t1)))
+    _parse_ndjson(client.post("/api/v1/twin/messages", json={"content": "请问考研数学二考哪些内容？"}, headers=auth(t1)))
+    _parse_ndjson(client.post("/api/v1/twin/messages", json={"content": "我不想考研了，也没计划考公"}, headers=auth(t1)))
+    with app.app_context():
+        assert db.session.query(TwinMemory).filter_by(user_id=uid1).count() == 0
+
     _parse_ndjson(client.post("/api/v1/twin/messages", json={"content": "今天一套高数模拟题都没做错，太开心了！"}, headers=auth(t1)))
     with app.app_context():
         mems = db.session.query(TwinMemory).filter_by(user_id=uid1).all()
@@ -385,12 +390,12 @@ def test_twn06_proactive_rules_quiet_hours_limits_cooldown_privacy_and_isolation
     assert r_off.get_json()["data"] == {"items": [], "push_enabled": False, "suppressed_reason": "push_disabled"}
     assert client.put("/api/v1/account/privacy", json={"push_enabled": True}, headers=auth(t1)).status_code == 200
 
-    # 2. 夜间静默精准边界（Asia/Shanghai = UTC+8）：07:29（UTC 23:29）与 22:30（UTC 14:30）均静默不生成
+    # 2. 夜间静默精准边界（Asia/Shanghai = UTC+8）：07:29（UTC 23:29）与 22:30（UTC 14:30）均静默不生成（兼容 aware datetime 传参）
     with app.app_context():
         q_morning = twin_service.list_proactive(uid1, client_tz=shanghai, now_utc=datetime(2026, 12, 20, 23, 29, 0))
         assert q_morning["suppressed_reason"] == "quiet_hours" and q_morning["items"] == []
 
-        q_night = twin_service.list_proactive(uid1, client_tz=shanghai, now_utc=datetime(2026, 12, 21, 14, 30, 0))
+        q_night = twin_service.list_proactive(uid1, client_tz=shanghai, now_utc=datetime(2026, 12, 21, 22, 30, 0, tzinfo=shanghai))
         assert q_night["suppressed_reason"] == "quiet_hours" and q_night["items"] == []
 
     # 3. 触发低落情绪（crushed）→ 活跃时段 07:30（UTC 23:30）生成 care_crushed 安抚消息（严禁催促词）

@@ -10,8 +10,11 @@ MAX_MEMORY_CONTENT_LEN = 200
 MAX_CANDIDATES_PER_MESSAGE = 2
 MIN_MEMORY_SENTENCE_LEN = 6
 
-# 直接修饰关键词的否定前缀，防止“没做错”“绝不放弃”等正向句子被误提炼为薄弱项
-_NEGATION_PREFIX_RE = re.compile(r"(?:绝不|决不|毫不|并不|不会|不想|不要|不用|不必|不再|没有|未曾|别|没|未|非|无|不)$")
+# 同一小句内修饰关键词的否定前缀（含“没计划/不打算/不准备”复合否定），防“没做错”“没计划考公”等误入记忆
+_NEGATION_PREFIX_RE = re.compile(
+    r"(?:绝不|决不|毫不|并不|不会|不想|不要|不用|不必|不再|没有|未曾|不打算|没打算|不计划|没计划|不准备|没准备|别|没|未|非|无|不)$"
+)
+_CLAUSE_SEP_RE = re.compile(r"[,，、;；:：]")
 
 _WEAKNESS_KEYWORDS = (
     "老错",
@@ -186,7 +189,9 @@ _STOP_ASCII = frozenset(
     }
 )
 
-_SENTENCE_SPLIT_RE = re.compile(r"[。！？!?；;\r\n]+")
+_SENTENCE_WITH_PUNCT_RE = re.compile(r"[^。！？!?；;\r\n]+[。！？!?；;]?")
+_QUESTION_END_RE = re.compile(r"[?？]\s*$")
+_QUESTION_HEAD_RE = re.compile(r"^(?:请问|帮我|怎么|如何|什么|哪些|能否|可以)")
 _ASCII_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_+#./^-]*")
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 _HASH_STRIP_RE = re.compile(r"[\s,，.。!！?？;；:：、\"'“”‘’()（）\[\]【】<>《》~～\-—]+")
@@ -213,15 +218,20 @@ def _has_unnegated_keyword(text: str, keywords: tuple[str, ...]) -> bool:
             pos = text.find(kw, start)
             if pos < 0:
                 break
-            prefix = text[max(0, pos - 4) : pos].rstrip()
+            raw_prefix = text[max(0, pos - 6) : pos]
+            prefix = _CLAUSE_SEP_RE.split(raw_prefix)[-1].rstrip()
             if not _NEGATION_PREFIX_RE.search(prefix):
                 return True
             start = pos + len(kw)
     return False
 
 
-def _has_any_keyword(text: str, keywords: tuple[str, ...]) -> bool:
-    return any(kw in text for kw in keywords)
+def _is_impersonal_question(raw_sentence: str) -> bool:
+    """判断是否为不含第一人称陈述的纯问句（如「请问考研数学考什么？」），避免垃圾问句污染长期记忆。"""
+    s = (raw_sentence or "").strip()
+    if "我" in s:
+        return False
+    return bool(_QUESTION_END_RE.search(s) or _QUESTION_HEAD_RE.search(s))
 
 
 def memory_content_hash(content: str) -> str:
@@ -236,8 +246,8 @@ def extract_memory_candidates(user_content: str, emotion: str = "calm") -> list[
 
     设计原则：
     - 零额外 LLM 调用，不消耗 AI_DAILY_QUOTA_PER_USER，不增加首字或落库延迟；
-    - 过滤寒暄与过短消息（< 6 字）；
-    - 薄弱项提炼带否定前缀屏蔽，防止“没做错”误入薄弱点；
+    - 过滤寒暄、过短消息（< 6 字）与非第一人称纯问句；
+    - weakness / goal / habit 均带否定前缀屏蔽，防「没做错」「不想考研」误入库；
     - 最多产出 2 条，避免单条消息刷屏记忆表。
     """
     cleaned = re.sub(r"[\x00-\x1f\x7f]+", " ", str(user_content or "")).strip()
@@ -248,10 +258,14 @@ def extract_memory_candidates(user_content: str, emotion: str = "calm") -> list[
     if len(bare) < MIN_MEMORY_SENTENCE_LEN or bare in _SMALL_TALK_EXACT:
         return []
 
-    raw_sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(cleaned) if s.strip()]
-    sentences = [s for s in raw_sentences if len(_HASH_STRIP_RE.sub("", s)) >= MIN_MEMORY_SENTENCE_LEN]
+    raw_sentences = [m.group(0).strip() for m in _SENTENCE_WITH_PUNCT_RE.finditer(cleaned) if m.group(0).strip()]
+    sentences = [
+        (raw, raw.rstrip("。！？!?；; "))
+        for raw in raw_sentences
+        if len(_HASH_STRIP_RE.sub("", raw)) >= MIN_MEMORY_SENTENCE_LEN
+    ]
     if not sentences:
-        sentences = [cleaned]
+        sentences = [(cleaned, cleaned.rstrip("。！？!?；; "))]
 
     picked: list[tuple[str, str]] = []
     seen_hashes: set[str] = set()
@@ -268,19 +282,19 @@ def extract_memory_candidates(user_content: str, emotion: str = "calm") -> list[
         seen_hashes.add(h)
         picked.append((mem_type, snippet))
 
-    for sent in sentences:
+    for raw_sent, sent in sentences:
         if _has_unnegated_keyword(sent, _WEAKNESS_KEYWORDS):
             _add("weakness", sent)
             break
 
-    for sent in sentences:
-        if _has_any_keyword(sent, _GOAL_KEYWORDS):
+    for raw_sent, sent in sentences:
+        if not _is_impersonal_question(raw_sent) and _has_unnegated_keyword(sent, _GOAL_KEYWORDS):
             _add("goal", sent)
             break
 
     if len(picked) < MAX_CANDIDATES_PER_MESSAGE:
-        for sent in sentences:
-            if _has_any_keyword(sent, _HABIT_KEYWORDS):
+        for raw_sent, sent in sentences:
+            if not _is_impersonal_question(raw_sent) and _has_unnegated_keyword(sent, _HABIT_KEYWORDS):
                 _add("habit", sent)
                 break
 

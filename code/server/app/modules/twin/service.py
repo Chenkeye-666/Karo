@@ -563,7 +563,12 @@ def list_proactive(user_id: int, client_tz=None, *, now_utc: datetime | None = N
     if not push_enabled:
         return {"items": [], "push_enabled": False, "suppressed_reason": "push_disabled"}
 
-    utc_now = (now_utc or utcnow_naive()).replace(tzinfo=None)
+    if now_utc is None:
+        utc_now = utcnow_naive()
+    elif now_utc.tzinfo is not None:
+        utc_now = now_utc.astimezone(timezone.utc).replace(tzinfo=None)
+    else:
+        utc_now = now_utc
     tz = client_tz or timezone.utc
     now_local = utc_now.replace(tzinfo=timezone.utc).astimezone(tz)
     local_date = now_local.date().isoformat()
@@ -579,8 +584,7 @@ def list_proactive(user_id: int, client_tz=None, *, now_utc: datetime | None = N
 
     profile = repository.get_twin_profile(user_id)
     latest_msg_at = repository.get_latest_message_time(user_id)
-    candidate = _evaluate_proactive_candidate(portrait, profile, latest_msg_at, utc_now)
-    if candidate is None:
+    if _evaluate_proactive_candidate(portrait, profile, latest_msg_at, utc_now) is None:
         items = repository.list_proactive_messages(user_id, limit=20)
         return {
             "items": [item.to_dict() for item in items],
@@ -588,31 +592,36 @@ def list_proactive(user_id: int, client_tz=None, *, now_utc: datetime | None = N
             "suppressed_reason": "no_trigger",
         }
 
-    scene, title, content = candidate
-    # 确保 twin_profile 存在并开启新事务加行锁串行化同用户并发拉取，防双击重复写两条主动消息
+    # 确保 twin_profile 存在并开启新事务加行锁串行化同用户并发拉取，在锁内重读最新状态防过期或双击重发
     _ensure_profile_row(user_id, portrait)
     db.session.commit()
 
     suppressed_reason = None
     window_start = utc_now - timedelta(hours=PROACTIVE_COOLDOWN_HOURS)
     try:
-        repository.get_twin_profile(user_id, for_update=True)
-        day_cnt = repository.count_notifications_for_day(user_id, local_date)
-        rolling_cnt = repository.count_notifications_since(user_id, window_start)
-        if day_cnt >= PROACTIVE_DAILY_LIMIT or rolling_cnt >= PROACTIVE_DAILY_LIMIT:
-            suppressed_reason = "daily_limit"
-        elif repository.has_recent_notification_for_scene(user_id, scene, window_start):
-            suppressed_reason = "cooldown"
+        locked_profile = repository.get_twin_profile(user_id, for_update=True)
+        latest_msg_at = repository.get_latest_message_time(user_id)
+        candidate = _evaluate_proactive_candidate(portrait, locked_profile, latest_msg_at, utc_now)
+        if candidate is None:
+            suppressed_reason = "no_trigger"
         else:
-            repository.create_notification_log(
-                user_id,
-                scene=scene,
-                title=title,
-                content=content,
-                local_date=local_date,
-                status="delivered",
-                now=utc_now,
-            )
+            scene, title, content = candidate
+            day_cnt = repository.count_notifications_for_day(user_id, local_date)
+            rolling_cnt = repository.count_notifications_since(user_id, window_start)
+            if day_cnt >= PROACTIVE_DAILY_LIMIT or rolling_cnt >= PROACTIVE_DAILY_LIMIT:
+                suppressed_reason = "daily_limit"
+            elif repository.has_recent_notification_for_scene(user_id, scene, window_start):
+                suppressed_reason = "cooldown"
+            else:
+                repository.create_notification_log(
+                    user_id,
+                    scene=scene,
+                    title=title,
+                    content=content,
+                    local_date=local_date,
+                    status="delivered",
+                    now=utc_now,
+                )
         items = repository.list_proactive_messages(user_id, limit=20)
         serialized = [item.to_dict() for item in items]
         db.session.commit()
