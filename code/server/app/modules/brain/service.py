@@ -1,4 +1,4 @@
-"""brain 服务层：实现 W4 7 个端点（BRN-01/02/03/05）及供 palace PLS-03/04 调用的只读归属校验。"""
+"""brain 服务层：实现全部 12 个端点（BRN-01~06）及供 palace PLS-03/04 调用的只读归属校验。"""
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -12,13 +12,17 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from flask import current_app
+from pypdf import PdfReader
+from pypdf.errors import FileNotDecryptedError, PdfReadError, PdfStreamError
 from sqlalchemy.exc import IntegrityError
 
-from app.common import storage
+from app.common import ai_client, storage
 from app.common.errors import ApiError
+from app.common.streaming import ndjson_delta, ndjson_done
+from app.common.subjects import DEFAULT_SUBJECT_TAG, normalize_subject_filter, normalize_subject_tag
 from app.extensions import db
 from app.modules.account import service as account_service
-from app.modules.brain import repository
+from app.modules.brain import rag, repository
 from app.modules.brain.models import utcnow_naive
 
 logger = logging.getLogger(__name__)
@@ -33,33 +37,39 @@ EXT_TO_FILE_TYPE = {
     ".txt": "txt",
 }
 
-CHUNK_SIZE = 500
+CHUNK_SIZE = rag.DEFAULT_CHUNK_SIZE
+CHUNK_OVERLAP = rag.DEFAULT_CHUNK_OVERLAP
 SUMMARY_MAX_LEN = 200
 MAX_INT64 = (1 << 63) - 1
 DEFAULT_MAX_DOCX_XML_BYTES = 10 * 1024 * 1024
-DEFAULT_MAX_CHUNKS = 500
+DEFAULT_MAX_CHUNKS = rag.DEFAULT_MAX_CHUNKS
+DEFAULT_MAX_PDF_PAGES = 200
 DOCX_MAX_XML_ELEMENTS = 200_000
 DOCX_READ_CHUNK_BYTES = 64 * 1024
 OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+BRAIN_CHAT_MAX_TOKENS = 1024
+BRAIN_IMAGE_OCR_PROMPT = (
+    "请准确提取这张学习资料图片中的全部文字、标题、要点与数学公式（公式可用简洁 LaTeX 表示），"
+    "保持原有段落结构，不要额外扩写或臆造图片中未出现的内容。"
+)
 
 _PARSE_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="brain-parse")
 _PARSE_QUEUE_SLOTS = threading.BoundedSemaphore(16)
 
 
-def _split_chunks(text: str, chunk_size: int = CHUNK_SIZE, max_chunks: int | None = None) -> list[str]:
-    """将纯文本规范空白并按固定长度切成非空切片列表（带上限保护防大文件写爆切片表）。"""
-    normalized = re.sub(r"\r\n?", "\n", text or "").strip()
-    if not normalized:
-        return []
-    cap = max_chunks if max_chunks is not None else DEFAULT_MAX_CHUNKS
-    chunks = []
-    for i in range(0, len(normalized), chunk_size):
-        piece = normalized[i : i + chunk_size].strip()
-        if piece:
-            chunks.append(piece)
-            if cap > 0 and len(chunks) >= cap:
-                break
-    return chunks
+def _split_chunks(
+    text: str,
+    chunk_size: int = CHUNK_SIZE,
+    max_chunks: int | None = None,
+    chunk_overlap: int = CHUNK_OVERLAP,
+) -> list[str]:
+    """段落/标题优先 + 450 字块长 / 80 字重叠滑动切片（带上限保护防大文件写爆切片表）。"""
+    return rag.split_semantic_chunks(
+        text,
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
+        max_chunks=max_chunks,
+    )
 
 
 def _make_summary(text: str, fallback: str) -> str:
@@ -134,14 +144,96 @@ def _extract_docx_text(raw_bytes: bytes, max_xml_bytes: int = DEFAULT_MAX_DOCX_X
     return "\n".join(paragraphs)
 
 
-def _extract_pdf_text(raw_bytes: bytes) -> str:
-    if not raw_bytes.startswith(b"%PDF-"):
-        raise ValueError("无效的 PDF 文件头")
-    # 轻量提取未压缩 PDF 文本串，无法直接提取时由上层生成结构化摘要，不引入重型 C 依赖
+def _extract_legacy_pdf_literals(raw_bytes: bytes) -> str:
+    """极简无 xref 明文 PDF 括号串兜底（仅用于兼容含 %%EOF 的极简明文文本流样本）。"""
     decoded = raw_bytes.decode("latin-1", errors="ignore")
     parts = re.findall(r"\(([^()\\]{2,200})\)", decoded)
     readable = [p.strip() for p in parts if sum(ch.isprintable() for ch in p) >= len(p) * 0.8]
     return " ".join(readable).strip()
+
+
+def _extract_pdf_text(raw_bytes: bytes, *, max_pages: int = DEFAULT_MAX_PDF_PAGES) -> str:
+    """使用 pypdf 真实解析压缩中文/多页 PDF；加密或损坏 PDF 抛 ValueError 交由上层标 failed。"""
+    if not raw_bytes.startswith(b"%PDF-"):
+        raise ValueError("无效的 PDF 文件头")
+
+    try:
+        reader = PdfReader(io.BytesIO(raw_bytes), strict=False)
+        if reader.is_encrypted:
+            try:
+                decrypted = reader.decrypt("")
+            except Exception as exc:
+                raise ValueError("PDF 已加密，无法解析") from exc
+            if not decrypted:
+                raise ValueError("PDF 已加密，无法解析")
+
+        pages = reader.pages[:max_pages] if max_pages > 0 else reader.pages
+        if not pages:
+            raise ValueError("PDF 缺少有效页面")
+
+        page_texts = []
+        for page in pages:
+            extracted = (page.extract_text() or "").strip()
+            if extracted:
+                page_texts.append(extracted)
+        return "\n\n".join(page_texts).strip()
+    except FileNotDecryptedError as exc:
+        raise ValueError("PDF 已加密，无法解析") from exc
+    except ValueError as exc:
+        if "加密" in str(exc):
+            raise
+        if b"/Encrypt" not in raw_bytes and b"%%EOF" in raw_bytes:
+            legacy = _extract_legacy_pdf_literals(raw_bytes)
+            if legacy:
+                return legacy
+        raise ValueError("PDF 文件损坏或无法解析") from exc
+    except (PdfReadError, PdfStreamError, KeyError, IndexError, TypeError) as exc:
+        if b"/Encrypt" not in raw_bytes and b"%%EOF" in raw_bytes:
+            legacy = _extract_legacy_pdf_literals(raw_bytes)
+            if legacy:
+                return legacy
+        raise ValueError("PDF 文件损坏或无法解析") from exc
+
+
+def _extract_image_text(
+    raw_bytes: bytes,
+    ext: str,
+    *,
+    user_id: int | None,
+    fallback_text: str,
+) -> tuple[str, str]:
+    """校验图片魔数并调用公共 ai_client.vision_extract 抽取文字；额度超限/超 10MB 优雅降级保留归档。"""
+    if ext == ".png":
+        if not raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("无效的 PNG 图片文件头")
+        mime_type = "image/png"
+    elif ext in (".jpg", ".jpeg"):
+        if not raw_bytes.startswith(b"\xff\xd8\xff"):
+            raise ValueError("无效的 JPEG 图片文件头")
+        mime_type = "image/jpeg"
+    else:
+        raise ValueError(f"不支持的图片后缀：{ext}")
+
+    try:
+        extracted = ai_client.vision_extract(
+            raw_bytes,
+            mime_type=mime_type,
+            prompt=BRAIN_IMAGE_OCR_PROMPT,
+            user_id=user_id,
+            mock_reply=fallback_text,
+        )
+        return extracted.strip(), fallback_text
+    except ai_client.AIClientError as exc:
+        # 上游视觉模型临时失败 → 抛 ValueError 标记 failed，允许用户稍后重传重试 OCR
+        raise ValueError("图片 OCR 服务暂时不可用，请稍后重试") from exc
+    except ApiError as exc:
+        if exc.code == "AI_QUOTA_EXCEEDED":
+            logger.warning("brain image OCR quota exceeded, keeping archive fallback: user_id=%s", user_id)
+            return "", f"{fallback_text}（今日识图额度已用完，已保留原图归档）"
+        if exc.code == "FILE_TOO_LARGE":
+            logger.warning("brain image exceeds vision size limit, keeping archive fallback: user_id=%s", user_id)
+            return "", f"{fallback_text}（图片超过识图体积上限，已保留原图归档）"
+        raise ValueError(exc.message) from exc
 
 
 def _extract_file_content(
@@ -150,8 +242,10 @@ def _extract_file_content(
     ext: str,
     raw_bytes: bytes,
     *,
+    user_id: int | None = None,
     max_xml_bytes: int = DEFAULT_MAX_DOCX_XML_BYTES,
     max_chunks: int = DEFAULT_MAX_CHUNKS,
+    max_pdf_pages: int = DEFAULT_MAX_PDF_PAGES,
 ) -> tuple[str, list[str]]:
     """按文件类型抽取文本并生成 (summary, chunks)。解析损坏文件抛 ValueError 交由上层标 failed。"""
     size_bytes = len(raw_bytes)
@@ -173,37 +267,48 @@ def _extract_file_content(
         return _make_summary("", fallback_text), [fallback_text]
 
     if file_type == "pdf":
-        text = _extract_pdf_text(raw_bytes)
+        text = _extract_pdf_text(raw_bytes, max_pages=max_pdf_pages)
         chunks = _split_chunks(text, max_chunks=max_chunks) or [fallback_text]
         return _make_summary(text, fallback_text), chunks
 
     if file_type == "image":
-        if ext == ".png" and not raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise ValueError("无效的 PNG 图片文件头")
-        if ext in (".jpg", ".jpeg") and not raw_bytes.startswith(b"\xff\xd8\xff"):
-            raise ValueError("无效的 JPEG 图片文件头")
-        return _make_summary("", fallback_text), [fallback_text]
+        text, effective_fallback = _extract_image_text(
+            raw_bytes, ext, user_id=user_id, fallback_text=fallback_text
+        )
+        chunks = _split_chunks(text, max_chunks=max_chunks) or [effective_fallback]
+        return _make_summary(text, effective_fallback), chunks
 
     raise ValueError(f"不支持的文件类型：{file_type}")
 
 
 def _parse_and_persist(user_id: int, file_id: int, title: str, file_type: str, ext: str, oss_url: str) -> None:
-    """从存储读取文件执行解析并写回 brain_chunk + 更新 brain_file.parse_status（ok / failed）。"""
+    """从存储读取文件执行解析并写回 brain_chunk + 更新 brain_file.parse_status（ok / failed）。
+
+    在进入耗时的 PDF/视觉 OCR 解析前先释放 DB 连接，避免长耗时 I/O 占用连接池。
+    """
     rec = repository.get_file_by_id(user_id, file_id)
     if rec is None:
         return
+    max_xml_bytes = int(current_app.config.get("BRAIN_MAX_DOCX_XML_BYTES", DEFAULT_MAX_DOCX_XML_BYTES))
+    max_chunks = int(current_app.config.get("BRAIN_MAX_CHUNKS", DEFAULT_MAX_CHUNKS))
+    max_pdf_pages = int(current_app.config.get("BRAIN_MAX_PDF_PAGES", DEFAULT_MAX_PDF_PAGES))
+    db.session.remove()
+
     try:
         raw_bytes = storage.read_stored_bytes(oss_url)
-        max_xml_bytes = int(current_app.config.get("BRAIN_MAX_DOCX_XML_BYTES", DEFAULT_MAX_DOCX_XML_BYTES))
-        max_chunks = int(current_app.config.get("BRAIN_MAX_CHUNKS", DEFAULT_MAX_CHUNKS))
         summary, chunks = _extract_file_content(
             title,
             file_type,
             ext,
             raw_bytes,
+            user_id=user_id,
             max_xml_bytes=max_xml_bytes,
             max_chunks=max_chunks,
+            max_pdf_pages=max_pdf_pages,
         )
+        rec = repository.get_file_by_id(user_id, file_id)
+        if rec is None or rec.oss_url != oss_url or rec.parse_status != "parsing":
+            return
         repository.replace_chunks(user_id, "file", file_id, chunks)
         rec.summary = summary
         rec.parse_status = "ok"
@@ -213,7 +318,7 @@ def _parse_and_persist(user_id: int, file_id: int, title: str, file_type: str, e
         db.session.rollback()
         try:
             rec = repository.get_file_by_id(user_id, file_id)
-            if rec is not None:
+            if rec is not None and rec.oss_url == oss_url and rec.parse_status == "parsing":
                 rec.parse_status = "failed"
                 db.session.commit()
         except Exception:
@@ -224,7 +329,7 @@ def _parse_and_persist(user_id: int, file_id: int, title: str, file_type: str, e
         db.session.rollback()
         try:
             rec = repository.get_file_by_id(user_id, file_id)
-            if rec is not None:
+            if rec is not None and rec.oss_url == oss_url and rec.parse_status == "parsing":
                 rec.parse_status = "failed"
                 db.session.commit()
         except Exception:
@@ -301,7 +406,8 @@ def upload_file(user_id: int, file_storage, payload: dict) -> dict:
 
     file_hash = hashlib.sha256(raw_bytes).hexdigest()
     title = _normalize_title(filename)
-    subject_tag = payload.get("subject_tag") or ""
+    raw_subject = (payload.get("subject_tag") or "").strip()
+    subject_tag = normalize_subject_tag(raw_subject)
     now = utcnow_naive()
     stale_seconds = int(current_app.config.get("BRAIN_STALE_PARSING_SECONDS", 300))
     stale_before = now - timedelta(seconds=stale_seconds)
@@ -316,6 +422,12 @@ def upload_file(user_id: int, file_storage, payload: dict) -> dict:
 
         oss_url = storage.save_bytes(user_id, filename, raw_bytes, namespace="brain")
         old_url = existing.oss_url
+        if raw_subject:
+            retry_subject = subject_tag
+        elif not (existing.subject_tag or "").strip():
+            retry_subject = DEFAULT_SUBJECT_TAG
+        else:
+            retry_subject = None
         try:
             claimed = repository.claim_file_for_retry(
                 user_id,
@@ -323,7 +435,7 @@ def upload_file(user_id: int, file_storage, payload: dict) -> dict:
                 title=title,
                 file_type=file_type,
                 oss_url=oss_url,
-                subject_tag=subject_tag,
+                subject_tag=retry_subject,
                 stale_before=stale_before,
                 now=now,
             )
@@ -390,7 +502,7 @@ def list_files(user_id: int, params: dict) -> dict:
         user_id,
         keyword=params.get("keyword"),
         file_type=params.get("file_type"),
-        subject_tag=params.get("subject_tag"),
+        subject_tag=normalize_subject_filter(params.get("subject_tag")),
         page=params["page"],
         page_size=params["page_size"],
     )
@@ -515,11 +627,216 @@ def get_linkable_resource(user_id: int, resource_type: str, resource_id: int) ->
     return None
 
 
-def update_note(user_id, note_id, payload):
-    """BRN-06：编辑笔记 / 自动草稿（后续版本）。"""
-    raise NotImplementedError("brain.update_note 待实现（BRN-06）")
+def _unlink_palace_resource(user_id: int, resource_type: str, resource_id: int) -> None:
+    """跨模块联动解绑记忆宫殿关联物品（延迟导入避免与 palace/service.py 循环依赖）。"""
+    from app.modules.palace import service as palace_service
+
+    unlink_fn = getattr(palace_service, "unlink_by_resource", None)
+    if callable(unlink_fn):
+        unlink_fn(user_id, resource_type, resource_id)
 
 
-def chat(user_id, payload):
-    """BRN-04：基于本人资料问答（后续版本）。"""
-    raise NotImplementedError("brain.chat 待实现（BRN-04）")
+def delete_file(user_id: int, file_id: int) -> dict:
+    """BRN-06：软删本人文件、物理清理切片、改写 hash 防重传 409、联动解绑宫殿物品并在提交后清理存储对象。"""
+    account_service.ensure_active_user(user_id)
+    if file_id < 1 or file_id > MAX_INT64:
+        raise ApiError("NOT_FOUND", "文件不存在或不属于当前用户", 404)
+
+    try:
+        # 锁行后再读取 oss_url / hash，防止与并发失败重试上传竞态导致新落盘文件成孤儿
+        rec = repository.get_file_by_id(user_id, file_id, for_update=True)
+        if rec is None:
+            db.session.rollback()
+            raise ApiError("NOT_FOUND", "文件不存在或不属于当前用户", 404)
+
+        old_oss_url = rec.oss_url
+        deleted_hash = f"deleted:{rec.id}:{(rec.hash or '')[:32]}"[:64]
+        now = utcnow_naive()
+        deleted = repository.soft_delete_brain_file(user_id, file_id, deleted_hash=deleted_hash, now=now)
+        if not deleted:
+            db.session.rollback()
+            raise ApiError("NOT_FOUND", "文件不存在或不属于当前用户", 404)
+        repository.delete_chunks(user_id, "file", file_id)
+        db.session.flush()
+        _unlink_palace_resource(user_id, "file", file_id)
+        db.session.commit()
+    except ApiError:
+        raise
+    except Exception:
+        db.session.rollback()
+        raise
+
+    if old_oss_url:
+        try:
+            storage.delete_stored_file(old_oss_url)
+        except Exception:
+            logger.warning("brain delete stored file failed: user_id=%s file_id=%s", user_id, file_id, exc_info=True)
+    return {}
+
+
+def list_notes(user_id: int, params: dict) -> dict:
+    """BRN-02：按关键词 / 标签筛选分页返回本人未删笔记列表（updated_at DESC, id DESC）。"""
+    account_service.ensure_active_user(user_id)
+    items, total = repository.list_brain_notes(
+        user_id,
+        keyword=params.get("keyword"),
+        tag=params.get("tag"),
+        page=params["page"],
+        page_size=params["page_size"],
+    )
+    return {
+        "items": [note.to_list_dict(_make_summary(note.content_md, note.title)) for note in items],
+        "total": total,
+        "page": params["page"],
+    }
+
+
+def update_note(user_id: int, note_id: int, payload: dict) -> dict:
+    """BRN-06：编辑 Markdown 笔记（支持 version 乐观锁冲突 409、正文变更同步重切片）。"""
+    account_service.ensure_active_user(user_id)
+    if note_id < 1 or note_id > MAX_INT64:
+        raise ApiError("NOT_FOUND", "笔记不存在或不属于当前用户", 404)
+
+    note = repository.get_note_by_id(user_id, note_id)
+    if note is None:
+        raise ApiError("NOT_FOUND", "笔记不存在或不属于当前用户", 404)
+
+    expected_version = payload.get("version")
+    if expected_version is not None and int(note.version) != int(expected_version):
+        raise ApiError("NOTE_VERSION_CONFLICT", "笔记已在其他位置更新，请刷新后重试", 409)
+
+    update_fields = {k: payload[k] for k in ("title", "content_md", "tags") if k in payload}
+    now = utcnow_naive()
+    try:
+        updated = repository.update_brain_note(
+            user_id,
+            note_id,
+            update_fields,
+            expected_version=expected_version,
+            now=now,
+        )
+        if not updated:
+            db.session.rollback()
+            latest = repository.get_note_by_id(user_id, note_id)
+            if latest is None:
+                raise ApiError("NOT_FOUND", "笔记不存在或不属于当前用户", 404)
+            raise ApiError("NOTE_VERSION_CONFLICT", "笔记已在其他位置更新，请刷新后重试", 409)
+
+        if "content_md" in update_fields:
+            max_chunks = int(current_app.config.get("BRAIN_MAX_CHUNKS", DEFAULT_MAX_CHUNKS))
+            chunks = _split_chunks(update_fields["content_md"], max_chunks=max_chunks)
+            repository.replace_chunks(user_id, "note", note_id, chunks, now=now)
+
+        # 仍在 UPDATE 行锁保护内重读并序列化，避免提交后被并发删除导致已成功的 PATCH 误报 404
+        db.session.expire(note)
+        refreshed = repository.get_note_by_id(user_id, note_id)
+        if refreshed is None:
+            db.session.rollback()
+            raise ApiError("NOT_FOUND", "笔记不存在或不属于当前用户", 404)
+        result = refreshed.to_dict()
+        db.session.commit()
+    except ApiError:
+        raise
+    except Exception:
+        db.session.rollback()
+        raise
+
+    return result
+
+
+def delete_note(user_id: int, note_id: int) -> dict:
+    """BRN-06：软删本人笔记、物理清理切片并联动解绑宫殿物品。"""
+    account_service.ensure_active_user(user_id)
+    if note_id < 1 or note_id > MAX_INT64:
+        raise ApiError("NOT_FOUND", "笔记不存在或不属于当前用户", 404)
+
+    note = repository.get_note_by_id(user_id, note_id)
+    if note is None:
+        raise ApiError("NOT_FOUND", "笔记不存在或不属于当前用户", 404)
+
+    now = utcnow_naive()
+    try:
+        deleted = repository.soft_delete_brain_note(user_id, note_id, now=now)
+        if not deleted:
+            db.session.rollback()
+            raise ApiError("NOT_FOUND", "笔记不存在或不属于当前用户", 404)
+        repository.delete_chunks(user_id, "note", note_id)
+        db.session.flush()
+        _unlink_palace_resource(user_id, "note", note_id)
+        db.session.commit()
+    except ApiError:
+        raise
+    except Exception:
+        db.session.rollback()
+        raise
+
+    return {}
+
+
+def stream_chat_events(user_id: int, payload: dict, client_tz=None):
+    """BRN-04：基于本人资料的带引用 NDJSON 流式 RAG 问答。
+
+    - 严禁跨用户检索；仅检索本人有效笔记与 parse_status='ok' 的文件切片；
+    - 检索完成后立即释放 DB 连接，绝不跨流式持有连接池；
+    - 零命中短路：不调大模型、不扣 AI 日配额，直接流式返回确定性未找到提示与 citations: []；
+    - 命中后将 Top-6 切片包裹 <reference> 标签防提示词注入，末帧 done.data 回 {answer, citations}。
+    """
+    account_service.ensure_active_user(user_id)
+    question = payload["question"]
+    scope = payload["scope"]
+
+    candidates = repository.list_rag_candidate_chunks(user_id, scope=scope)
+    db.session.remove()
+
+    hits = rag.bm25_rank(question, candidates, top_k=rag.RAG_TOP_K)
+    if not hits:
+        def _no_hit_events():
+            for i in range(0, len(rag.NO_HIT_ANSWER), 12):
+                piece = rag.NO_HIT_ANSWER[i : i + 12]
+                if piece:
+                    yield ndjson_delta(piece)
+            yield ndjson_done({"answer": rag.NO_HIT_ANSWER, "citations": []})
+
+        return _no_hit_events()
+
+    citations = [
+        {
+            "source_type": hit["source_type"],
+            "source_id": hit["source_id"],
+            "title": hit["title"],
+            "seq": hit["seq"],
+            "snippet": hit["snippet"],
+        }
+        for hit in hits
+    ]
+    llm_messages = rag.build_rag_messages(question, hits)
+    mock_reply = rag.build_rag_mock_answer(question, hits)
+
+    chunk_iter = ai_client.stream_chat(
+        llm_messages,
+        user_id=user_id,
+        client_tz=client_tz,
+        mock_reply=mock_reply,
+        temperature=0.3,
+        max_tokens=BRAIN_CHAT_MAX_TOKENS,
+    )
+
+    def _rag_events():
+        collected = []
+        for delta in chunk_iter:
+            if not delta:
+                continue
+            collected.append(delta)
+            yield ndjson_delta(delta)
+
+        full_answer = "".join(collected).strip()
+        if not full_answer:
+            raise ai_client.AIClientError()
+        yield ndjson_done({"answer": full_answer, "citations": citations})
+
+    return _rag_events()
+
+
+def chat(user_id, payload, client_tz=None):
+    """BRN-04 便捷别名：返回 NDJSON 事件流生成器。"""
+    return stream_chat_events(user_id, payload, client_tz=client_tz)

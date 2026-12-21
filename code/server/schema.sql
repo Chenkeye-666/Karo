@@ -4,7 +4,7 @@
 
 CREATE TABLE IF NOT EXISTS user_account (
   id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  phone         VARCHAR(20)  NOT NULL COMMENT '手机号（后续加密+盲索引）',
+  phone         VARCHAR(20)  NULL COMMENT '手机号（微信登录未绑定时可为 NULL）',
   nickname      VARCHAR(20)  NOT NULL DEFAULT '',
   avatar_url    VARCHAR(255) NOT NULL DEFAULT '',
   grade         VARCHAR(16)  NOT NULL DEFAULT '',
@@ -46,11 +46,26 @@ CREATE TABLE IF NOT EXISTS user_device (
   platform       VARCHAR(16) NOT NULL DEFAULT '',
   last_active_at DATETIME(3) NULL,
   revoked_at     DATETIME(3) NULL,
+  token_version  INT NOT NULL DEFAULT 1 COMMENT '设备会话版本号，下线递增防重登复活旧 token',
   created_at     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   UNIQUE KEY uk_device_user (user_id, device_id),
   CONSTRAINT fk_device_user FOREIGN KEY (user_id) REFERENCES user_account (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='登录设备';
+
+CREATE TABLE IF NOT EXISTS user_oauth (
+  id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id    BIGINT UNSIGNED NOT NULL,
+  provider   VARCHAR(16) NOT NULL DEFAULT 'wechat' COMMENT 'wechat',
+  openid     VARCHAR(64) NOT NULL,
+  unionid    VARCHAR(64) NOT NULL DEFAULT '',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_oauth_provider_openid (provider, openid),
+  KEY idx_oauth_user (user_id),
+  CONSTRAINT fk_oauth_user FOREIGN KEY (user_id) REFERENCES user_account (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='第三方登录绑定';
 
 CREATE TABLE IF NOT EXISTS timer_session (
   id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -100,6 +115,7 @@ CREATE TABLE IF NOT EXISTS twin_profile (
   emotion       VARCHAR(16) NOT NULL DEFAULT 'calm' COMMENT 'happy/calm/anxious/crushed',
   intimacy      INT NOT NULL DEFAULT 0,
   mood_today    VARCHAR(16) NOT NULL DEFAULT '',
+  last_daily_login_date VARCHAR(10) NOT NULL DEFAULT '' COMMENT '最近一次 daily_login 计分客户端自然日 YYYY-MM-DD',
   created_at    DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at    DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
@@ -120,6 +136,36 @@ CREATE TABLE IF NOT EXISTS twin_message (
   CONSTRAINT fk_msg_user FOREIGN KEY (user_id) REFERENCES user_account (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='学伴消息';
 
+CREATE TABLE IF NOT EXISTS twin_memory (
+  id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id           BIGINT UNSIGNED NOT NULL,
+  memory_type       VARCHAR(16) NOT NULL DEFAULT 'fact' COMMENT 'weakness/goal/habit/emotion/fact',
+  content           VARCHAR(500) NOT NULL,
+  content_hash      VARCHAR(64) NOT NULL,
+  source_message_id BIGINT UNSIGNED NULL,
+  created_at        DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at        DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_memory_user_hash (user_id, content_hash),
+  KEY idx_memory_user_time (user_id, created_at),
+  CONSTRAINT fk_memory_user FOREIGN KEY (user_id) REFERENCES user_account (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='学伴长期记忆';
+
+CREATE TABLE IF NOT EXISTS notification_log (
+  id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id     BIGINT UNSIGNED NOT NULL,
+  scene       VARCHAR(32) NOT NULL COMMENT 'care_crushed/encourage_anxious/celebrate_happy/check_in/welcome',
+  title       VARCHAR(64) NOT NULL DEFAULT '',
+  content     VARCHAR(500) NOT NULL,
+  local_date  VARCHAR(10) NOT NULL COMMENT '客户端自然日 YYYY-MM-DD',
+  status      VARCHAR(16) NOT NULL DEFAULT 'delivered' COMMENT 'delivered/clicked',
+  created_at  DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  KEY idx_notif_user_date (user_id, local_date),
+  KEY idx_notif_user_scene_time (user_id, scene, created_at),
+  CONSTRAINT fk_notif_user FOREIGN KEY (user_id) REFERENCES user_account (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='学伴主动消息与频控日志';
+
 CREATE TABLE IF NOT EXISTS brain_file (
   id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id      BIGINT UNSIGNED NOT NULL,
@@ -127,9 +173,10 @@ CREATE TABLE IF NOT EXISTS brain_file (
   file_type    VARCHAR(16) NOT NULL COMMENT 'pdf/image/word/txt',
   oss_url      VARCHAR(255) NOT NULL DEFAULT '',
   hash         VARCHAR(64) NOT NULL DEFAULT '',
-  subject_tag  VARCHAR(32) NOT NULL DEFAULT '',
+  subject_tag  VARCHAR(32) NOT NULL DEFAULT '未分类',
   parse_status VARCHAR(16) NOT NULL DEFAULT 'parsing' COMMENT 'parsing/ok/failed',
   summary      TEXT NULL,
+  deleted_at   DATETIME(3) NULL COMMENT '软删除时间（UTC，NULL 表示未删除）',
   created_at   DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   UNIQUE KEY uk_file_user_hash (user_id, hash),
@@ -143,10 +190,12 @@ CREATE TABLE IF NOT EXISTS brain_note (
   content_md MEDIUMTEXT NOT NULL,
   tags       JSON NULL,
   version    INT NOT NULL DEFAULT 1,
+  deleted_at DATETIME(3) NULL COMMENT '软删除时间（UTC，NULL 表示未删除）',
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   KEY idx_note_user_time (user_id, created_at),
+  KEY idx_note_user_updated (user_id, updated_at),
   CONSTRAINT fk_note_user FOREIGN KEY (user_id) REFERENCES user_account (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Markdown 笔记';
 
@@ -178,7 +227,7 @@ CREATE TABLE IF NOT EXISTS brain_chunk (
 CREATE TABLE IF NOT EXISTS solve_session (
   id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id         BIGINT UNSIGNED NOT NULL,
-  subject_tag     VARCHAR(32) NOT NULL DEFAULT '',
+  subject_tag     VARCHAR(32) NOT NULL DEFAULT '未分类',
   source          VARCHAR(16) NOT NULL DEFAULT 'manual' COMMENT 'photo/manual',
   question_text   TEXT NOT NULL,
   image_url       VARCHAR(255) NOT NULL DEFAULT '',
@@ -199,7 +248,7 @@ CREATE TABLE IF NOT EXISTS wrong_question (
   id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id         BIGINT UNSIGNED NOT NULL,
   session_id      BIGINT UNSIGNED NULL,
-  subject_tag     VARCHAR(32) NOT NULL DEFAULT '',
+  subject_tag     VARCHAR(32) NOT NULL DEFAULT '未分类',
   question_text   TEXT NOT NULL,
   question_hash   VARCHAR(64) NOT NULL DEFAULT '',
   answer          TEXT NULL,
@@ -263,6 +312,16 @@ CREATE TABLE IF NOT EXISTS palace_skin (
   PRIMARY KEY (skin_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='物品皮肤字典';
 
+CREATE TABLE IF NOT EXISTS ai_daily_quota (
+  user_id    BIGINT UNSIGNED NOT NULL,
+  quota_date VARCHAR(10) NOT NULL COMMENT '服务端 UTC 日 YYYY-MM-DD',
+  scope      VARCHAR(16) NOT NULL DEFAULT 'llm' COMMENT 'llm/ocr',
+  used_count INT NOT NULL DEFAULT 0,
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (user_id, quota_date, scope),
+  KEY idx_quota_date (quota_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='单用户每日 AI 调用额度计数';
+
 -- 迁移版本表与基线预置：新库建表即登记已内置的全部迁移版本，后续新增迁移可直接幂等运行 scripts/migrate.py
 CREATE TABLE IF NOT EXISTS schema_migration (
   version    VARCHAR(64) NOT NULL,
@@ -279,4 +338,15 @@ INSERT IGNORE INTO schema_migration (version, applied_at) VALUES
   ('006_wrong_question_hash', CURRENT_TIMESTAMP(3)),
   ('007_wrong_subject_idx', CURRENT_TIMESTAMP(3)),
   ('008_wrong_hash_uk', CURRENT_TIMESTAMP(3)),
-  ('009_timer_status_end_idx', CURRENT_TIMESTAMP(3));
+  ('009_timer_status_end_idx', CURRENT_TIMESTAMP(3)),
+  ('010_unify_subject_tag', CURRENT_TIMESTAMP(3)),
+  ('011_user_oauth', CURRENT_TIMESTAMP(3)),
+  ('012_user_phone_nullable', CURRENT_TIMESTAMP(3)),
+  ('013_ai_daily_quota', CURRENT_TIMESTAMP(3)),
+  ('014_device_token_version', CURRENT_TIMESTAMP(3)),
+  ('015_brain_file_deleted_at', CURRENT_TIMESTAMP(3)),
+  ('016_brain_note_deleted_at', CURRENT_TIMESTAMP(3)),
+  ('017_brain_note_user_updated_idx', CURRENT_TIMESTAMP(3)),
+  ('018_twin_daily_login_date', CURRENT_TIMESTAMP(3)),
+  ('019_twin_memory', CURRENT_TIMESTAMP(3)),
+  ('020_notification_log', CURRENT_TIMESTAMP(3));

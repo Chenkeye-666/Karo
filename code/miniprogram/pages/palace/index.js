@@ -12,21 +12,25 @@ function grid(room, items) {
 }
 
 Page({
-  data: { room: null, cells: [], items: [], selected: null, moving: false, pending: null, name: '',
+  data: { linkLabels: { file: '文件', note: '笔记', wrong: '错题' }, room: null, cells: [], items: [], selected: null, moving: false, pending: null, name: '',
     icons: ['BookOpen', 'LampDesk', 'Box', 'Frame', 'Sprout', 'Lamp'], typeLabels: Object.values(types), type: 0, busy: false, error: '', review: null },
   onShow() {
     if (!wx.getStorageSync('token')) return wx.reLaunch({ url: '/pages/login/index' })
     const pending = takeLink()
-    if (pending) this.setData({ pending, moving: false })
-    this.load()
+    if (pending) this.setData({ pending, moving: false, review: null })
+    if (this.data.busy || this.data.review) return
+    return this.load()
   },
-  async load() {
+  async load(preferred) {
     const serial = this.serial = (this.serial || 0) + 1
     this.setData({ busy: true })
     try {
       const { room, items } = await palace.room()
       if (serial !== this.serial) return
-      this.setData({ room, items, cells: grid(room, items), selected: null, moving: false, error: '' })
+      const cells = grid(room, items)
+      const selected = preferred && preferred.id ? cells.find(c => c.item && c.item.id === preferred.id) : null
+      this.setData({ room, items, cells, selected: selected || null, name: selected ? selected.item.name : '',
+        review: null, moving: false, error: '' })
     } catch (e) { if (serial === this.serial) this.setData({ error: e.message }) }
     finally { if (serial === this.serial) this.setData({ busy: false }) }
   },
@@ -49,28 +53,42 @@ Page({
   async mutate(action) {
     if (this.data.busy) return
     this.setData({ busy: true, error: '', review: null })
-    try { await action(); await this.load() }
+    try {
+      const item = await action()
+      await this.load(item)
+    }
     catch (e) { this.setData({ error: e.message }) }
     finally { this.setData({ busy: false }) }
   },
   place() {
     const cell = this.data.selected
     if (!cell || cell.item) return
-    this.mutate(() => palace.place({ item_type: Object.keys(types)[this.data.type], grid_x: cell.x, grid_y: cell.y }))
+    return this.mutate(() => palace.place({ item_type: Object.keys(types)[this.data.type], grid_x: cell.x, grid_y: cell.y }))
   },
   rename() {
-    if (this.data.selected && this.data.selected.item && this.data.name.trim()) this.mutate(() => palace.edit(this.data.selected.item.id, { name: this.data.name.trim() }))
+    if (this.data.selected && this.data.selected.item && this.data.name.trim()) return this.mutate(() => palace.edit(this.data.selected.item.id, { name: this.data.name.trim() }))
   },
   move() {
     if (this.data.busy || !this.data.selected || !this.data.selected.item) return
     this.setData({ moving: !this.data.moving, review: null })
   },
-  bindSource() {
-    const link = this.data.pending
-    if (!link || !this.data.selected || !this.data.selected.item) return
-    this.mutate(async () => {
-      await palace.link(this.data.selected.item.id, { link_type: link.type, link_id: link.id })
+  async bindSource() {
+    const { pending: link, selected, busy } = this.data
+    if (busy || !link || !selected || !selected.item) return
+    const item = selected.item
+    if (item.link_id) {
+      this.setData({ busy: true })
+      const confirmed = await new Promise(resolve => wx.showModal({
+        title: '替换已有绑定？', content: '原' + this.data.linkLabels[item.link_type] + '会保留，此物品将改为绑定「' + link.title + '」。',
+        confirmText: '替换', success: r => resolve(r.confirm), fail: () => resolve(false)
+      }))
+      this.setData({ busy: false })
+      if (!confirmed || !this.data.pending || this.data.pending.id !== link.id || this.data.pending.type !== link.type) return
+    }
+    return this.mutate(async () => {
+      const updated = await palace.link(item.id, { link_type: link.type, link_id: link.id })
       this.setData({ pending: null })
+      return updated
     })
   },
   cancelLink() { this.setData({ pending: null }) },

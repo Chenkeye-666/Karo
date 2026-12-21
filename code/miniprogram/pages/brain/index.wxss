@@ -3,3 +3,5 @@
 .hint text {color:#393b56;font-size:29rpx}
 picker {color:#6253c6}
 textarea {height:270rpx}
+.imports {display:flex;gap:16rpx}
+.imports button {flex:1}

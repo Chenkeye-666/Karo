@@ -17,7 +17,8 @@ page {background:#171b39}
 .bars {display:flex;height:225rpx;align-items:flex-end;gap:20rpx;margin:30rpx 0}
 .bar {flex:1;text-align:center;font-size:21rpx;color:#777d97}
 .col {width:40rpx;border-radius:12rpx 12rpx 4rpx 4rpx;background:linear-gradient(#bfb8ff,#7666ed);margin:10rpx auto}
-.sheet {background:white;color:#252640;border-radius:40rpx 40rpx 0 0;position:fixed;bottom:0;left:0;right:0;padding:38rpx 44rpx calc(48rpx + env(safe-area-inset-bottom));box-shadow:0 -2000rpx 0 2000rpx #11132a77;z-index:5}
+.mask {position:fixed;top:0;bottom:0;left:0;right:0;background:#11132a77;z-index:4}
+.sheet {background:white;color:#252640;border-radius:40rpx 40rpx 0 0;position:fixed;bottom:0;left:0;right:0;padding:38rpx 44rpx calc(48rpx + env(safe-area-inset-bottom));z-index:5}
 .sheet slider {margin:50rpx 24rpx}
 .footer .notice {text-shadow:none;font-size:25rpx}
 .streak {font-size:27rpx}

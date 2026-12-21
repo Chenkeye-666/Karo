@@ -17,24 +17,71 @@ Page({
     this.setData({ date: localDate(Date.now()) })
     this.list()
   },
+  onShow() {
+    this.hidden = false
+    this.schedulePoll()
+  },
+  onHide() { this.hidden = true; this.stopPoll() },
+  onUnload() { this.closed = true; this.serial = (this.serial || 0) + 1; this.stopPoll() },
+  stopPoll() {
+    clearTimeout(this.pollTimer)
+    this.pollVersion = (this.pollVersion || 0) + 1
+  },
+  schedulePoll(attempt = 0) {
+    this.stopPoll()
+    if (this.hidden || this.closed || this.data.tab !== 'files' || attempt >= 6) return
+    const { file, files } = this.data
+    const pending = files.filter(f => f.parse_status === 'parsing')
+    if (file ? file.parse_status !== 'parsing' : !pending.length) return
+    const version = this.pollVersion
+    this.pollTimer = setTimeout(async () => {
+      try {
+        if (file) {
+          const detail = await brain.file(file.id)
+          if (version === this.pollVersion) this.showFile(detail)
+        } else {
+          // 仅刷新仍在解析的分页，保留已加载的其他页、搜索输入和滚动位置。
+          const pages = [...new Set(pending.map(f => f.page))]
+          for (const page of pages) {
+            const { items } = await brain.files({ ...this.fileQuery, page })
+            if (version !== this.pollVersion) return
+            const updates = new Map(items.map(f => [f.id, f]))
+            const patch = {}
+            files.forEach((f, i) => {
+              const row = updates.get(f.id)
+              if (f.parse_status === 'parsing' && row && row.parse_status !== f.parse_status) {
+                patch['files[' + i + ']'] = { ...row, page, statusLabel: parseLabels[row.parse_status] }
+              }
+            })
+            if (Object.keys(patch).length) this.setData(patch)
+          }
+        }
+      } catch (err) { /* 弱网时按原退避计划重试，保留手动刷新入口。 */ }
+      if (version === this.pollVersion) this.schedulePoll(attempt + 1)
+    }, Math.min(attempt + 1, 3) * 2000)
+  },
   input(e) { this.setData({ [e.currentTarget.dataset.key]: e.detail.value }) },
   tab(e) {
     if (this.data.busy) return
+    this.stopPoll()
     const tab = e.currentTarget.dataset.tab
     this.chunks = []
     this.setData({ tab, file: null, parts: [], error: '' })
     if (tab === 'notes') return this.loadRecent()
     return this.list()
   },
-  async loadRecent() {
+  async initRecent() {
     if (this.noteKey) return
+    const me = await getMe()
+    const key = 'brain:recent:' + me.id
+    const recent = wx.getStorageSync(key)
+    this.noteKey = key
+    this.setData({ recent: Array.isArray(recent) ? recent : [] })
+  },
+  async loadRecent() {
     this.setData({ busy: true })
-    try {
-      const me = await getMe()
-      this.noteKey = 'brain:recent:' + me.id
-      const recent = wx.getStorageSync(this.noteKey)
-      this.setData({ recent: Array.isArray(recent) ? recent : [] })
-    } catch (e) { this.setData({ error: '未能读取本机笔记索引，可重新进入笔记页。' }) }
+    try { await this.initRecent() }
+    catch (e) { this.setData({ error: '未能读取本机笔记索引，可重新进入笔记页。' }) }
     finally { this.setData({ busy: false }) }
   },
   dateFilter(e) {
@@ -44,6 +91,7 @@ Page({
   },
   typeChange(e) { this.setData({ type: Number(e.detail.value) }); this.list() },
   async list(e) {
+    this.stopPoll()
     const tab = this.data.tab
     const append = !!(e && e.currentTarget.dataset.more)
     const page = append ? this.pageNumber + 1 : 1
@@ -60,20 +108,42 @@ Page({
     try {
       const data = tab === 'files' ? await brain.files(query) : await brain.diaries(page, { start_date, end_date })
       if (serial !== this.serial || this.data.tab !== tab) return
-      const rows = tab === 'files' ? data.items.map(x => ({ ...x, statusLabel: parseLabels[x.parse_status] })) : data.items
+      if (tab === 'files') this.fileQuery = query
+      const rows = tab === 'files' ? data.items.map(x => ({ ...x, page, statusLabel: parseLabels[x.parse_status] })) : data.items
       const items = append ? this.data[tab].concat(rows) : rows
       this.pageNumber = page
       this.setData({ [tab]: items, more: rows.length > 0 && items.length < data.total, loaded: true })
     } catch (err) { if (serial === this.serial && this.data.tab === tab) this.setData({ error: err.message, more: append, loaded: append }) }
+    finally { if (serial === this.serial) this.schedulePoll() }
   },
-  async upload() {
-    if (this.data.busy) return
-    this.setData({ busy: true, error: '' })
-    try {
+  upload() {
+    return this.importFile(async () => {
       const res = await new Promise((resolve, reject) => wx.chooseMessageFile({
         count: 1, type: 'all', success: resolve, fail: reject
       }))
-      const selected = res.tempFiles[0]
+      return res.tempFiles[0]
+    })
+  },
+  uploadImage() {
+    return this.importFile(async () => {
+      const res = await new Promise((resolve, reject) => wx.chooseMedia({
+        count: 1, mediaType: ['image'], sourceType: ['album', 'camera'], success: resolve, fail: reject
+      }))
+      const { tempFilePath: path, size } = res.tempFiles[0]
+      let name = path.split('/').pop()
+      if (!name.includes('.') && typeof wx.getImageInfo === 'function') {
+        const info = await new Promise((resolve, reject) => wx.getImageInfo({ src: path, success: resolve, fail: reject }))
+        name = '照片.' + info.type
+      }
+      if (!/\.(png|jpe?g)$/i.test(name)) throw new Error('请选择 PNG、JPG 或 JPEG 图片')
+      return { path, size, name }
+    })
+  },
+  async importFile(choose) {
+    if (this.data.busy) return
+    this.setData({ busy: true, error: '' })
+    try {
+      const selected = await choose()
       const filename = selected.name || (selected.path || '').split('/').pop()
       const match = /\.([a-z0-9]+)$/i.exec(filename)
       if (Array.from(filename).length > 128) throw new Error('文件名不能超过 128 字，请改名后上传')
@@ -90,21 +160,29 @@ Page({
   },
   async fileDetail(e) {
     if (this.data.busy) return
+    this.stopPoll()
     const id = e.currentTarget.dataset.id
     this.setData({ busy: true, error: '' })
     try {
-      const { chunks, ...file } = await brain.file(id)
-      this.chunks = chunks || []
-      this.setData({ file: { ...file, statusLabel: parseLabels[file.parse_status] } })
-      this.chunkPage()
-    } catch (err) { this.setData({ error: err.message }) }
-    finally { this.setData({ busy: false }) }
+      const detail = await brain.file(id)
+      if (!this.closed && this.data.tab === 'files') this.showFile(detail)
+    } catch (err) { if (!this.closed) this.setData({ error: err.message }) }
+    finally {
+      if (!this.closed) this.setData({ busy: false })
+      this.schedulePoll()
+    }
+  },
+  showFile({ chunks, ...file }) {
+    this.chunks = chunks || []
+    this.setData({ file: { ...file, statusLabel: parseLabels[file.parse_status] } })
+    this.chunkPage()
   },
   chunkPage(e) {
     const offset = e ? this.data.offset + Number(e.currentTarget.dataset.step) : 0
     this.setData({ offset, parts: this.chunks.slice(offset, offset + 10), hasNext: offset + 10 < this.chunks.length })
   },
   closeFile() {
+    if (this.data.busy) return
     this.chunks = []
     this.setData({ file: null, parts: [] })
     this.list()
@@ -118,13 +196,13 @@ Page({
     }
     this.setData({ busy: true, error: '' })
     try {
+      if (!this.noteKey) await this.initRecent()
       const note = await brain.saveNote({ title, content_md, tags })
       // 暂无笔记列表接口。仅在本机按用户保存最近 20 条索引，正文每次从服务端取。
       const recent = [{ id: note.id, title: note.title }, ...this.data.recent].slice(0, 20)
       this.setData({ title: '', markdown: '', tags: '', note, recent })
       try {
-        if (this.noteKey) wx.setStorageSync(this.noteKey, recent)
-        else throw new Error()
+        wx.setStorageSync(this.noteKey, recent)
       } catch (err) { this.setData({ error: '笔记已保存，但本机未能记录索引' }) }
       wx.showToast({ title: '笔记已保存' })
     } catch (err) { this.setData({ error: err.message }) }

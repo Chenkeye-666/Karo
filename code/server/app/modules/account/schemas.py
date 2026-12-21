@@ -106,3 +106,32 @@ class QuestionnaireSchema(BaseSchema):
 
 class DevicesQuerySchema(BaseSchema):
     """GET /account/devices（ACC-07）：无入参。"""
+
+
+class DeviceDeleteSchema(BaseSchema):
+    """DELETE /account/devices/{id}（ACC-07，V0.2）：无入参。"""
+
+
+class WechatLoginSchema(BaseSchema):
+    """POST /account/wechat/login（ACC-02，V0.2 契约预留）：微信登录临时凭证与可选设备信息。"""
+
+    code = fields.String(required=True, validate=validate.Length(min=1, max=128))
+    phone_code = fields.String(load_default=None, allow_none=True, validate=validate.Length(min=1, max=128))
+    device_id = fields.String(load_default=None, allow_none=True, validate=validate.Length(min=1, max=64))
+    platform = fields.String(load_default="", allow_none=True, validate=validate.Length(max=16))
+
+    @pre_load
+    def normalize(self, data, **kwargs):
+        if isinstance(data, dict):
+            data = dict(data)
+            if isinstance(data.get("code"), str):
+                data["code"] = data["code"].strip()
+            for key in ("phone_code", "device_id"):
+                if isinstance(data.get(key), str):
+                    stripped = data[key].strip()
+                    data[key] = stripped or None
+            if data.get("platform") is None:
+                data["platform"] = ""
+            elif isinstance(data.get("platform"), str):
+                data["platform"] = data["platform"].strip()
+        return data

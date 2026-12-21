@@ -113,8 +113,8 @@ module.exports = {
   getActiveSession() {
     return request(PATHS.timer.active.method, PATHS.timer.active.path)
   },
-  listSessions() {
-    return request(PATHS.timer.list.method, PATHS.timer.list.path)
+  listSessions(params) {
+    return request(PATHS.timer.list.method, PATHS.timer.list.path, params)
   },
   getStats(range) {
     return request(PATHS.timer.stats.method, PATHS.timer.stats.path + '?range=' + (range || 'today'))

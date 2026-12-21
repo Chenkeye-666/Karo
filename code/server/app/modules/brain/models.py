@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from sqlalchemy.dialects import mysql
 
 from app.common.response import iso_utc
+from app.common.subjects import DEFAULT_SUBJECT_TAG
 from app.extensions import db
 
 BIGINT_ID = mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite")
@@ -26,9 +27,10 @@ class BrainFile(db.Model):
     file_type = db.Column(db.String(16), nullable=False)
     oss_url = db.Column(db.String(255), nullable=False, default="")
     hash = db.Column(db.String(64), nullable=False, default="")
-    subject_tag = db.Column(db.String(32), nullable=False, default="")
+    subject_tag = db.Column(db.String(32), nullable=False, default=DEFAULT_SUBJECT_TAG)
     parse_status = db.Column(db.String(16), nullable=False, default="parsing")
     summary = db.Column(db.Text, nullable=True)
+    deleted_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
 
     def to_dict(self):
@@ -47,7 +49,10 @@ class BrainFile(db.Model):
 
 class BrainNote(db.Model):
     __tablename__ = "brain_note"
-    __table_args__ = (db.Index("idx_note_user_time", "user_id", "created_at"),)
+    __table_args__ = (
+        db.Index("idx_note_user_time", "user_id", "created_at"),
+        db.Index("idx_note_user_updated", "user_id", "updated_at"),
+    )
 
     id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
     user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
@@ -55,6 +60,7 @@ class BrainNote(db.Model):
     content_md = db.Column(MEDIUM_TEXT, nullable=False)
     tags = db.Column(db.JSON, nullable=True)
     version = db.Column(db.Integer, nullable=False, default=1)
+    deleted_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive, onupdate=utcnow_naive)
 
@@ -66,6 +72,16 @@ class BrainNote(db.Model):
             "tags": list(self.tags or []),
             "version": self.version,
             "created_at": iso_utc(self.created_at),
+            "updated_at": iso_utc(self.updated_at),
+        }
+
+    def to_list_dict(self, summary: str):
+        return {
+            "id": self.id,
+            "title": self.title,
+            "summary": summary,
+            "tags": list(self.tags or []),
+            "version": self.version,
             "updated_at": iso_utc(self.updated_at),
         }
 

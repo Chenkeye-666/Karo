@@ -21,7 +21,7 @@ Component({
         label, selected: Array.isArray(value) ? value.includes(label) : value === label
       }))
       const section = ['基础信息与目标', '学习习惯与节奏', '性格与情绪', '学习风格与审美', '弱点与陪伴需求'][[5, 11, 17, 21, 25].findIndex(end => index < end)]
-      this.setData({ index, section, title: q.title, multiple: q.type === 'multi', options })
+      this.setData({ index, section, title: q.title, scale: q.type === 'scale', multiple: q.type === 'multi', options })
       wx.setStorageSync(this.key, { index, answers: this.answers })
     },
     choose(e) {
@@ -35,10 +35,12 @@ Component({
       this.showQuestion(this.data.index)
     },
     back() { if (this.data.index) this.showQuestion(this.data.index - 1) },
-    skip() {
+    nextTap() { return this.next(false) },
+    skipTap() {
+      if (this.data.submitting) return
       delete this.answers[questions[this.data.index].id]
       this.showQuestion(this.data.index)
-      this.next(true)
+      return this.next(true)
     },
     async next(skipping) {
       if (this.data.submitting) return

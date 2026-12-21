@@ -1,4 +1,4 @@
-"""account 路由：全量 8 个接口（ACC-01/03/04/05/06/07）已实现。"""
+"""account 路由：ACC-01/02/03/04/05/06/07 共 10 个接口已全部实现。"""
 
 from flask import Blueprint, g
 
@@ -12,6 +12,7 @@ from app.modules.account.schemas import (
     OtpSendSchema,
     PrivacySchema,
     QuestionnaireSchema,
+    WechatLoginSchema,
 )
 
 bp = Blueprint("account", __name__, url_prefix="/api/v1/account")
@@ -27,6 +28,12 @@ def send_otp():
 def login():
     payload = LoginSchema().load(get_json_object())
     return success(service.login(payload))
+
+
+@bp.post("/wechat/login")
+def wechat_login():
+    payload = WechatLoginSchema().load(get_json_object())
+    return success(service.wechat_login(payload))
 
 
 @bp.get("/me")
@@ -66,3 +73,9 @@ def submit_questionnaire():
 @auth_required
 def list_devices():
     return success(service.list_devices(g.user_id))
+
+
+@bp.delete("/devices/<int:device_id>")
+@auth_required
+def revoke_device(device_id):
+    return success(service.revoke_device(g.user_id, device_id))

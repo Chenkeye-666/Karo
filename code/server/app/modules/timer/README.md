@@ -1,9 +1,9 @@
 # timer — 专注时钟
 
-负责人：C ｜ 分支：`backend-b` ｜ 接口：9 个（全部已实现并合入 `main` PR #26/#33）
+负责人：C ｜ 分支：`backend-b` ｜ 接口：9 个（全部已实现并合入 `main` PR #26/#33/#40/#46；PR #48 已接入全站统一 9 科字典）
 
 - 职责：番茄/自由专注/倒计时、暂停恢复、中断记录、完成结算、按客户端自然日连签、历史与周/月统计。
-- 功能：TMR-01/02/03/04/05/07/08（规格书 §2；白名单 TMR-06 后续）
+- 功能：TMR-01/02/03/04/05/07/08（规格书 §2；全站 9 科标准字典复用 `app/common/subjects.py`，白名单 TMR-06 后续）
 - 数据表：timer_session、timer_checkin（DDL 见 `server/schema.sql`）
 - 依赖：依赖 account 的 JWT；行为数据本期只在模块内使用（跨模块聚合等 LOS）。
 - 开始写：实现步骤见 `code/README.md` 的 5 步；接口见 `contracts/api.md`。
@@ -24,4 +24,4 @@
 
 ## 部署 / 迁移
 
-- `planned_sec` 新增列的老库迁移：执行 `code/server/scripts/migrate.py`，规则见 `code/server/migrations/README.md`（新库无需迁移）。
+- 老库增量迁移（`001_planned_sec`、`009_timer_status_end_idx`、`010_unify_subject_tag`）：执行 `code/server/scripts/migrate.py`，规则见 `code/server/migrations/README.md`（新库无需迁移）。

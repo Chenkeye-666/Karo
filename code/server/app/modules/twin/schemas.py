@@ -41,10 +41,17 @@ class TwinMessageSchema(BaseSchema):
 
 
 class MemorySearchSchema(BaseSchema):
-    """POST /twin/memory/search（TWN-04）：query 必填。"""
+    """POST /twin/memory/search（TWN-04）：query 去首尾空白必填 1-100 字，top_k 1-10 默认 5。"""
 
     query = fields.String(required=True, validate=validate.Length(min=1, max=100))
-    top_k = fields.Integer(load_default=5, validate=validate.Range(min=1, max=10))
+    top_k = fields.Integer(load_default=5, strict=True, validate=validate.Range(min=1, max=10))
+
+    @pre_load
+    def strip_query(self, data, **kwargs):
+        if isinstance(data, dict) and isinstance(data.get("query"), str):
+            data = dict(data)
+            data["query"] = data["query"].strip()
+        return data
 
 
 class ProactiveQuerySchema(BaseSchema):
