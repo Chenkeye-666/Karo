@@ -15,7 +15,7 @@ def _db_url(tmp_path):
 
 
 def _create_old_schema(engine):
-    """构造未应用 001~018 迁移的初始旧库表结构。"""
+    """构造未应用 001~020 迁移的初始旧库表结构。"""
     with engine.begin() as conn:
         conn.exec_driver_sql(
             "CREATE TABLE user_account ("
@@ -212,7 +212,7 @@ def test_mysql_and_sqlite_migration_pairs_and_schema_baseline_aligned():
     mysql_versions = [v for v, _ in _migration_files("mysql")]
     sqlite_versions = [v for v, _ in _migration_files("sqlite")]
     assert mysql_versions == sqlite_versions
-    assert len(mysql_versions) >= 18
+    assert len(mysql_versions) >= 20
 
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     for version in mysql_versions:
@@ -441,5 +441,56 @@ def test_migrate_015_018_brain_soft_delete_and_twin_daily_login(tmp_path):
             assert conn.execute(text("SELECT deleted_at FROM brain_file WHERE id = 1")).scalar() is None
             assert conn.execute(text("SELECT deleted_at FROM brain_note WHERE id = 1")).scalar() is None
             assert conn.execute(text("SELECT last_daily_login_date FROM twin_profile WHERE user_id = 1")).scalar() == ""
+    finally:
+        engine.dispose()
+
+
+def test_migrate_019_020_twin_memory_and_notification_log(tmp_path):
+    """019 + 020 建 twin_memory（含 user_id+content_hash 唯一约束）与 notification_log，幂等且外键健康。"""
+    from sqlalchemy.exc import IntegrityError
+
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138333', 'V03老用户')"))
+    engine.dispose()
+
+    run_migrations(db_url)
+    assert run_migrations(db_url)[0] == 0
+
+    assert {"id", "user_id", "memory_type", "content", "content_hash", "source_message_id"}.issubset(
+        _columns(db_url, "twin_memory")
+    )
+    assert {"id", "user_id", "scene", "title", "content", "local_date", "status"}.issubset(
+        _columns(db_url, "notification_log")
+    )
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+            conn.execute(
+                text(
+                    "INSERT INTO twin_memory (user_id, memory_type, content, content_hash) "
+                    "VALUES (1, 'weakness', '中值定理容易忘条件', 'hash_abc')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO notification_log (user_id, scene, title, content, local_date) "
+                    "VALUES (1, 'care_crushed', '先缓口气', '休息一下', '2026-12-21')"
+                )
+            )
+            assert conn.execute(text("PRAGMA foreign_key_check")).fetchall() == []
+
+        with pytest.raises(IntegrityError):
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO twin_memory (user_id, memory_type, content, content_hash) "
+                        "VALUES (1, 'weakness', '重复内容', 'hash_abc')"
+                    )
+                )
     finally:
         engine.dispose()

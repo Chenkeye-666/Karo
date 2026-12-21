@@ -1,4 +1,4 @@
-"""twin 服务层：实现 TWN-01/02/03/05/07/08，其余标「后续」端点保持 NotImplementedError。"""
+"""twin 服务层：全部 8 个端点（TWN-01~08）已实现，覆盖长期记忆与情绪感知主动消息。"""
 
 from datetime import datetime, timedelta, timezone
 import re
@@ -10,11 +10,18 @@ from app.common.response import iso_utc
 from app.common.streaming import ndjson_delta, ndjson_done
 from app.extensions import db
 from app.modules.account import service as account_service
+from app.modules.twin import memory as memory_engine
 from app.modules.twin import repository
 from app.modules.twin.models import utcnow_naive
 
 DEFAULT_AVATAR_ID = "a1"
 TWIN_CHAT_MAX_TOKENS = 2048
+TWIN_MEMORY_CHAT_TOP_K = 5
+PROACTIVE_DAILY_LIMIT = 2
+PROACTIVE_COOLDOWN_HOURS = 24
+PROACTIVE_INACTIVE_HOURS = 24
+PROACTIVE_ACTIVE_START_MINUTE = 7 * 60 + 30   # 07:30
+PROACTIVE_ACTIVE_END_MINUTE = 22 * 60 + 30    # 22:30
 
 AVATAR_PRESETS = {
     "a1": {
@@ -254,7 +261,23 @@ def list_messages(user_id: int, params: dict) -> dict:
     }
 
 
-def _build_llm_messages(portrait: dict, avatar_id: str, emotion: str, tone_guidance: str, history_items: list[dict], content: str) -> list[dict]:
+def _privacy_flag(portrait: dict, key: str, default: bool = True) -> bool:
+    profile = (portrait or {}).get("profile") or {}
+    privacy = profile.get("privacy") or {}
+    if key not in privacy:
+        return default
+    return bool(privacy[key])
+
+
+def _build_llm_messages(
+    portrait: dict,
+    avatar_id: str,
+    emotion: str,
+    tone_guidance: str,
+    history_items: list[dict],
+    content: str,
+    recalled_memories: list[dict] | None = None,
+) -> list[dict]:
     preset = AVATAR_PRESETS.get(avatar_id, AVATAR_PRESETS[DEFAULT_AVATAR_ID])
     user_info = (portrait or {}).get("user") or {}
     profile_info = (portrait or {}).get("profile") or {}
@@ -262,11 +285,13 @@ def _build_llm_messages(portrait: dict, avatar_id: str, emotion: str, tone_guida
     goal = _clean_prompt_field(user_info.get("goal"), "备考提分", max_len=128)
     habits = "、".join(profile_info.get("habits") or []) or "待了解"
     weakness = "、".join(profile_info.get("weakness") or []) or "待了解"
+    memory_block = memory_engine.build_memory_context_block(recalled_memories or [])
 
     system_prompt = (
         f"你是 Karo 学习 OS 的数字学伴「{preset['label']}」，风格：{preset['style']}。"
         f"你的陪伴对象是「{nickname}」，备考目标：{goal}；学习习惯：{habits}；薄弱点：{weakness}。"
         f"情绪与语气指令（{emotion}）：{tone_guidance}"
+        f"{memory_block}"
         "请用简洁、自然、有温度的中文回复，避免空泛说教，给出清晰可落地的下一步建议。"
     )
     messages = [{"role": "system", "content": system_prompt}]
@@ -313,10 +338,29 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
     history_rows = repository.get_recent_twin_messages(user_id, limit=20)
     history_items = [{"role": row.role, "content": row.content} for row in history_rows]
 
-    # 读完上下文后立刻释放数据库连接，绝不跨上游 LLM 流式等待持有事务/连接
+    # TWN-04：仅在 personalized_rec 开启时召回相关长期记忆，并在释放 DB 连接前转成纯 dict
+    personalized_enabled = _privacy_flag(portrait, "personalized_rec", default=True)
+    recalled_memories: list[dict] = []
+    if personalized_enabled:
+        all_memories = repository.list_twin_memories(user_id, limit=memory_engine.MAX_MEMORIES_PER_USER)
+        hits = memory_engine.rank_memories(content, all_memories, top_k=TWIN_MEMORY_CHAT_TOP_K)
+        recalled_memories = [
+            {"memory_type": mem.memory_type, "content": mem.content}
+            for mem, _ in hits
+        ]
+
+    # 读完上下文与长期记忆后立刻释放数据库连接，绝不跨上游 LLM 流式等待持有事务/连接
     db.session.remove()
 
-    llm_messages = _build_llm_messages(portrait, avatar_id, emotion, tone_guidance, history_items, content)
+    llm_messages = _build_llm_messages(
+        portrait,
+        avatar_id,
+        emotion,
+        tone_guidance,
+        history_items,
+        content,
+        recalled_memories=recalled_memories,
+    )
     mock_reply = _build_mock_reply(avatar_id, emotion, content)
 
     # 立即触发单用户日额度校验（超限抛 429，在流开始前返回标准 HTTP 429）
@@ -355,6 +399,17 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
                 user_created_at=user_ts,
                 assistant_created_at=assistant_ts,
             )
+            if personalized_enabled:
+                for mem_type, mem_text in memory_engine.extract_memory_candidates(content, emotion=emotion):
+                    repository.upsert_twin_memory(
+                        user_id,
+                        memory_type=mem_type,
+                        content=mem_text,
+                        content_hash=memory_engine.memory_content_hash(mem_text),
+                        source_message_id=user_msg.id,
+                        max_items=memory_engine.MAX_MEMORIES_PER_USER,
+                        now=assistant_ts,
+                    )
             db.session.commit()
             user_dict = user_msg.to_dict()
             assistant_dict = assistant_msg.to_dict()
@@ -429,14 +484,156 @@ def add_intimacy(user_id: int, payload: dict, client_tz=None) -> dict:
     }
 
 
-def search_memory(user_id, payload):
-    """TWN-04：长期记忆检索（后续版本）。"""
-    raise NotImplementedError("twin.search_memory 待实现（TWN-04）")
+def search_memory(user_id: int, payload: dict) -> dict:
+    """TWN-04：长期记忆检索（严格校验 personalized_rec 隐私开关；零命中返回空列表绝不编造）。"""
+    portrait = account_service.get_portrait_snapshot(user_id)
+    personalized_enabled = _privacy_flag(portrait, "personalized_rec", default=True)
+    if not personalized_enabled:
+        return {"items": [], "personalized_enabled": False}
+
+    memories = repository.list_twin_memories(user_id, limit=memory_engine.MAX_MEMORIES_PER_USER)
+    hits = memory_engine.rank_memories(payload["query"], memories, top_k=payload["top_k"])
+    return {
+        "items": [mem.to_dict(score=score) for mem, score in hits],
+        "personalized_enabled": True,
+    }
 
 
-def list_proactive(user_id):
-    """TWN-06：主动消息列表（后续版本）。"""
-    raise NotImplementedError("twin.list_proactive 待实现（TWN-06）")
+def _evaluate_proactive_candidate(
+    portrait: dict,
+    profile,
+    latest_msg_at: datetime | None,
+    now_utc: datetime,
+) -> tuple[str, str, str] | None:
+    """按当前情绪与对话间隔评估一条主动关怀候选 (scene, title, content)；无需打扰时返回 None。"""
+    avatar_id = profile.avatar_id if profile is not None else DEFAULT_AVATAR_ID
+    if avatar_id not in AVATAR_PRESETS:
+        avatar_id = DEFAULT_AVATAR_ID
+    preset = AVATAR_PRESETS[avatar_id]
+
+    raw_emotion = (profile.emotion if profile is not None else "calm") or "calm"
+    emotion = raw_emotion if raw_emotion in _EMOTION_META else "calm"
+
+    user_info = (portrait or {}).get("user") or {}
+    goal = _clean_prompt_field(user_info.get("goal"), "", max_len=40)
+
+    # 低落情绪最高优先：仅温和共情安抚，严禁催促刷题/打卡
+    if emotion == "crushed":
+        return (
+            "care_crushed",
+            "先缓口气",
+            "学习累了就先安心歇一会儿，今天完全不用逼自己赶进度，喝口温水放松一下，我一直陪着你。",
+        )
+    if emotion == "anxious":
+        return (
+            "encourage_anxious",
+            "稳住节奏",
+            "遇到卡壳是很正常的阶段，不用一下子啃完所有内容，先挑最顺手的一小步慢慢热身就好。",
+        )
+    if emotion == "happy":
+        return (
+            "celebrate_happy",
+            "保持好手感",
+            "最近这波状态很稳呀！趁手感正好，顺手花两分钟回顾一下刚拿下的关键思路，记得会更牢。",
+        )
+
+    if latest_msg_at is None:
+        goal_hint = f"围绕「{goal}」" if goal else ""
+        return (
+            "welcome",
+            f"{preset['label']}上线啦",
+            f"你好呀，我是你的学伴「{preset['label']}」。{goal_hint}有卡壳的题或想聊聊计划，随时都可以来找我。",
+        )
+
+    if now_utc - latest_msg_at >= timedelta(hours=PROACTIVE_INACTIVE_HOURS):
+        goal_hint = f"「{goal}」" if goal else "最近的复习"
+        return (
+            "check_in",
+            "好久不见",
+            f"这两天节奏怎么样？关于{goal_hint}如果想梳理下待办或聊聊卡点，随时来和我说一声～",
+        )
+
+    return None
+
+
+def list_proactive(user_id: int, client_tz=None, *, now_utc: datetime | None = None) -> dict:
+    """TWN-06：主动关怀消息列表（懒评估 + push_enabled 开关 + 本地 07:30-22:30 静默 + 日上限 2 条 + 同类 24h 冷却）。"""
+    portrait = account_service.get_portrait_snapshot(user_id)
+    push_enabled = _privacy_flag(portrait, "push_enabled", default=True)
+    if not push_enabled:
+        return {"items": [], "push_enabled": False, "suppressed_reason": "push_disabled"}
+
+    if now_utc is None:
+        utc_now = utcnow_naive()
+    elif now_utc.tzinfo is not None:
+        utc_now = now_utc.astimezone(timezone.utc).replace(tzinfo=None)
+    else:
+        utc_now = now_utc
+    tz = client_tz or timezone.utc
+    now_local = utc_now.replace(tzinfo=timezone.utc).astimezone(tz)
+    local_date = now_local.date().isoformat()
+    minutes_of_day = now_local.hour * 60 + now_local.minute
+
+    if minutes_of_day < PROACTIVE_ACTIVE_START_MINUTE or minutes_of_day >= PROACTIVE_ACTIVE_END_MINUTE:
+        items = repository.list_proactive_messages(user_id, limit=20)
+        return {
+            "items": [item.to_dict() for item in items],
+            "push_enabled": True,
+            "suppressed_reason": "quiet_hours",
+        }
+
+    profile = repository.get_twin_profile(user_id)
+    latest_msg_at = repository.get_latest_message_time(user_id)
+    if _evaluate_proactive_candidate(portrait, profile, latest_msg_at, utc_now) is None:
+        items = repository.list_proactive_messages(user_id, limit=20)
+        return {
+            "items": [item.to_dict() for item in items],
+            "push_enabled": True,
+            "suppressed_reason": "no_trigger",
+        }
+
+    # 确保 twin_profile 存在并开启新事务加行锁串行化同用户并发拉取，在锁内重读最新状态防过期或双击重发
+    _ensure_profile_row(user_id, portrait)
+    db.session.commit()
+
+    suppressed_reason = None
+    window_start = utc_now - timedelta(hours=PROACTIVE_COOLDOWN_HOURS)
+    try:
+        locked_profile = repository.get_twin_profile(user_id, for_update=True)
+        latest_msg_at = repository.get_latest_message_time(user_id)
+        candidate = _evaluate_proactive_candidate(portrait, locked_profile, latest_msg_at, utc_now)
+        if candidate is None:
+            suppressed_reason = "no_trigger"
+        else:
+            scene, title, content = candidate
+            day_cnt = repository.count_notifications_for_day(user_id, local_date)
+            rolling_cnt = repository.count_notifications_since(user_id, window_start)
+            if day_cnt >= PROACTIVE_DAILY_LIMIT or rolling_cnt >= PROACTIVE_DAILY_LIMIT:
+                suppressed_reason = "daily_limit"
+            elif repository.has_recent_notification_for_scene(user_id, scene, window_start):
+                suppressed_reason = "cooldown"
+            else:
+                repository.create_notification_log(
+                    user_id,
+                    scene=scene,
+                    title=title,
+                    content=content,
+                    local_date=local_date,
+                    status="delivered",
+                    now=utc_now,
+                )
+        items = repository.list_proactive_messages(user_id, limit=20)
+        serialized = [item.to_dict() for item in items]
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+
+    return {
+        "items": serialized,
+        "push_enabled": True,
+        "suppressed_reason": suppressed_reason,
+    }
 
 
 def get_mood(user_id: int, client_tz=None) -> dict:

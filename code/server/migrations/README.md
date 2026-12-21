@@ -8,7 +8,7 @@
 2. **基线同步**：新增迁移并在 `schema.sql` 同步更新后，需在 `schema.sql` 末尾的 `INSERT IGNORE INTO schema_migration` 中登记该版本号；对由旧版 `schema.sql` 建出但尚无 `schema_migration` 记录的库，先执行 `--stamp <已含版本>` 再运行迁移。
 3. **双库并发与 SQLite 列修改约定**：MySQL 迁移执行时自动通过 `GET_LOCK` 互斥防多进程并发冲突；SQLite 不支持 `ALTER TABLE ... MODIFY COLUMN`（如改可空约束），应在 `scripts/migrate.py` 编写幂等前置钩子执行安全表重建并校验 `PRAGMA foreign_key_check == []`（参考 `012_user_phone_nullable`）。
 
-## 已落地迁移清单（001–018）
+## 已落地迁移清单（001–020）
 
 - `001`–`009`（V0.1）：`planned_sec`、`twin_msg_user_id_idx`、`solve_needs_review`、`solve_updated_at`、`wrong_subject_tag`、`wrong_question_hash`、`wrong_subject_idx`、`wrong_hash_uk`（含前置非空回填与去重钩子）、`timer_status_end_idx`。
 - `010_unify_subject_tag`（V0.2）：全站 4 表统一 9 科字典（`'高数' → '数学'`、空值/未知降级 `'未分类'`，含前置 `TRIM` 钩子）。
@@ -20,6 +20,8 @@
 - `016_brain_note_deleted_at`（V0.2）：`brain_note` 新增 `deleted_at` 软删除时间。
 - `017_brain_note_user_updated_idx`（V0.2）：`brain_note` 新增 `idx_note_user_updated (user_id, updated_at)` 支撑笔记列表按最近更新倒序分页。
 - `018_twin_daily_login_date`（V0.2）：`twin_profile` 新增 `last_daily_login_date` 支撑学伴每日登录亲密度幂等。
+- `019_twin_memory`（V0.3）：新建学伴长期记忆表 `twin_memory`（`UNIQUE(user_id, content_hash)`）。
+- `020_notification_log`（V0.3）：新建学伴主动消息与频控日志表 `notification_log`。
 
 ## 用法
 

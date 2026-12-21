@@ -1,6 +1,6 @@
 # Karo API 契约（/api/v1 · 唯一真源 · 58 端点）
 
-> `account`（10 端点）、`timer`（9 端点）、`twin`（6 已实现，2 后续）、`brain`（12 端点）、`solve`（7 已实现，3 后续）与 `palace`（7 已实现，2 后续）共 51 个端点已实现，其余 7 个 V0.2 / 后续版本端点按契约返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（10 端点）、`timer`（9 端点）、`twin`（8 端点）、`brain`（12 端点）、`solve`（7 已实现，3 后续）与 `palace`（7 已实现，2 后续）共 53 个端点已实现，其余 5 个 V0.2 / 后续版本端点按契约返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login、wechat/login 外均需 `Authorization: Bearer`。
@@ -41,8 +41,8 @@
 - ★ TWN-07 GET /twin/profile — 亲密度 / 学伴资料（Sprint W3 / 规格书 §3 TWN-07）
 - ★ TWN-08 GET /twin/messages — 历史会话（Sprint W3 / 规格书 §3 TWN-08）
 - ★ TWN-03 POST /twin/messages — 流式对话（Sprint W3 / 规格书 §3 TWN-03）
-- TWN-04 POST /twin/memory/search — 长期记忆检索（Sprint 后续 / 规格书 后续版本）
-- TWN-06 GET /twin/proactive — 主动消息列表（Sprint 后续 / 规格书 后续版本）
+- TWN-04 POST /twin/memory/search — 长期记忆检索（Sprint V0.3 / 规格书 §3 TWN-04）
+- TWN-06 GET /twin/proactive — 主动消息列表（Sprint V0.3 / 规格书 §3 TWN-06）
 - TWN-07 POST /twin/intimacy — 亲密度事件上报（Sprint W3 / 规格书 §3 TWN-07）
 - TWN-05 GET /twin/mood — 当前情绪状态（Sprint W7 / 规格书 §3 TWN-05）
 
@@ -128,7 +128,9 @@
   - `PATCH /brain/notes/{id}`（已在微信 PATCH 白名单内）：可选传 `title`/`content_md`/`tags` 与乐观锁 `version`；版本冲突返回 `409 NOTE_VERSION_CONFLICT`；
   - `DELETE /brain/files/{id}` 与 `DELETE /brain/notes/{id}`：软删本人记录、清理 `brain_chunk`（文件同步删存储对象并改写 hash 防重传 409），并调用 `palace/service.py` 公开函数自动解绑关联宫殿物品，成功固定回 `200 {"data": {}, "meta": {...}}`；
   - `POST /brain/chat`（`{question, scope?: "file"|"note"|"all"}`）：复用统一 NDJSON 流式协议，末帧 `done.data` 回 `{answer, citations: [{source_type, source_id, title, seq, snippet}]}`；零命中时不调大模型直接返回确定性提示与 `citations: []`。
-- **学伴情绪与亲密度幂等（`TWN-05` / `TWN-07`）**：
+- **学伴情绪、长期记忆与主动关怀（`TWN-04` / `TWN-05` / `TWN-06` / `TWN-07`）**：
+  - `POST /twin/memory/search`（`{query, top_k?: 1..10}`）：基于本人对话沉淀的 `twin_memory` 执行 BM25+ 检索并返回 `{items: [{id, memory_type, content, score, source_message_id, created_at, updated_at}], personalized_enabled}`；零命中返回 `items: []` 不编造；关闭 `user_profile.personalized_rec` 后立即停用提炼、对话注入与检索；
+  - `GET /twin/proactive`：懒评估生成学伴主动关怀并返回 `{items: [{id, scene, title, content, status, created_at}], push_enabled, suppressed_reason}`；严格遵守 `user_profile.push_enabled` 开关、客户端本地 `07:30–22:30` 夜间静默、自然日与滚动 24h 双重上限 2 条及同类 24h 冷却，低落情绪（`crushed`）仅安抚不催促；
   - `GET /twin/mood`：返回当前情绪与对应语气策略 `{emotion, label, mood_today, tone, tone_guidance, reduce_push, updated_at}`（未对话默认 `emotion="calm"`、`mood_today=""`；`mood_today` 按 `X-Client-Timezone` 自然日实时计算；`crushed` 时 `reduce_push=true`）；
   - `POST /twin/intimacy`：`event_type="daily_login"` 按客户端自然日单调递增幂等计分（同日重复或切回旧时区回退返回 `delta: 0` 且不重复累加）；`chat` / `proactive_click` 保持每次上报原子累加。
 - **AI 解题室与记忆宫殿（`SLV-01/06/07` / `PLS-03/06/07`）**：

@@ -1,25 +1,21 @@
-"""twin 路由层：已实现 6 个端点（config/profile/messages GET+POST/intimacy/mood），其余 2 个 V0.3 端点保持 501。"""
+"""twin 路由层：全部 8 个端点已落地（config / profile / messages / memory / proactive / intimacy / mood）。"""
 
 from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
 from app.common.errors import get_json_object
-from app.common.response import failure, success
+from app.common.response import success
 from app.common.streaming import stream_ndjson
 from app.modules.twin import service
 from app.modules.twin.schemas import (
     IntimacySchema,
+    MemorySearchSchema,
     MessageListQuerySchema,
     TwinConfigSchema,
     TwinMessageSchema,
 )
 
 bp = Blueprint("twin", __name__, url_prefix="/api/v1/twin")
-
-
-def _todo(path, func, owner, sprint, spec):
-    message = f"twin {path}：负责人 {owner} / Sprint {sprint} / 功能 {func} / 规格书 {spec}"
-    return failure("NOT_IMPLEMENTED", message, 501)
 
 
 @bp.post("/config")
@@ -53,13 +49,14 @@ def send_message():
 @bp.post("/memory/search")
 @auth_required
 def search_memory():
-    return _todo("POST /memory/search", "TWN-04", "B", "后续", "后续版本")
+    payload = MemorySearchSchema().load(get_json_object())
+    return success(service.search_memory(g.user_id, payload))
 
 
 @bp.get("/proactive")
 @auth_required
 def list_proactive():
-    return _todo("GET /proactive", "TWN-06", "B", "后续", "后续版本")
+    return success(service.list_proactive(g.user_id, client_tz=g.client_tz))
 
 
 @bp.post("/intimacy")
