@@ -14,6 +14,8 @@ from app.modules.palace import repository
 from app.modules.palace.models import DEFAULT_ITEMS, MAX_INT64, MAX_ITEMS, _utcnow
 from app.modules.solve import service as solve_service
 
+_ALLOWED_UNLINK_LINK_TYPES = ("file", "note", "wrong")
+
 
 def _ensure_room(user_id):
     """唯一房间初始化入口：不存在则建默认房间 + 2 件默认物品，一次 commit。（PLS-01）"""
@@ -207,7 +209,9 @@ def unlink_by_resource(user_id, link_type, link_id):
     只做批量 UPDATE，不 commit / 不 rollback——提交权归调用方（brain/solve 的 delete 在
     「删源 + 解绑」同一事务里 commit）。越权/不存在按 0 条处理，不抛异常。
     """
-    if not isinstance(link_id, int) or link_id <= 0 or link_id > MAX_INT64:
+    if link_type not in _ALLOWED_UNLINK_LINK_TYPES:
+        return 0
+    if isinstance(link_id, bool) or not isinstance(link_id, int) or link_id <= 0 or link_id > MAX_INT64:
         return 0
     return repository.unlink_items_by_resource(user_id, link_type, link_id)
 

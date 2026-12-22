@@ -509,6 +509,45 @@ def test_unlink_by_resource_idempotent(client, token, app):
         db.session.commit()
 
 
+def test_unlink_by_resource_guards_bool_and_illegal_link_type(client, token, app):
+    """bool link_id 与非法 link_type 被拦截，白名单内 file/note 正常解绑。"""
+    from app.modules.palace import service as palace_service
+    from app.modules.palace.models import PalaceItem
+
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    with app.app_context():
+        item = db.session.get(PalaceItem, item_id)
+        item.link_type = "wrong"
+        item.link_id = 123
+        db.session.commit()
+
+    with app.app_context():
+        assert palace_service.unlink_by_resource(1, "wrong", True) == 0
+        assert palace_service.unlink_by_resource(1, "none", 123) == 0
+        assert palace_service.unlink_by_resource(1, "bogus", 123) == 0
+        assert db.session.get(PalaceItem, item_id).link_id == 123  # 未被解绑
+        db.session.commit()
+
+    # 白名单内 file/note 正常解绑
+    with app.app_context():
+        item = db.session.get(PalaceItem, item_id)
+        item.link_type = "file"
+        item.link_id = 7
+        db.session.commit()
+    with app.app_context():
+        assert palace_service.unlink_by_resource(1, "file", 7) == 1
+        db.session.commit()
+
+    with app.app_context():
+        item = db.session.get(PalaceItem, item_id)
+        item.link_type = "note"
+        item.link_id = 8
+        db.session.commit()
+    with app.app_context():
+        assert palace_service.unlink_by_resource(1, "note", 8) == 1
+        db.session.commit()
+
+
 def test_unlink_then_review_409(client, token, app):
     """显式解绑后该物品走 review → 409 PALACE_ITEM_UNLINKED。"""
     from app.modules.palace.models import PalaceItem

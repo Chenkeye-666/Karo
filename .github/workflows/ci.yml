@@ -104,7 +104,7 @@ jobs:
           python -c "
           from scripts.migrate import run_migrations
           applied, skipped = run_migrations('mysql+pymysql://root:ci-local-only@127.0.0.1:3306/karo_test?charset=utf8mb4')
-          assert applied == 0 and skipped >= 20, (applied, skipped)
+          assert applied == 0 and skipped >= 22, (applied, skipped)
           "
           MYSQL_PWD=ci-local-only mysql -h 127.0.0.1 -uroot -e "
             CREATE DATABASE karo_mig_test DEFAULT CHARSET=utf8mb4;
@@ -153,6 +153,12 @@ jobs:
               assert "idx_note_user_updated" in {i["name"] for i in inspect(conn).get_indexes("brain_note")}
               daily_dt = conn.execute(text("SELECT last_daily_login_date FROM twin_profile WHERE user_id = 1")).scalar()
               assert daily_dt == "", daily_dt
+              idx_names = {i["name"] for i in inspect(conn).get_indexes("palace_item")}
+              assert "idx_item_user_link" in idx_names, idx_names
+              link_idx = next(i for i in inspect(conn).get_indexes("palace_item") if i["name"] == "idx_item_user_link")
+              assert [c["name"] for c in link_idx["column_names"]] == ["user_id", "link_type", "link_id"], link_idx
+              model_col = next(c for c in inspect(conn).get_columns("solve_session") if c["name"] == "model")
+              assert str(model_col["type"]).upper().startswith("VARCHAR(64)"), model_col["type"]
               tables = set(inspect(conn).get_table_names())
               assert {"twin_memory", "notification_log"}.issubset(tables), tables
           e.dispose()

@@ -266,10 +266,15 @@ def _rebuild_sqlite_solve_session_model_width(conn) -> int:
     if model_col is None or "64" in str(model_col[2]).upper():
         return 0
 
-    col_list = (
-        "id, user_id, subject_tag, source, question_text, image_url, solution_steps, "
-        "final_answer, knowledge_tags, needs_review, model, status, created_at, updated_at"
+    existing_cols = [r[1] for r in rows]
+    standard_cols = (
+        "id", "user_id", "subject_tag", "source", "question_text", "image_url",
+        "solution_steps", "final_answer", "knowledge_tags", "needs_review",
+        "model", "status", "created_at", "updated_at",
     )
+    copy_cols = [c for c in standard_cols if c in existing_cols]
+    col_sql = ", ".join(copy_cols)
+
     conn.exec_driver_sql("DROP TABLE IF EXISTS solve_session__new")
     conn.exec_driver_sql(
         "CREATE TABLE solve_session__new ("
@@ -286,16 +291,20 @@ def _rebuild_sqlite_solve_session_model_width(conn) -> int:
         "model VARCHAR(64) NOT NULL DEFAULT '', "
         "status VARCHAR(16) NOT NULL DEFAULT 'solving', "
         "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
-        "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        "updated_at DATETIME NULL, "
+        "CONSTRAINT fk_solve_user FOREIGN KEY (user_id) REFERENCES user_account (id)"
         ")"
     )
-    conn.exec_driver_sql(f"INSERT INTO solve_session__new ({col_list}) SELECT {col_list} FROM solve_session")
+    conn.exec_driver_sql(f"INSERT INTO solve_session__new ({col_sql}) SELECT {col_sql} FROM solve_session")
     conn.exec_driver_sql("DROP TABLE solve_session")
     conn.exec_driver_sql("ALTER TABLE solve_session__new RENAME TO solve_session")
     conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS idx_solve_user_time ON solve_session (user_id, created_at)")
     violations = conn.execute(text("PRAGMA foreign_key_check")).fetchall()
     if violations:
         raise RuntimeError(f"solve_session 表重建后外键检查失败：{violations}")
+    fk_rows = conn.execute(text("PRAGMA foreign_key_list(solve_session)")).fetchall()
+    if not any(r[2] == "user_account" and r[3] == "user_id" and r[4] == "id" for r in fk_rows):
+        raise RuntimeError("solve_session 重建后缺少 user_id -> user_account(id) 外键")
     return 1
 
 

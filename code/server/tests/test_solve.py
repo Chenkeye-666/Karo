@@ -748,14 +748,26 @@ def test_list_sessions_summary_shape(client, token, app, seeded):
 
 
 def test_list_sessions_subject_filter(client, token, app, seeded):
-    """科目筛选：高数→数学 命中；未知值透传不降级为未分类。"""
+    """科目筛选：高数→数学 命中；未知值透传不降级为未分类；显式筛未分类命中。"""
     _seed_session(app, user_id=1, question_text="q1", subject_tag="数学")
     _seed_session(app, user_id=1, question_text="q2", subject_tag="英语")
+    _seed_session(app, user_id=1, question_text="q3", subject_tag="未分类")
     resp = client.get("/api/v1/solve/sessions?subject_tag=高数", headers=auth(token))
     assert resp.status_code == 200
     data = resp.get_json()["data"]
     assert data["total"] == 1
     assert data["items"][0]["subject_tag"] == "数学"
+
+    # 未知科目原样透传、不降级捞出「未分类」（仓储为纯等值查询）
+    r_unknown = client.get("/api/v1/solve/sessions?subject_tag=火星文", headers=auth(token))
+    assert r_unknown.status_code == 200
+    assert r_unknown.get_json()["data"]["total"] == 0
+    assert r_unknown.get_json()["data"]["items"] == []
+    # 显式筛「未分类」仍能命中
+    r_uncat = client.get("/api/v1/solve/sessions?subject_tag=未分类", headers=auth(token))
+    assert r_uncat.status_code == 200
+    assert r_uncat.get_json()["data"]["total"] == 1
+    assert r_uncat.get_json()["data"]["items"][0]["subject_tag"] == "未分类"
 
 
 def test_list_wrongs_pagination(client, token, app, seeded):
@@ -792,6 +804,17 @@ def test_list_pagination_validation(client, token, app, seeded):
         resp = client.get(f"/api/v1/solve/sessions?{qs}", headers=auth(token))
         assert resp.status_code == 422, qs
         assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_list_page_upper_bound(client, token, app, seeded):
+    """page 超上限 10000 或超大整数 → 422（修复前超大 page 会 500）；page=10000 合法 200。"""
+    for path in ("/api/v1/solve/sessions", "/api/v1/solve/wrongs"):
+        for qs in ("page=10001", "page=99999999999999999999"):
+            resp = client.get(f"{path}?{qs}", headers=auth(token))
+            assert resp.status_code == 422, (path, qs)
+            assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+        resp = client.get(f"{path}?page=10000", headers=auth(token))
+        assert resp.status_code == 200, path
 
 
 def test_solve_llm_model_64_not_truncated(app, monkeypatch):
