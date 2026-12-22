@@ -7,7 +7,7 @@ from app.common.errors import get_json_object
 from app.common.response import failure, success
 from app.common.streaming import stream_ndjson
 from app.modules.solve import service as solve_service
-from app.modules.solve.schemas import OcrSchema, SolveCreateSchema, WrongCreateSchema, WrongListSchema, WrongUpdateSchema
+from app.modules.solve.schemas import OcrSchema, SessionListSchema, SolveCreateSchema, WrongCreateSchema, WrongListSchema, WrongUpdateSchema
 
 bp = Blueprint("solve", __name__, url_prefix="/api/v1/solve")
 
@@ -42,7 +42,8 @@ def get_session(session_id):
 @bp.get("/sessions")
 @auth_required
 def list_sessions():
-    return _todo("GET /sessions", "SLV-06", "C", "后续", "后续版本")
+    params = SessionListSchema().load(request.args)
+    return success(solve_service.list_sessions(g.user_id, params))
 
 
 @bp.post("/wrongs")

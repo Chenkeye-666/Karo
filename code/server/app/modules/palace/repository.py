@@ -89,3 +89,18 @@ def bump_review(item_id, user_id, now):
     )
     result = db.session.execute(stmt, execution_options={"synchronize_session": False})
     return result.rowcount
+
+
+def unlink_items_by_resource(user_id, link_type, link_id):
+    """批量解绑：user_id + link_type + link_id 命中物品置 none/null，返回 rowcount（不 commit）。（PLS-03）"""
+    stmt = (
+        update(PalaceItem)
+        .where(
+            PalaceItem.user_id == user_id,
+            PalaceItem.link_type == link_type,
+            PalaceItem.link_id == link_id,
+        )
+        .values(link_type="none", link_id=None)
+    )
+    result = db.session.execute(stmt, execution_options={"synchronize_session": False})
+    return result.rowcount

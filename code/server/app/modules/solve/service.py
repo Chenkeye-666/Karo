@@ -256,6 +256,19 @@ def _dump_session(rec) -> dict:
     }
 
 
+def _dump_session_summary(rec) -> dict:
+    """历史列表精简摘要 7 键：不含 solution_steps / final_answer / knowledge_tags。"""
+    return {
+        "id": rec.id,
+        "subject_tag": rec.subject_tag or "",
+        "source": rec.source or "",
+        "question_text": rec.question_text or "",
+        "image_url": rec.image_url or "",
+        "needs_review": bool(rec.needs_review),
+        "created_at": iso_utc(rec.created_at),
+    }
+
+
 def _dump_wrong(rec) -> dict:
     """错题 10 键：session_id/reviewed_at 可 None，数组过滤，其余字符串同 _dump_session 一律 or ""。"""
     return {
@@ -416,15 +429,17 @@ def create_wrong(user_id, payload):
 
 
 def list_wrongs(user_id, params):
-    """SLV-05：错题筛选（subject_tag/review_status 空串不筛；「高数」兼容映射「数学」）。"""
+    """SLV-05：错题筛选分页（subject_tag/review_status 空串不筛；「高数」兼容映射「数学」）。"""
     account_service.ensure_active_user(user_id)
     subject_tag = normalize_subject_filter(params.get("subject_tag")) or ""
     review_status = (params.get("review_status") or "").strip()
-    rows = repository.list_wrong_questions(user_id, {
+    rows, total = repository.list_wrong_questions(user_id, {
         "subject_tag": subject_tag,
         "review_status": review_status,
+        "page": params["page"],
+        "page_size": params["page_size"],
     })
-    return {"items": [_dump_wrong(x) for x in rows]}
+    return {"items": [_dump_wrong(x) for x in rows], "total": total, "page": params["page"]}
 
 
 def update_wrong(user_id, wrong_id, payload):
@@ -478,13 +493,15 @@ def get_linkable_resource(user_id, resource_type, resource_id):
 
 
 def list_sessions(user_id, params):
-    """SLV-06：解题历史。
-
-    实现步骤：
-    1. 按 user_id + 可选科目查解题历史。
-    2. 按 created_at 倒序分页。
-    """
-    raise NotImplementedError("solve.list_sessions 待实现（SLV-06）")
+    """SLV-06：解题历史分页（列表为精简摘要，不含 steps/answer/tags）。"""
+    account_service.ensure_active_user(user_id)
+    subject_tag = normalize_subject_filter(params.get("subject_tag"))
+    rows, total = repository.list_solve_sessions(user_id, {
+        "subject_tag": subject_tag,
+        "page": params["page"],
+        "page_size": params["page_size"],
+    })
+    return {"items": [_dump_session_summary(x) for x in rows], "total": total, "page": params["page"]}
 
 
 def hints(user_id, payload):

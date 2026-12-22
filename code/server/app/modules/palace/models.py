@@ -36,7 +36,7 @@ class UTCDateTime(TypeDecorator):
 BIGINT_ID = mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite")
 
 ITEM_TYPES = ("bookshelf", "desk", "box", "frame", "plant", "lamp")
-LINK_TYPES = ("file", "note", "wrong")
+LINK_TYPES = ("file", "note", "wrong", "none")
 DEFAULT_THEME = "library"
 DEFAULT_GRID = 10
 MAX_ITEMS = 20
@@ -66,6 +66,7 @@ class PalaceItem(db.Model):
     __table_args__ = (
         db.UniqueConstraint("room_id", "grid_x", "grid_y", name="uk_item_slot"),
         db.Index("idx_item_user", "user_id"),
+        db.Index("idx_item_user_link", "user_id", "link_type", "link_id"),
     )
 
     id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)

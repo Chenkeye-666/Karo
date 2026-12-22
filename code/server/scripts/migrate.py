@@ -250,10 +250,69 @@ def _rebuild_sqlite_user_account_nullable_phone(conn) -> int:
     return 1
 
 
+def _rebuild_sqlite_solve_session_model_width(conn) -> int:
+    """SQLite 不支持 MODIFY COLUMN：在 022 迁移前安全重建 solve_session，令 model 放宽到 VARCHAR(64)。
+
+    保留 wrong_question.session_id 对该表的外键引用（by name，重建后表名不变）与存量数据；
+    重建后校验 PRAGMA foreign_key_check 必须为空。幂等：model 已是 64 宽则直接返回 0。
+    """
+    if conn.dialect.name != "sqlite":
+        return 0
+    inspector = inspect(conn)
+    if "solve_session" not in set(inspector.get_table_names()):
+        return 0
+    rows = conn.execute(text("PRAGMA table_info(solve_session)")).fetchall()
+    model_col = next((r for r in rows if r[1] == "model"), None)
+    if model_col is None or "64" in str(model_col[2]).upper():
+        return 0
+
+    existing_cols = [r[1] for r in rows]
+    standard_cols = (
+        "id", "user_id", "subject_tag", "source", "question_text", "image_url",
+        "solution_steps", "final_answer", "knowledge_tags", "needs_review",
+        "model", "status", "created_at", "updated_at",
+    )
+    copy_cols = [c for c in standard_cols if c in existing_cols]
+    col_sql = ", ".join(copy_cols)
+
+    conn.exec_driver_sql("DROP TABLE IF EXISTS solve_session__new")
+    conn.exec_driver_sql(
+        "CREATE TABLE solve_session__new ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "user_id INTEGER NOT NULL, "
+        "subject_tag VARCHAR(32) NOT NULL DEFAULT '未分类', "
+        "source VARCHAR(16) NOT NULL DEFAULT 'manual', "
+        "question_text TEXT NOT NULL, "
+        "image_url VARCHAR(255) NOT NULL DEFAULT '', "
+        "solution_steps TEXT NULL, "
+        "final_answer TEXT NULL, "
+        "knowledge_tags TEXT NULL, "
+        "needs_review BOOLEAN NOT NULL DEFAULT 0, "
+        "model VARCHAR(64) NOT NULL DEFAULT '', "
+        "status VARCHAR(16) NOT NULL DEFAULT 'solving', "
+        "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "updated_at DATETIME NULL, "
+        "CONSTRAINT fk_solve_user FOREIGN KEY (user_id) REFERENCES user_account (id)"
+        ")"
+    )
+    conn.exec_driver_sql(f"INSERT INTO solve_session__new ({col_sql}) SELECT {col_sql} FROM solve_session")
+    conn.exec_driver_sql("DROP TABLE solve_session")
+    conn.exec_driver_sql("ALTER TABLE solve_session__new RENAME TO solve_session")
+    conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS idx_solve_user_time ON solve_session (user_id, created_at)")
+    violations = conn.execute(text("PRAGMA foreign_key_check")).fetchall()
+    if violations:
+        raise RuntimeError(f"solve_session 表重建后外键检查失败：{violations}")
+    fk_rows = conn.execute(text("PRAGMA foreign_key_list(solve_session)")).fetchall()
+    if not any(r[2] == "user_account" and r[3] == "user_id" and r[4] == "id" for r in fk_rows):
+        raise RuntimeError("solve_session 重建后缺少 user_id -> user_account(id) 外键")
+    return 1
+
+
 _PRE_MIGRATION_HOOKS = {
     "008_wrong_hash_uk": _backfill_wrong_question_hash,
     "010_unify_subject_tag": _unify_subject_tags,
     "012_user_phone_nullable": _rebuild_sqlite_user_account_nullable_phone,
+    "022_solve_session_model_width": _rebuild_sqlite_solve_session_model_width,
 }
 
 
