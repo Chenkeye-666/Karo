@@ -2,16 +2,18 @@
 
 原生 JS、WXML、WXSS，无运行时 npm 依赖。应用入口是 `app.js`。五个底栏 Tab 为学伴、专注、智脑、解题、宫殿，个人中心（我的）从学伴页右上角进入。
 
-| 排期 | 页面与操作 | 本地服务层联调（V0.1 `v0.1.0` 已封板） |
+| 排期 | 页面与操作 | 本地服务层联调（44 端点通过） |
 |---|---|---|
-| W1–W2 账号 | 验证码登录、设备标识、五项资料编辑、25 题问卷与重测、画像标签、隐私、设备列表 | 8 个通过 |
+| W1–W2 / W5 账号 | 微信一键登录（`ACC-02`，PR #57 已合入）、验证码备用登录、设备标识、五项资料编辑、25 题问卷与重测、画像标签、隐私、设备列表 | 9 个通过 |
 | W1–W2 计时 | 三种计时模式、标签、暂停恢复、结算、连签、历史、周/月统计、离开超过 30 秒中断上报 | 9 个通过 |
 | W3 学伴 | 三种形象、称号、亲密度、流式对话、历史刷新与分页、断流保留输入 | 5 个通过 |
 | W3 解题 | 拍照/相册 OCR（当前占位识别）、校对或手输、分步求解、详情重读、错题筛选与管理 | 7 个通过 |
 | W4 智脑 | 资料上传（透传原名）、筛选、解析状态、切片、带标签笔记、按日期筛选日记 | 7 个通过 |
 | W4 宫殿 | 房间网格、摆放避让、移动改名、文件/笔记/错题三类绑定与复习计数 | 7 个通过 |
 
-> **V0.2 / V0.3 前端联调接入项（`main@d016446`，后端 B 全部 30/30 接口已合入并上线公网测试服，全站已达 53/58）**：`pages/login` 接入个人主体微信一键登录（`wx.login()` → `POST /api/v1/account/wechat/login`，保留手机验证码作开发/备用入口）；`timer`/`solve`/`brain` 科目标签统一收敛为 9 科标准字典（未分类/数学/英语/政治/专业课/物理/化学/编程/其他）；`pages/me` 可接 `DELETE /account/devices/{id}` 设备下线；`pages/brain` 可接 `POST /brain/chat` 带引用流式问答、`GET /brain/notes` 云端分页列表、`PATCH /brain/notes/{id}` 乐观锁编辑及 `DELETE /brain/files|notes/{id}` 删除；`pages/twin` 可接 `GET /twin/mood`、`POST /twin/memory/search` 与 `GET /twin/proactive`；完整联调协议见 [api.md](../contracts/api.md) 与根目录 `开发排期表.xlsx`。
+> **V0.2 / V0.3 前端联调进度（`main@4b7648d`，后端 B 全部 30/30 接口已合入并上线公网测试服，全站已达 53/58；测试服已切 `APP_ENV=production` 关闭 `dev_code` 回显）**：
+> - **已合入 `main`**：`pages/login` 已接入个人主体微信一键登录（`wx.login()` → `POST /api/v1/account/wechat/login`，保留手机号验证码作备用入口，仅 `develop` 展示开发验证码，PR #57）并切换至团队 AppID `wxe2358c9e1261e164`；
+> - **待接入项**：`timer`/`solve`/`brain` 科目标签统一收敛为 9 科标准字典（未分类/数学/英语/政治/专业课/物理/化学/编程/其他）；`pages/me` 接 `DELETE /account/devices/{id}` 设备下线；`pages/brain` 接 `POST /brain/chat` 带引用流式问答、`GET /brain/notes` 云端分页列表、`PATCH /brain/notes/{id}` 乐观锁编辑及 `DELETE /brain/files|notes/{id}` 删除；`pages/twin` 接 `GET /twin/mood`、`POST /twin/memory/search` 与 `GET /twin/proactive`；完整联调协议见 [api.md](../contracts/api.md) 与根目录 `开发排期表.xlsx`。
 
 ## 本地启动
 
@@ -29,9 +31,9 @@ python run.py
 
 ## 复测
 
-在仓库根目录运行 `node --test code/miniprogram/tests/*.test.js`（Node 22+，共 39 条用例，覆盖 43/43 V0.1 端点与体验版 A 批整改回归）。脚手架会自动探测 `code/server/.venv`，也可通过 `KARO_PYTHON` 指定解释器。测试使用随机本地端口、内存 SQLite 和独立临时上传目录，模拟微信网络接口，真实调用仓库 Flask 路由。
+在仓库根目录运行 `node --test code/miniprogram/tests/*.test.js`（Node 22+，共 44 条用例，覆盖 44 个端点：43 个 V0.1 端点 + `ACC-02` 微信一键登录，含超时防重与体验版整改回归）。脚手架会自动探测 `code/server/.venv`，也可通过 `KARO_PYTHON` 指定解释器。测试使用随机本地端口、内存 SQLite 和独立临时上传目录，模拟微信网络接口，真实调用仓库 Flask 路由。
 
-微信开发者工具模拟器自测与公网测试服 43 接口全量联调记录见[前端联调.md](./前端联调.md)。仓库中的 `touristappid` 为占位值，部分版本的命令行导入会拒绝该值。已打开的项目可直接使用模拟器。若重新导入遇到 AppID 错误，在工具中选择有权限的测试号或团队 AppID，避免提交个人配置。
+微信开发者工具模拟器自测与公网测试服联调记录见[前端联调.md](./前端联调.md)。`project.config.json` 已配置团队正式 AppID `wxe2358c9e1261e164`（AppSecret 仅由后端管理）；如本机微信账号尚未加入开发者名单，可在开发者工具临时切换测试号或联系管理员添加权限，切勿提交个人配置。
 
 以下为体验版真机验收重点步骤，流式及上传场景约相应后端负责人同时在线。
 
