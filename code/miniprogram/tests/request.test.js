@@ -131,6 +131,26 @@ test('流式文本分批渲染，停止后不覆盖最终结果', async () => {
   assert.deepEqual(updates, ['你好世界'])
 })
 
+test('微信登录只发送临时凭证及设备字段，带时区且不携带旧 JWT', async () => {
+  const api = require('../services/api')
+  const baseUrl = 'https://example.test/api/v1'
+  global.getApp = () => ({ globalData: { baseUrl } })
+  let sent
+  global.wx = {
+    getStorageSync: () => 'stale-token',
+    request(opts) {
+      sent = opts
+      opts.success({ statusCode: 200, data: { data: { access_token: 'jwt' } } })
+    }
+  }
+  await api.wechatLogin('one-use', { device_id: 'abc', platform: 'ios', phone_code: 'unused' })
+  assert.equal(sent.url, baseUrl + '/account/wechat/login')
+  assert.equal(sent.method, 'POST')
+  assert.ok(sent.header['X-Client-Timezone'])
+  assert.equal(sent.header.Authorization, undefined)
+  assert.deepEqual(sent.data, { code: 'one-use', device_id: 'abc', platform: 'ios' })
+})
+
 test('个人开发地址仅 develop 使用，体验版和正式版强制走 HTTPS', () => {
   const source = require('node:fs').readFileSync(require.resolve('../app.js'), 'utf8')
   for (const envVersion of ['develop', 'trial', 'release', undefined]) {

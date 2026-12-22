@@ -11,8 +11,8 @@ function timezone() {
   return 'Asia/Shanghai'
 }
 
-function options(path) {
-  const token = wx.getStorageSync('token')
+function options(path, { auth = true } = {}) {
+  const token = auth && wx.getStorageSync('token')
   const header = { 'X-Client-Timezone': timezone() }
   if (token) header.Authorization = 'Bearer ' + token
   return { url: getApp().globalData.baseUrl + path, header, timeout: 15000 }
@@ -46,8 +46,8 @@ function unpack(res, opts) {
 
 function networkError() { return new Error('连接失败，请检查网络后重试') }
 
-function request(method, path, data) {
-  const opts = options(path)
+function request(method, path, data, config) {
+  const opts = options(path, config)
   if (method === 'PATCH') {
     opts.header['X-HTTP-Method-Override'] = 'PATCH'
     method = 'POST'
