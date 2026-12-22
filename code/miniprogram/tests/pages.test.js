@@ -39,6 +39,116 @@ test('登录使用设备平台，接口缺失、空值或异常时仍能提交',
   assert.equal(api.login.mock.callCount(), 4)
 })
 
+test('微信登录须同意协议，防连点，复用设备并按新老用户跳转', async t => {
+  const api = require('../services/api')
+  const app = { globalData: {} }
+  const storage = {}
+  const routes = []
+  const messages = []
+  let calls = 0
+  global.getApp = () => app
+  global.wx = {
+    getStorageSync: key => storage[key],
+    setStorageSync(key, value) { storage[key] = value },
+    getDeviceInfo: () => ({ platform: 'ios' }),
+    login: opts => opts.success({ code: 'once-' + (++calls) }),
+    showToast: opts => messages.push(opts.title),
+    reLaunch: opts => routes.push(['reLaunch', opts.url]),
+    switchTab: opts => routes.push(['switchTab', opts.url])
+  }
+  t.mock.method(api, 'wechatLogin', async code => ({ access_token: 'jwt-' + code, is_new: code === 'once-1' }))
+  const p = page('login')
+  assert.equal(p.data.phoneMode, false)
+  await p.wechatLogin()
+  assert.equal(calls, 0)
+  assert.equal(messages[0], '请先勾选用户协议')
+  p.setData({ agreed: true })
+  await Promise.all([p.wechatLogin(), p.wechatLogin()])
+  assert.equal(calls, 1)
+  assert.equal(api.wechatLogin.mock.callCount(), 1)
+  assert.ok(storage.device_id)
+  const device = { device_id: storage.device_id, platform: 'ios' }
+  assert.deepEqual(api.wechatLogin.mock.calls[0].arguments, ['once-1', device])
+  assert.equal(storage.token, 'jwt-once-1')
+  assert.equal(app.globalData.token, storage.token)
+  assert.deepEqual(routes, [['reLaunch', '/pages/me/index?welcome=1']])
+
+  const returning = page('login')
+  returning.setData({ agreed: true })
+  await returning.wechatLogin()
+  assert.deepEqual(api.wechatLogin.mock.calls[1].arguments, ['once-2', device])
+  assert.equal(storage.token, 'jwt-once-2')
+  assert.equal(app.globalData.token, storage.token)
+  assert.deepEqual(routes[1], ['switchTab', '/pages/twin/index'])
+})
+
+test('微信接口失败、空凭证和 502 均解除登录锁，重试重新取码', async t => {
+  const api = require('../services/api')
+  const messages = []
+  const replies = [opts => opts.fail({}), opts => opts.success({ code: '' }),
+    opts => opts.success({ code: 'expired' }), opts => opts.success({ code: 'fresh' })]
+  global.wx = {
+    getStorageSync: () => 'device-1', setStorageSync() {}, switchTab() {},
+    showToast: opts => messages.push(opts.title), login: opts => replies.shift()(opts)
+  }
+  global.getApp = () => ({ globalData: {} })
+  t.mock.method(api, 'wechatLogin', async code => {
+    if (code === 'expired') throw Object.assign(Error('微信凭证已过期'), { status: 502 })
+    return { access_token: 'ok', is_new: false }
+  })
+  const p = page('login')
+  p.setData({ agreed: true })
+  for (const message of ['微信登录失败，请重试', '微信登录失败，请重试', '微信凭证已过期']) {
+    await p.wechatLogin()
+    assert.equal(p.data.loading, false)
+    assert.equal(messages.at(-1), message)
+  }
+  await p.wechatLogin()
+  assert.deepEqual(api.wechatLogin.mock.calls.map(c => c.arguments[0]), ['expired', 'fresh'])
+  assert.equal(messages.at(-1), '欢迎回来')
+})
+
+test('微信无回调时恢复按钮，迟到凭证不会触发登录请求', async t => {
+  const api = require('../services/api')
+  t.mock.method(api, 'wechatLogin', async () => {})
+  let delayed, timeout, message
+  t.mock.method(global, 'setTimeout', callback => { timeout = callback })
+  global.wx = {
+    getStorageSync: () => 'device-1',
+    login(opts) { delayed = opts.success },
+    showToast(opts) { message = opts.title }
+  }
+  const p = page('login')
+  p.setData({ agreed: true })
+  const pending = p.wechatLogin()
+  assert.equal(p.data.loading, true)
+  timeout()
+  await pending
+  assert.equal(p.data.loading, false)
+  assert.match(message, /超时/)
+  delayed({ code: 'too-late' })
+  await Promise.resolve()
+  assert.equal(api.wechatLogin.mock.callCount(), 0)
+})
+
+test('验证码备用入口可切换，仅开发版展示测试码', async t => {
+  const api = require('../services/api')
+  t.mock.method(api, 'sendOtp', async () => ({ dev_code: '123456' }))
+  for (const envVersion of ['develop', 'trial', 'release', undefined]) {
+    global.wx = { showToast() {}, getAccountInfoSync: () => ({ miniProgram: { envVersion } }) }
+    const p = page('login')
+    p.toggleLogin()
+    assert.equal(p.data.phoneMode, true)
+    p.setData({ phone: '13900000001' })
+    p.sendCode()
+    await Promise.resolve()
+    p.onUnload()
+    assert.equal(p.data.devCode, envVersion === 'develop' ? '123456' : '')
+    p.toggleLogin()
+    assert.equal(p.data.phoneMode, false)
+  }
+})
+
 test('学伴成功后采用持久化消息，断流保留待发内容', async t => {
   const twin = require('../services/twin')
   const p = page('twin')

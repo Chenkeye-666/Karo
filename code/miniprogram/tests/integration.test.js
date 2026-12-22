@@ -15,7 +15,7 @@ const account = require('../services/account')
 const { installWx, checkSolvePalace } = require('./serviceHarness')
 const questions = require('../utils/questions')
 
-test('小程序服务层直连 Flask，覆盖账号、计时、学伴、智脑、解题、宫殿 43 个端点', { timeout: 45000 }, async t => {
+test('小程序服务层直连 Flask，覆盖账号、计时、学伴、智脑、解题、宫殿 44 个端点', { timeout: 45000 }, async t => {
   const bootstrap = [
     'from app import create_app', 'from app.config import TestingConfig',
     'from werkzeug.serving import make_server',
@@ -43,11 +43,20 @@ test('小程序服务层直连 Flask，覆盖账号、计时、学伴、智脑�
   const lines = createInterface({ input: server.stdout })
   const [port] = await Promise.race([once(lines, 'line'), once(server, 'exit').then(() => { throw Error('Flask 启动失败') })])
   const authenticate = installWx('http://127.0.0.1:' + port + '/api/v1')
+  // TestingConfig 在本地模拟微信换取 openid，不使用真实微信凭证。
+  const wechat = await api.wechatLogin('mock-code', { device_id: 'wx-local', platform: 'ios' })
+  assert.equal(wechat.is_new, true)
+  assert.equal(wechat.user.phone, '')
+  authenticate(wechat.access_token)
+  assert.equal((await api.getMe()).id, wechat.user.id)
+  assert.equal((await account.devices()).items[0].device_id, 'wx-local')
+  authenticate('')
   const phone = '13900000001'
   const otp = await api.sendOtp(phone)
   const login = await api.login(phone, otp.dev_code, { device_id: 'local-test', platform: 'tests' })
   authenticate(login.access_token)
   assert.equal(login.is_new, true)
+  assert.notEqual(login.user.id, wechat.user.id)
   assert.equal((await api.getMe()).phone, phone)
   assert.equal((await api.updateMe({ nickname: '测试同学' })).nickname, '测试同学')
   assert.equal((await account.devices()).items[0].device_id, 'local-test')
