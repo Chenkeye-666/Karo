@@ -945,3 +945,23 @@ def delete_flashcard(user_id: int, card_id: int) -> dict:
         raise ApiError("NOT_FOUND", "闪卡不存在或不属于当前用户", 404)
     db.session.commit()
     return {}
+
+
+def export_user_data(user_id: int) -> dict:
+    """供 account ACC-08 只读导出本人智脑未软删数据（纯 dict，绝不触发写库）。"""
+    files, files_total = repository.list_brain_files(user_id, page=1, page_size=500)
+    notes, notes_total = repository.list_brain_notes(user_id, page=1, page_size=500)
+    diaries, diaries_total = repository.list_brain_diaries(user_id, page=1, page_size=500)
+    flashcards, cards_total, _ = repository.list_brain_flashcards(user_id, page=1, page_size=500)
+    return {
+        "files": [f.to_dict() for f in files],
+        "notes": [n.to_dict() for n in notes],
+        "diaries": [d.to_dict() for d in diaries],
+        "flashcards": [c.to_dict() for c in flashcards],
+        "truncated": (
+            files_total > len(files)
+            or notes_total > len(notes)
+            or diaries_total > len(diaries)
+            or cards_total > len(flashcards)
+        ),
+    }

@@ -31,18 +31,26 @@ def insert_event(
 
 
 def get_event_by_dedup(user_id: int, event_name: str, event_id: str, *, for_update: bool = False) -> LosEvent | None:
-    q = LosEvent.query.filter_by(user_id=user_id, event_name=event_name, event_id=event_id)
+    stmt = db.select(LosEvent).where(
+        LosEvent.user_id == user_id,
+        LosEvent.event_name == event_name,
+        LosEvent.event_id == event_id,
+    )
     if for_update:
-        q = q.with_for_update()
-    return q.first()
+        stmt = stmt.with_for_update()
+    return db.session.execute(stmt).scalar_one_or_none()
 
 
 def list_events(user_id: int, *, limit: int = 5000) -> list[LosEvent]:
     """按最新优先取最近 limit 条再反转为正序，避免活跃用户超过上限后静默丢弃最新事件。"""
     rows = (
-        LosEvent.query.filter_by(user_id=user_id)
-        .order_by(LosEvent.occurred_at.desc(), LosEvent.id.desc())
-        .limit(limit)
+        db.session.execute(
+            db.select(LosEvent)
+            .where(LosEvent.user_id == user_id)
+            .order_by(LosEvent.occurred_at.desc(), LosEvent.id.desc())
+            .limit(limit)
+        )
+        .scalars()
         .all()
     )
     rows.reverse()
@@ -50,10 +58,10 @@ def list_events(user_id: int, *, limit: int = 5000) -> list[LosEvent]:
 
 
 def get_profile(user_id: int, *, for_update: bool = False) -> LosProfile | None:
-    q = LosProfile.query.filter_by(user_id=user_id)
+    stmt = db.select(LosProfile).where(LosProfile.user_id == user_id)
     if for_update:
-        q = q.with_for_update()
-    return q.first()
+        stmt = stmt.with_for_update()
+    return db.session.execute(stmt).scalar_one_or_none()
 
 
 def upsert_profile(user_id: int, snapshot: dict, *, now=None) -> LosProfile:

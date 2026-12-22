@@ -690,3 +690,27 @@ def get_mood(user_id: int, client_tz=None) -> dict:
         "reduce_push": meta["reduce_push"],
         "updated_at": iso_utc(profile.updated_at) if profile is not None else None,
     }
+
+
+def export_user_data(user_id: int) -> dict:
+    """供 account ACC-08 只读导出本人学伴数据（纯 dict，绝不触发建档或写库）。"""
+    profile = repository.get_twin_profile(user_id)
+    messages, next_before_id = repository.list_twin_messages(user_id, limit=500)
+    memories = repository.list_twin_memories(user_id, limit=memory_engine.MAX_MEMORIES_PER_USER)
+    notifications = repository.list_proactive_messages(user_id, limit=200)
+    return {
+        "profile": (
+            {
+                "avatar_id": profile.avatar_id,
+                "emotion": profile.emotion,
+                "intimacy": int(profile.intimacy or 0),
+                "updated_at": iso_utc(profile.updated_at),
+            }
+            if profile is not None
+            else None
+        ),
+        "messages": [m.to_dict() for m in messages],
+        "memories": [m.to_dict() for m in memories],
+        "notifications": [n.to_dict() for n in notifications],
+        "truncated": next_before_id is not None or len(notifications) >= 200,
+    }

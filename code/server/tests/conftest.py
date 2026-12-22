@@ -14,7 +14,7 @@ from sqlalchemy import text  # noqa: E402
 
 TZ_HEADER = {"X-Client-Timezone": "Asia/Shanghai"}
 
-# 71 端点契约（唯一清单，59 done / 12 todo）：module / method / rule / 功能编号 / 负责人 / Sprint / 规格书章节 / 是否公开 / 状态（todo=未实现，done=已实现）
+# 71 端点契约（唯一清单，66 done / 5 todo）：module / method / rule / 功能编号 / 负责人 / Sprint / 规格书章节 / 是否公开 / 状态（todo=未实现，done=已实现）
 ENDPOINTS = [
     ("account", "POST", "/api/v1/account/otp/send", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
     ("account", "POST", "/api/v1/account/login", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
@@ -26,10 +26,10 @@ ENDPOINTS = [
     ("account", "POST", "/api/v1/account/questionnaire", "ACC-04", "B", "W2", "§1 ACC-04", False, "done"),
     ("account", "GET", "/api/v1/account/devices", "ACC-07", "B", "W2", "§1 ACC-07", False, "done"),
     ("account", "DELETE", "/api/v1/account/devices/<int:device_id>", "ACC-07", "B", "W5", "§1 ACC-07", False, "done"),
-    ("account", "POST", "/api/v1/account/data-export", "ACC-08", "B", "后续", "§1 ACC-08", False, "todo"),
-    ("account", "GET", "/api/v1/account/data-requests", "ACC-08", "B", "后续", "§1 ACC-08", False, "todo"),
-    ("account", "POST", "/api/v1/account/delete-request", "ACC-08", "B", "后续", "§1 ACC-08", False, "todo"),
-    ("account", "POST", "/api/v1/account/delete-request/cancel", "ACC-08", "B", "后续", "§1 ACC-08", False, "todo"),
+    ("account", "POST", "/api/v1/account/data-export", "ACC-08", "B", "V0.3", "§1 ACC-08", False, "done"),
+    ("account", "GET", "/api/v1/account/data-requests", "ACC-08", "B", "V0.3", "§1 ACC-08", False, "done"),
+    ("account", "POST", "/api/v1/account/delete-request", "ACC-08", "B", "V0.3", "§1 ACC-08", False, "done"),
+    ("account", "POST", "/api/v1/account/delete-request/cancel", "ACC-08", "B", "V0.3", "§1 ACC-08", False, "done"),
     ("timer", "POST", "/api/v1/timer/sessions", "TMR-01", "C", "W1", "§2 TMR-01", False, "done"),
     ("timer", "PATCH", "/api/v1/timer/sessions/<int:session_id>", "TMR-01", "C", "W1", "§2 TMR-01", False, "done"),
     ("timer", "POST", "/api/v1/timer/sessions/<int:session_id>/complete", "TMR-07", "C", "W1", "§2 TMR-07", False, "done"),
@@ -84,9 +84,9 @@ ENDPOINTS = [
     ("palace", "GET", "/api/v1/palace/items", "PLS-05", "C", "W4", "§6 PLS-05", False, "done"),
     ("palace", "GET", "/api/v1/palace/rewards", "PLS-06", "C", "后续", "后续版本", False, "todo"),
     ("palace", "PATCH", "/api/v1/palace/room", "PLS-07", "C", "后续", "后续版本", False, "todo"),
-    ("los", "POST", "/api/v1/los/events", "LOS-01", "B", "后续", "§7 LOS-01", False, "todo"),
-    ("los", "GET", "/api/v1/los/profile", "LOS-02", "B", "后续", "§7 LOS-02", False, "todo"),
-    ("los", "POST", "/api/v1/los/profile/rebuild", "LOS-02", "B", "后续", "§7 LOS-02", False, "todo"),
+    ("los", "POST", "/api/v1/los/events", "LOS-01", "B", "V0.3", "§7 LOS-01", False, "done"),
+    ("los", "GET", "/api/v1/los/profile", "LOS-02", "B", "V0.3", "§7 LOS-02", False, "done"),
+    ("los", "POST", "/api/v1/los/profile/rebuild", "LOS-02", "B", "V0.3", "§7 LOS-02", False, "done"),
 ]
 
 

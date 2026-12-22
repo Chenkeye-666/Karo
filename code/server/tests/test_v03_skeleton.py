@@ -214,6 +214,8 @@ def test_v03_los_event_schema_and_payload_size_guard():
         {"event_name": "timer.completed", "event_id": "   ", "source_module": "timer"},
         {"event_name": "timer.completed", "event_id": "e1", "source_module": "hacked"},
         {"event_name": "timer.completed", "event_id": "e1", "source_module": "brain"},
+        {"event_name": "timer.completed", "event_id": "e1", "source_module": "timer", "occurred_at": "2099-01-01T00:00:00Z"},
+        {"event_name": "timer.completed", "event_id": "e1", "source_module": "timer", "occurred_at": "2010-01-01T00:00:00Z"},
         {"event_name": "timer.completed", "event_id": "e1", "source_module": "timer", "payload": {"x": float("nan")}},
         {"event_name": "timer.completed", "event_id": "e1", "source_module": "timer", "payload": {"x": float("inf")}},
         {"event_name": "timer.completed", "event_id": "e1", "source_module": "timer", "payload": {"blob": "x" * 9000}},
@@ -578,3 +580,238 @@ def test_brn08_flashcards_crud_sm2_review_due_queue_and_isolation(client):
     )
     assert c3.status_code == 201 and c3.get_json()["data"]["source_type"] == "file"
     assert c3.get_json()["data"]["source_id"] == fid
+
+
+def test_acc08_data_export_and_cooling_off_delete_lifecycle_and_isolation(client):
+    """ACC-08 全链路：跨模块脱敏数据导出（零写副作用）、申请分页筛选、7 天冷静期注销/防重/撤回/重发与跨用户隔离。"""
+    tok_a = _login_user(client, "13800139931")
+    tok_b = _login_user(client, "13800139932")
+
+    # 准备一条智脑笔记 + 一条微信账号验证 openid 脱敏
+    client.post(
+        "/api/v1/brain/notes",
+        json={"title": "导出测试笔记", "content_md": "需要可携带导出的正文", "tags": ["复习"]},
+        headers=auth(tok_a),
+    )
+    wx_login = client.post(
+        "/api/v1/account/wechat/login",
+        json={"code": "wx-export-secret-code", "device_id": "wx-dev", "platform": "wechat"},
+        headers=TZ_HEADER,
+    ).get_json()["data"]
+    tok_wx = wx_login["access_token"]
+
+    # 1. 全模块导出（空请求体默认全部 6 模块；不暴露 openid；不触发 palace 建房写副作用）
+    exp_wx = client.post("/api/v1/account/data-export", json={}, headers=auth(tok_wx))
+    assert exp_wx.status_code == 201
+    wx_data = exp_wx.get_json()["data"]
+    assert wx_data["request"]["request_type"] == "export"
+    assert wx_data["request"]["status"] == "ready"
+    providers = wx_data["export_data"]["modules"]["account"]["oauth_providers"]
+    assert len(providers) == 1 and providers[0]["provider"] == "wechat"
+    assert "openid" not in providers[0] and "unionid" not in providers[0]
+    assert wx_data["export_data"]["modules"]["twin"]["profile"] is None  # 未访问过 twin 不应触发建档
+    assert set(wx_data["request"]["result_summary"]["pending_modules"]) == {"timer", "palace"}
+
+    # 指定子集模块导出（仅 account + brain）
+    exp_a = client.post(
+        "/api/v1/account/data-export",
+        json={"format": "json", "include_modules": ["account", "brain"]},
+        headers=auth(tok_a),
+    )
+    assert exp_a.status_code == 201
+    a_bundle = exp_a.get_json()["data"]
+    assert set(a_bundle["export_data"]["modules"]) == {"account", "brain"}
+    assert len(a_bundle["export_data"]["modules"]["brain"]["notes"]) == 1
+    assert a_bundle["request"]["result_summary"]["counts"]["brain"]["notes"] == 1
+    assert "需要可携带导出的正文" not in str(a_bundle["request"]["result_summary"])
+
+    # 2. 无生效中注销申请时撤回 -> 409 ACCOUNT_REQUEST_CONFLICT
+    cancel_empty = client.post("/api/v1/account/delete-request/cancel", json={}, headers=auth(tok_a))
+    assert cancel_empty.status_code == 409
+    assert cancel_empty.get_json()["error"]["code"] == "ACCOUNT_REQUEST_CONFLICT"
+
+    # 3. 缺少/错误二次确认文案 -> 422
+    assert (
+        client.post("/api/v1/account/delete-request", json={"confirm_text": "注销"}, headers=auth(tok_a)).status_code == 422
+    )
+
+    # 4. 正确发起 7 天冷静期注销 -> 201 cooling_off；重复发起 -> 409 ACCOUNT_REQUEST_CONFLICT
+    del_req = client.post(
+        "/api/v1/account/delete-request",
+        json={"confirm_text": "确认注销", "reason": "备考结束暂不使用了"},
+        headers=auth(tok_a),
+    )
+    assert del_req.status_code == 201
+    del_body = del_req.get_json()["data"]
+    assert del_body["request_type"] == "delete"
+    assert del_body["status"] == "cooling_off"
+    assert del_body["scheduled_at"] is not None
+    assert del_body["reason"] == "备考结束暂不使用了"
+
+    dup_del = client.post(
+        "/api/v1/account/delete-request",
+        json={"confirm_text": "确认注销"},
+        headers=auth(tok_a),
+    )
+    assert dup_del.status_code == 409
+    assert dup_del.get_json()["error"]["code"] == "ACCOUNT_REQUEST_CONFLICT"
+
+    # 冷静期内仍可正常查资料和发起数据导出（合规要求）
+    assert client.get("/api/v1/account/me", headers=auth(tok_a)).status_code == 200
+    assert (
+        client.post("/api/v1/account/data-export", json={"include_modules": ["account"]}, headers=auth(tok_a)).status_code
+        == 201
+    )
+
+    # 5. 跨用户隔离：用户 B 看不到用户 A 的申请且无法撤回用户 A 的注销申请
+    assert client.get("/api/v1/account/data-requests", headers=auth(tok_b)).get_json()["data"]["total"] == 0
+    assert client.post("/api/v1/account/delete-request/cancel", json={}, headers=auth(tok_b)).status_code == 409
+
+    # 6. 撤回注销申请 -> 200 cancelled；再次撤回 -> 409；撤回后允许重新发起注销
+    cancelled = client.post(
+        "/api/v1/account/delete-request/cancel",
+        json={"reason": "决定继续二战"},
+        headers=auth(tok_a),
+    )
+    assert cancelled.status_code == 200
+    c_body = cancelled.get_json()["data"]
+    assert c_body["id"] == del_body["id"]
+    assert c_body["status"] == "cancelled"
+    assert c_body["cancelled_at"] is not None
+    assert c_body["reason"] == "备考结束暂不使用了"
+    assert c_body["result_summary"]["cancel_reason"] == "决定继续二战"
+
+    assert client.post("/api/v1/account/delete-request/cancel", json={}, headers=auth(tok_a)).status_code == 409
+    re_del = client.post("/api/v1/account/delete-request", json={"confirm_text": "确认注销"}, headers=auth(tok_a))
+    assert re_del.status_code == 201 and re_del.get_json()["data"]["id"] != del_body["id"]
+
+    # 7. 申请列表分页与类型筛选；非法类型 422；冷静期到期后禁止撤回（409 ACCOUNT_REQUEST_CONFLICT）
+    assert client.get("/api/v1/account/data-requests?request_type=invalid", headers=auth(tok_a)).status_code == 422
+    all_reqs = client.get("/api/v1/account/data-requests", headers=auth(tok_a)).get_json()["data"]
+    assert all_reqs["total"] == 4
+    del_only = client.get("/api/v1/account/data-requests?request_type=delete", headers=auth(tok_a)).get_json()["data"]
+    assert del_only["total"] == 2 and all(item["request_type"] == "delete" for item in del_only["items"])
+
+    from app.common.errors import ApiError
+    from app.modules.account import service as acc_service
+
+    me_id = client.get("/api/v1/account/me", headers=auth(tok_a)).get_json()["data"]["id"]
+    with client.application.app_context():
+        with pytest.raises(ApiError) as exc_exp:
+            acc_service.cancel_delete_request(
+                me_id,
+                {"reason": "超时撤回"},
+                now_utc=datetime.now(timezone.utc) + timedelta(days=8),
+            )
+        assert exc_exp.value.status == 409 and exc_exp.value.code == "ACCOUNT_REQUEST_CONFLICT"
+
+
+def test_los01_los02_http_events_profile_rebuild_idempotency_and_isolation(client):
+    """LOS-01/02 HTTP 全链路：未建档全 unknown、幂等事件接入（201/200）、重放重建画像、非法前缀 422 与跨用户隔离。"""
+    tok_a = _login_user(client, "13800139941")
+    tok_b = _login_user(client, "13800139942")
+
+    # 1. 未建档时 GET /los/profile 只读返回 4 维 unknown
+    init_p = client.get("/api/v1/los/profile", headers=auth(tok_a))
+    assert init_p.status_code == 200
+    init_data = init_p.get_json()["data"]
+    for dim in ("focus_summary", "weakness_summary", "emotion_summary", "review_summary"):
+        assert init_data[dim] == {"status": "unknown"}
+    assert init_data["last_event_id"] is None and init_data["rebuilt_at"] is None
+
+    # 2. 非法事件（模块前缀不匹配 / 越权字段格式错误）返回 422
+    assert (
+        client.post(
+            "/api/v1/los/events",
+            json={"event_name": "timer.completed", "event_id": "bad-1", "source_module": "brain"},
+            headers=auth(tok_a),
+        ).status_code
+        == 422
+    )
+
+    # 3. 首次接入返回 201 recorded=True；重复 (event_name, event_id) 幂等返回 200 duplicate=True
+    ev_payload = {
+        "event_name": "timer.completed",
+        "event_id": "session:1001",
+        "source_module": "timer",
+        "occurred_at": "2026-12-20T16:00:00+08:00",
+        "payload": {"duration_sec": 1800, "subject_tag": "高数", "interrupted": False},
+    }
+    e1 = client.post("/api/v1/los/events", json=ev_payload, headers=auth(tok_a))
+    assert e1.status_code == 201
+    e1_data = e1.get_json()["data"]
+    assert e1_data["recorded"] is True and e1_data["duplicate"] is False
+    assert e1_data["event"]["occurred_at"] == "2026-12-20T08:00:00Z"
+
+    e1_dup = client.post("/api/v1/los/events", json=ev_payload, headers=auth(tok_a))
+    assert e1_dup.status_code == 200
+    e1_dup_data = e1_dup.get_json()["data"]
+    assert e1_dup_data["recorded"] is False and e1_dup_data["duplicate"] is True
+    assert e1_dup_data["event"]["id"] == e1_data["event"]["id"]
+
+    # 跨用户同 event_id 互不冲突（用户 B 独立返回 201）
+    e_b = client.post("/api/v1/los/events", json=ev_payload, headers=auth(tok_b))
+    assert e_b.status_code == 201 and e_b.get_json()["data"]["event"]["id"] != e1_data["event"]["id"]
+
+    # 追加一条情绪与一条复习事件给用户 A
+    assert (
+        client.post(
+            "/api/v1/los/events",
+            json={
+                "event_name": "twin.emotion_updated",
+                "event_id": "emo:1",
+                "source_module": "twin",
+                "payload": {"emotion": "happy"},
+            },
+            headers=auth(tok_a),
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/api/v1/los/events",
+            json={
+                "event_name": "palace.item_reviewed",
+                "event_id": "pls:1",
+                "source_module": "palace",
+                "payload": {"item_id": 7},
+            },
+            headers=auth(tok_a),
+        ).status_code
+        == 201
+    )
+
+    # 4. POST /los/profile/rebuild 重放重建，再 GET /los/profile 读回一致快照；用户 B 仍保持 unknown
+    rebuilt = client.post("/api/v1/los/profile/rebuild", json={}, headers=auth(tok_a))
+    assert rebuilt.status_code == 200
+    r_data = rebuilt.get_json()["data"]
+    assert r_data["focus_summary"] == {
+        "status": "ready",
+        "total_sessions": 1,
+        "total_duration_sec": 1800,
+        "interrupted_sessions": 0,
+        "by_subject": {"数学": 1800},
+    }
+    assert r_data["weakness_summary"] == {"status": "unknown"}
+    assert r_data["emotion_summary"] == {"status": "ready", "latest_emotion": "happy", "counts": {"happy": 1}}
+    assert r_data["review_summary"] == {
+        "status": "ready",
+        "flashcards_reviewed": 0,
+        "palace_reviews": 1,
+        "avg_quality": None,
+    }
+    assert r_data["rebuilt_at"] is not None
+
+    fetched = client.get("/api/v1/los/profile", headers=auth(tok_a)).get_json()["data"]
+    assert fetched == r_data
+
+    # 用户 B 未触发重建，画像仍全 unknown，绝不受用户 A 影响
+    b_prof = client.get("/api/v1/los/profile", headers=auth(tok_b)).get_json()["data"]
+    assert b_prof["focus_summary"] == {"status": "unknown"}
+    assert b_prof["emotion_summary"] == {"status": "unknown"}
+
+    # 下线设备后，旧 token 访问 ACC-08 与 LOS 端点立即返回 401 UNAUTHORIZED
+    dev_id = client.get("/api/v1/account/devices", headers=auth(tok_b)).get_json()["data"]["items"][0]["id"]
+    assert client.delete(f"/api/v1/account/devices/{dev_id}", headers=auth(tok_b)).status_code == 200
+    assert client.get("/api/v1/account/data-requests", headers=auth(tok_b)).status_code == 401
+    assert client.get("/api/v1/los/profile", headers=auth(tok_b)).status_code == 401

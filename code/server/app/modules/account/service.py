@@ -1,5 +1,6 @@
-"""account 服务层：ACC-01/02/03/04/05/06/07 共 10 个端点已全部实现（规格书 §1）。"""
+"""account 服务层：ACC-01~08 共 14 个端点已全部实现（规格书 §1）。"""
 
+from datetime import timedelta, timezone
 import hashlib
 import http.client
 import json
@@ -15,11 +16,13 @@ from sqlalchemy.exc import IntegrityError
 
 from app.common.auth import create_token
 from app.common.errors import ApiError
+from app.common.response import iso_utc
 from app.config import DEV_ENVS
 from app.extensions import db
 from app.modules.account import repository
 from app.modules.account.models import utcnow_naive
 from app.modules.account.questionnaire import aggregate_answers, next_questionnaire_version
+from app.modules.account.schemas import ACCOUNT_EXPORT_MODULES
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +31,7 @@ OTP_TTL_SECONDS = 300
 OTP_MAX_ATTEMPTS = 5
 WECHAT_PROVIDER = "wechat"
 WECHAT_MAX_OPENID_LEN = 64
+DELETE_COOLING_OFF_DAYS = 7
 MAX_INT64 = (1 << 63) - 1
 
 
@@ -351,3 +355,224 @@ def get_portrait_snapshot(user_id):
         "user": user_dict,
         "profile": profile.to_dict() if profile is not None else None,
     }
+
+
+def _to_utc_naive_ms(dt=None):
+    base = utcnow_naive() if dt is None else (dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo is not None else dt)
+    return base.replace(microsecond=(base.microsecond // 1000) * 1000)
+
+
+def _collect_module_export(user_id: int, module_name: str, user) -> tuple[dict, dict, bool]:
+    """按模块收集只读导出快照，返回 (data_dict, count_summary, is_pending_hook)；绝不触发跨模块写副作用。"""
+    if module_name == "account":
+        profile = repository.get_profile_by_user(user_id)
+        devices = repository.list_devices(user_id)
+        oauths = repository.list_oauth_bindings(user_id)
+        data = {
+            "user": user.to_dict(),
+            "profile": profile.to_dict() if profile is not None else None,
+            "devices": [d.to_dict() for d in devices],
+            # 脱敏：仅导出绑定渠道与绑定时间，绝不暴露第三方 openid / unionid 原始凭据
+            "oauth_providers": [
+                {"provider": o.provider, "created_at": iso_utc(o.created_at)}
+                for o in oauths
+            ],
+        }
+        return data, {"devices": len(devices), "oauth_providers": len(oauths)}, False
+
+    if module_name == "twin":
+        from app.modules.twin import service as twin_service
+
+        data = twin_service.export_user_data(user_id)
+        counts = {
+            "messages": len(data.get("messages") or []),
+            "memories": len(data.get("memories") or []),
+            "notifications": len(data.get("notifications") or []),
+        }
+        return data, counts, False
+
+    if module_name == "brain":
+        from app.modules.brain import service as brain_service
+
+        data = brain_service.export_user_data(user_id)
+        counts = {
+            "files": len(data.get("files") or []),
+            "notes": len(data.get("notes") or []),
+            "diaries": len(data.get("diaries") or []),
+            "flashcards": len(data.get("flashcards") or []),
+        }
+        return data, counts, False
+
+    if module_name == "solve":
+        from app.modules.solve import service as solve_service
+
+        export_fn = getattr(solve_service, "export_user_data", None)
+        if callable(export_fn):
+            data = export_fn(user_id)
+        else:
+            wrongs = (solve_service.list_wrongs(user_id, {}) or {}).get("items") or []
+            data = {"wrongs": wrongs}
+        counts = {k: len(v) for k, v in data.items() if isinstance(v, list)}
+        return data, counts, False
+
+    if module_name in ("timer", "palace"):
+        if module_name == "timer":
+            from app.modules.timer import service as mod_service
+        else:
+            from app.modules.palace import service as mod_service
+        export_fn = getattr(mod_service, "export_user_data", None)
+        if callable(export_fn):
+            data = export_fn(user_id)
+            counts = {k: len(v) for k, v in data.items() if isinstance(v, list)}
+            return data, counts, False
+        return {"status": "pending_module_hook"}, {}, True
+
+    return {}, {}, True
+
+
+def create_data_export(user_id: int, payload: dict) -> dict:
+    """ACC-08：发起本人学习数据打包导出（支持指定模块；DB result_summary 仅存脱敏统计元信息）。"""
+    user = _get_active_user(user_id)
+    modules = list(payload.get("include_modules") or ACCOUNT_EXPORT_MODULES)
+    fmt = payload.get("format") or "json"
+    now = _to_utc_naive_ms()
+
+    export_modules = {}
+    counts = {}
+    pending_modules = []
+    for mod in modules:
+        mod_data, mod_counts, is_pending = _collect_module_export(user_id, mod, user)
+        export_modules[mod] = mod_data
+        if mod_counts:
+            counts[mod] = mod_counts
+        if is_pending:
+            pending_modules.append(mod)
+
+    truncated_modules = [
+        mod for mod, mod_data in export_modules.items() if isinstance(mod_data, dict) and mod_data.get("truncated") is True
+    ]
+    summary = {
+        "format": fmt,
+        "modules": modules,
+        "counts": counts,
+        "pending_modules": pending_modules,
+        "truncated_modules": truncated_modules,
+    }
+    try:
+        req = repository.create_data_subject_request(
+            user_id,
+            request_type="export",
+            status="ready",
+            completed_at=now,
+            result_summary=summary,
+            now=now,
+        )
+        req_dict = req.to_dict()
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    return {
+        "request": req_dict,
+        "export_data": {
+            "format": fmt,
+            "generated_at": iso_utc(now),
+            "modules": export_modules,
+        },
+    }
+
+
+def list_data_requests(user_id: int, params: dict) -> dict:
+    """ACC-08：分页查询本人数据导出与冷静期注销申请记录。"""
+    _get_active_user(user_id)
+    items, total = repository.list_data_subject_requests(
+        user_id,
+        request_type=params.get("request_type"),
+        page=params["page"],
+        page_size=params["page_size"],
+    )
+    return {
+        "items": [item.to_dict() for item in items],
+        "total": total,
+        "page": params["page"],
+    }
+
+
+def create_delete_request(user_id: int, payload: dict, *, now_utc=None) -> dict:
+    """ACC-08：发起 7 天冷静期注销申请（锁 user_account 防并发重复提交，冷静期内仍允许登录导出与撤回）。"""
+    _get_active_user(user_id)
+    now = _to_utc_naive_ms(now_utc)
+    scheduled_at = now + timedelta(days=DELETE_COOLING_OFF_DAYS)
+
+    try:
+        locked_user = repository.get_user_by_id(user_id, for_update=True)
+        if locked_user is None:
+            db.session.rollback()
+            raise ApiError("NOT_FOUND", "用户不存在", 404)
+        if locked_user.status != "active":
+            db.session.rollback()
+            raise ApiError("UNAUTHORIZED", "账号状态异常", 401)
+
+        existing = repository.get_active_delete_request(user_id, for_update=True)
+        if existing is not None:
+            db.session.rollback()
+            raise ApiError("ACCOUNT_REQUEST_CONFLICT", "已有生效中的注销冷静期申请，无需重复发起", 409)
+
+        req = repository.create_data_subject_request(
+            user_id,
+            request_type="delete",
+            status="cooling_off",
+            reason=payload.get("reason") or "",
+            scheduled_at=scheduled_at,
+            result_summary={"cooling_off_days": DELETE_COOLING_OFF_DAYS},
+            now=now,
+        )
+        result = req.to_dict()
+        db.session.commit()
+    except ApiError:
+        raise
+    except Exception:
+        db.session.rollback()
+        raise
+    return result
+
+
+def cancel_delete_request(user_id: int, payload: dict, *, now_utc=None) -> dict:
+    """ACC-08：冷静期内撤回生效中的账号注销申请（无生效申请返回 409 ACCOUNT_REQUEST_CONFLICT）。"""
+    _get_active_user(user_id)
+    now = _to_utc_naive_ms(now_utc)
+    cancel_reason = payload.get("reason") or ""
+
+    try:
+        locked_user = repository.get_user_by_id(user_id, for_update=True)
+        if locked_user is None:
+            db.session.rollback()
+            raise ApiError("NOT_FOUND", "用户不存在", 404)
+        if locked_user.status != "active":
+            db.session.rollback()
+            raise ApiError("UNAUTHORIZED", "账号状态异常", 401)
+
+        active_req = repository.get_active_delete_request(user_id, for_update=True)
+        if active_req is None:
+            db.session.rollback()
+            raise ApiError("ACCOUNT_REQUEST_CONFLICT", "当前没有可撤回的注销申请", 409)
+        if active_req.scheduled_at is not None and active_req.scheduled_at <= now:
+            db.session.rollback()
+            raise ApiError("ACCOUNT_REQUEST_CONFLICT", "注销冷静期已结束，无法撤回申请", 409)
+
+        summary = dict(active_req.result_summary) if isinstance(active_req.result_summary, dict) else {}
+        if cancel_reason:
+            summary["cancel_reason"] = cancel_reason
+        active_req.status = "cancelled"
+        active_req.cancelled_at = now
+        active_req.result_summary = summary
+        active_req.updated_at = now
+        db.session.flush()
+        result = active_req.to_dict()
+        db.session.commit()
+    except ApiError:
+        raise
+    except Exception:
+        db.session.rollback()
+        raise
+    return result

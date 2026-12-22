@@ -1,12 +1,16 @@
-"""account 路由：ACC-01~07 共 10 端点已实现，ACC-08 数据导出/注销 4 端点为 V0.3 骨架 501 占位。"""
+"""account 路由：ACC-01~08 共 14 个接口已全部实现。"""
 
-from flask import Blueprint, g
+from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
 from app.common.errors import get_json_object
-from app.common.response import failure, success
+from app.common.response import success
 from app.modules.account import service
 from app.modules.account.schemas import (
+    DataExportSchema,
+    DataRequestListSchema,
+    DeleteRequestCancelSchema,
+    DeleteRequestSchema,
     LoginSchema,
     MeUpdateSchema,
     OtpSendSchema,
@@ -16,11 +20,6 @@ from app.modules.account.schemas import (
 )
 
 bp = Blueprint("account", __name__, url_prefix="/api/v1/account")
-
-
-def _todo(path, func, owner, sprint, spec):
-    message = f"account {path}：负责人 {owner} / Sprint {sprint} / 功能 {func} / 规格书 {spec}"
-    return failure("NOT_IMPLEMENTED", message, 501)
 
 
 @bp.post("/otp/send")
@@ -89,22 +88,26 @@ def revoke_device(device_id):
 @bp.post("/data-export")
 @auth_required
 def create_data_export():
-    return _todo("POST /data-export", "ACC-08", "B", "后续", "§1 ACC-08")
+    payload = DataExportSchema().load(get_json_object(allow_empty=True))
+    return success(service.create_data_export(g.user_id, payload), status=201)
 
 
 @bp.get("/data-requests")
 @auth_required
 def list_data_requests():
-    return _todo("GET /data-requests", "ACC-08", "B", "后续", "§1 ACC-08")
+    params = DataRequestListSchema().load(request.args)
+    return success(service.list_data_requests(g.user_id, params))
 
 
 @bp.post("/delete-request")
 @auth_required
 def create_delete_request():
-    return _todo("POST /delete-request", "ACC-08", "B", "后续", "§1 ACC-08")
+    payload = DeleteRequestSchema().load(get_json_object())
+    return success(service.create_delete_request(g.user_id, payload), status=201)
 
 
 @bp.post("/delete-request/cancel")
 @auth_required
 def cancel_delete_request():
-    return _todo("POST /delete-request/cancel", "ACC-08", "B", "后续", "§1 ACC-08")
+    payload = DeleteRequestCancelSchema().load(get_json_object(allow_empty=True))
+    return success(service.cancel_delete_request(g.user_id, payload))

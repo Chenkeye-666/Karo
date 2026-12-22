@@ -1,6 +1,6 @@
 # Karo API 契约（/api/v1 · 唯一真源 · 71 端点 · V0.3 本地开发）
 
-> `account`（10 已实现，4 后续）、`timer`（9 已实现）、`twin`（10 已实现）、`brain`（16 已实现）、`solve`（7 已实现，3 后续）、`palace`（7 已实现，2 后续）与 `los`（3 后续）共 **71** 个契约端点（59 已实现 / 12 后续 501 占位）；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（14 已实现）、`timer`（9 已实现）、`twin`（10 已实现）、`brain`（16 已实现）、`solve`（7 已实现，3 后续）、`palace`（7 已实现，2 后续）与 `los`（3 已实现）共 **71** 个契约端点（66 已实现 / 5 后续 501 占位）；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login、wechat/login 外均需 `Authorization: Bearer`。
@@ -13,7 +13,7 @@
   - UTF-8 每行一条完整 JSON（`\n` 结尾）：增量发 `{"type":"delta","text":"新增文字"}`；服务端落库成功后发且仅发一次 `{"type":"done","data":{...}}`；
   - 失败约定：首行发出前报错返回标准 HTTP 4xx/5xx + 普通错误 JSON `{error,meta}`；流开始后报错发一行 `{"error":{"code":"STREAM_INTERRUPTED","message":"生成中断，请重试"}}` 后关闭；缺少 `done` 按失败处理，服务端不落库、前端保留输入可手动重试。
 
-## account 账号与画像（14 · B · W1-W2 / V0.2 / V0.3 骨架）
+## account 账号与画像（14 · B · W1-W2 / V0.2 / V0.3）
 - ★ ACC-01 POST /account/otp/send — 发送验证码（Sprint W1 / 规格书 §1 ACC-01）
 - ★ ACC-01 POST /account/login — 登录 / 自动建档（Sprint W1 / 规格书 §1 ACC-01）
 - ★ ACC-02 POST /account/wechat/login — 微信快捷登录（Sprint W5 / 规格书 §1 ACC-02）
@@ -24,10 +24,10 @@
 - ACC-04 POST /account/questionnaire — 提交 / 重测 25 题问卷（Sprint W2 / 规格书 §1 ACC-04）
 - ACC-07 GET /account/devices — 登录设备列表（Sprint W2 / 规格书 §1 ACC-07）
 - ACC-07 DELETE /account/devices/{id} — 下线指定登录设备（Sprint W5 / 规格书 §1 ACC-07）
-- ACC-08 POST /account/data-export — 发起个人学习数据导出申请（Sprint 后续 / 规格书 §1 ACC-08）
-- ACC-08 GET /account/data-requests — 查看数据导出与注销申请状态（Sprint 后续 / 规格书 §1 ACC-08）
-- ACC-08 POST /account/delete-request — 发起 7 天冷静期账号注销申请（Sprint 后续 / 规格书 §1 ACC-08）
-- ACC-08 POST /account/delete-request/cancel — 冷静期内撤回账号注销申请（Sprint 后续 / 规格书 §1 ACC-08）
+- ACC-08 POST /account/data-export — 发起个人学习数据导出申请（Sprint V0.3 / 规格书 §1 ACC-08）
+- ACC-08 GET /account/data-requests — 查看数据导出与注销申请状态（Sprint V0.3 / 规格书 §1 ACC-08）
+- ACC-08 POST /account/delete-request — 发起 7 天冷静期账号注销申请（Sprint V0.3 / 规格书 §1 ACC-08）
+- ACC-08 POST /account/delete-request/cancel — 冷静期内撤回账号注销申请（Sprint V0.3 / 规格书 §1 ACC-08）
 
 ## timer 专注时钟（9 · C · W1-W2）
 - ★ TMR-01 POST /timer/sessions — 开始专注（Sprint W1 / 规格书 §2 TMR-01）
@@ -93,10 +93,10 @@
 - PLS-06 GET /palace/rewards — 奖励物品列表（Sprint 后续 / 规格书 后续版本）
 - PLS-07 PATCH /palace/room — 主题切换（Sprint 后续 / 规格书 后续版本）
 
-## los 总智能体 Learning OS（3 · B · V0.3 轻量同库骨架）
-- LOS-01 POST /los/events — 幂等接入学习领域事件（Sprint 后续 / 规格书 §7 LOS-01）
-- LOS-02 GET /los/profile — 读取统一学情画像投影（Sprint 后续 / 规格书 §7 LOS-02）
-- LOS-02 POST /los/profile/rebuild — 基于事件流重放重建学情画像（Sprint 后续 / 规格书 §7 LOS-02）
+## los 总智能体 Learning OS（3 · B · V0.3 轻量同库）
+- LOS-01 POST /los/events — 幂等接入学习领域事件（Sprint V0.3 / 规格书 §7 LOS-01）
+- LOS-02 GET /los/profile — 读取统一学情画像投影（Sprint V0.3 / 规格书 §7 LOS-02）
+- LOS-02 POST /los/profile/rebuild — 基于事件流重放重建学情画像（Sprint V0.3 / 规格书 §7 LOS-02）
 
 ## W3 联调协议补充（2026-12-10 三方确认）
 - **计时中断（`TMR-05`）**：`POST /timer/sessions/{id}/interrupt` 入参 `{"count": 1}`（范围 1–99，默认 1，本期固定传 1），前端节流、后端直接累加 `interrupt_count`，返回标准成功信封。
@@ -153,11 +153,11 @@
   - `POST /palace/items/{id}/link` 扩展支持显式解绑：入参 `{"link_type": "none", "link_id": null}` 将物品重置为未关联状态；
   - `PATCH /palace/room`（已在微信 PATCH 白名单内）：切换未解锁主题返回 `409 PALACE_THEME_LOCKED`。
 
-## V0.3 骨架契约预留（`v0.3-dev` 隔离分支，待 V0.2 封板后合入）
+## V0.3 契约约定（`v0.3-dev` 隔离分支，待 V0.2 封板后合入）
 - **学伴长期记忆管理（`TWN-04`）**：`GET /twin/memories` 按 `created_at DESC, id DESC` 分页返回本人长期记忆 `{items, total, page, personalized_enabled}`（支持 `memory_type` 筛选，关闭 `personalized_rec` 后仍允许用户查看与清理旧记忆）；`DELETE /twin/memories/{id}` 删除本人单条记忆并固定返回 `200 {"data": {}, "meta": {...}}`。
 - **智脑 SM-2 复习闪卡（`BRN-08`）**：`POST /brain/flashcards`（`201`）创建手动或关联 `file`/`note` 闪卡（强校验本人归属与未软删状态，科目复用 9 科字典）；`GET /brain/flashcards` 支持 `due_only`/`subject_tag` 分页查询并返回 `{items, total, due_count, page}`；`POST /brain/flashcards/{id}/review` 提交 `quality(0..5)` 严格整数评分更新 SM-2 `ease_factor`（1.30–3.00）、`interval_days`（封顶 365 天）与 `due_at`；`DELETE /brain/flashcards/{id}` 软删并固定返回 `200 {}`。
-- **个人数据导出与 7 天冷静期注销（`ACC-08`）**：`POST /account/data-export` 发起打包导出；`GET /account/data-requests` 分页查看申请记录；`POST /account/delete-request` 要求显式输入 `confirm_text="确认注销"` 进入 7 天冷静期（重复申请返回 `409 ACCOUNT_REQUEST_CONFLICT`）；`POST /account/delete-request/cancel` 撤回生效中的注销申请（无生效申请返回 `409 ACCOUNT_REQUEST_CONFLICT`）。
-- **LOS 总智能体轻量同库骨架（`LOS-01`/`LOS-02`）**：`POST /los/events` 校验 `event_name` / `event_id` / `source_module` / `payload`（≤8KB）并按 `(user_id, event_name, event_id)` 幂等落库；`GET /los/profile` 返回 4 维统一学情画像投影（缺失维度标 `status="unknown"`）；`POST /los/profile/rebuild` 按事件流全量重放重建，严禁反向写 6 个业务模块库表。
+- **个人数据导出与 7 天冷静期注销（`ACC-08`）**：`POST /account/data-export`（`201`）生成只读可携带 JSON 导出快照 `{request, export_data}`（脱敏不暴露第三方 `openid`/`unionid`，DB `result_summary` 仅存聚合统计元信息，不触发跨模块写副作用）；`GET /account/data-requests` 分页查看本人申请记录 `{items, total, page}`；`POST /account/delete-request`（`201`）要求显式输入 `confirm_text="确认注销"` 进入 7 天冷静期（重复申请返回 `409 ACCOUNT_REQUEST_CONFLICT`，冷静期内仍允许导出与撤回）；`POST /account/delete-request/cancel`（`200`）撤回生效中的注销申请（无生效申请返回 `409 ACCOUNT_REQUEST_CONFLICT`）。
+- **LOS 总智能体轻量同库（`LOS-01`/`LOS-02`）**：`POST /los/events` 校验 `event_name`（前缀须匹配 `source_module`）/`event_id`/`payload`（不含 NaN/Infinity 且 ≤8KB）并按 `(user_id, event_name, event_id)` 幂等落库（新事件 `201`，重复事件 `200` 且 `duplicate=true`）；`GET /los/profile` 只读返回 4 维统一学情画像投影（未建档或缺失维度标 `status="unknown"`）；`POST /los/profile/rebuild` 按本人最近 5,000 条事件流全量重放重建，严禁反向写 6 个业务模块库表。
 
 ## 错误码
 

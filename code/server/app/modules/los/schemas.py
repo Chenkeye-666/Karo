@@ -1,5 +1,6 @@
 """los 请求 Schema 声明：严格校验事件名、来源模块、幂等键、版本与 payload 大小上限。"""
 
+from datetime import datetime, timedelta, timezone
 import json
 import re
 
@@ -10,6 +11,8 @@ EVENT_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,20}\.[a-z][a-z0-9_]{1,40}$", re.A
 EVENT_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$", re.ASCII)
 SCHEMA_VERSION_RE = re.compile(r"^v[1-9]\d{0,3}$", re.ASCII)
 MAX_PAYLOAD_BYTES = 8192
+MIN_EVENT_YEAR = 2020
+MAX_FUTURE_SKEW_SECONDS = 300
 
 
 class BaseSchema(Schema):
@@ -62,6 +65,12 @@ class LosEventCreateSchema(BaseSchema):
         src = data.get("source_module") or ""
         if ev_name and src and ev_name.split(".", 1)[0] != src:
             raise ValidationError({"event_name": [f"event_name 前缀必须与 source_module ({src}) 一致"]})
+        occ = data.get("occurred_at")
+        if occ is not None:
+            occ_utc = occ.astimezone(timezone.utc) if occ.tzinfo is not None else occ.replace(tzinfo=timezone.utc)
+            now_utc = datetime.now(timezone.utc)
+            if occ_utc.year < MIN_EVENT_YEAR or occ_utc > now_utc + timedelta(seconds=MAX_FUTURE_SKEW_SECONDS):
+                raise ValidationError({"occurred_at": ["occurred_at 超出允许时间范围（不可早于 2020 年或明显超前当前时间）"]})
         payload = data.get("payload") or {}
         try:
             encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
