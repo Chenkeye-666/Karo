@@ -1,16 +1,21 @@
 const brain = require('../../services/brain')
-const { getMe } = require('../../services/api')
+const { subjects, subjectOf } = require('../../utils/subjects')
+const streamText = require('../../utils/streamText')
+const scopes = ['all', 'file', 'note']
 const { localDate } = require('../../utils/format')
 const { selectLink } = require('../../utils/link')
 const types = ['', 'pdf', 'image', 'word', 'txt']
-const sections = [{ key: 'files', label: '资料' }, { key: 'notes', label: '笔记' }, { key: 'diaries', label: '日记' }]
+const sections = [{ key: 'files', label: '资料' }, { key: 'notes', label: '笔记' }, { key: 'diaries', label: '日记' }, { key: 'chat', label: '问答' }]
 const extensions = ['pdf', 'png', 'jpg', 'jpeg', 'doc', 'docx', 'txt']
 const parseLabels = { parsing: '解析中', ok: '已解析', failed: '解析失败' }
 
 Page({
   data: { sections, tab: 'files', typeLabels: ['全部类型','PDF','图片','Word','文本'], type: 0,
     keyword: '', subject: '', files: [], diaries: [], title: '', markdown: '', mood: '', content: '', date: '',
-    start_date: '', end_date: '', tags: '', recent: [],
+    start_date: '', end_date: '', tags: '', notes: [], noteKeyword: '', tag: '', editing: null, conflict: false,
+    subjectLabels: ['全部科目'].concat(subjects), subjectIndex: 0,
+    scopeLabels: ['全部资料和笔记', '仅资料', '仅笔记'], scopeIndex: 0, question: '', partial: '',
+    answer: '', citations: [], asking: false, fromChat: false,
     busy: false, loaded: false, more: false, error: '', file: null, note: null },
   onLoad() {
     if (!wx.getStorageSync('token')) return wx.reLaunch({ url: '/pages/login/index' })
@@ -21,8 +26,8 @@ Page({
     this.hidden = false
     this.schedulePoll()
   },
-  onHide() { this.hidden = true; this.stopPoll() },
-  onUnload() { this.closed = true; this.serial = (this.serial || 0) + 1; this.stopPoll() },
+  onHide() { this.hidden = true; this.stopPoll(); this.stopChat() },
+  onUnload() { this.closed = true; this.stopChat(); this.serial = (this.serial || 0) + 1; this.stopPoll() },
   stopPoll() {
     clearTimeout(this.pollTimer)
     this.pollVersion = (this.pollVersion || 0) + 1
@@ -63,26 +68,19 @@ Page({
   input(e) { this.setData({ [e.currentTarget.dataset.key]: e.detail.value }) },
   tab(e) {
     if (this.data.busy) return
-    this.stopPoll()
     const tab = e.currentTarget.dataset.tab
+    if (tab === this.data.tab && this.data.asking) return
+    this.stopPoll()
     this.chunks = []
-    this.setData({ tab, file: null, parts: [], error: '' })
-    if (tab === 'notes') return this.loadRecent()
+    this.stopChat()
+    this.serial = (this.serial || 0) + 1
+    this.setData({ tab, file: null, note: null, fromChat: false, parts: [], error: '' })
+    if (tab !== 'chat') return this.list()
+  },
+  subjectChange(e) {
+    const index = Number(e.detail.value)
+    this.setData({ subjectIndex: index, subject: subjects[index - 1] || '' })
     return this.list()
-  },
-  async initRecent() {
-    if (this.noteKey) return
-    const me = await getMe()
-    const key = 'brain:recent:' + me.id
-    const recent = wx.getStorageSync(key)
-    this.noteKey = key
-    this.setData({ recent: Array.isArray(recent) ? recent : [] })
-  },
-  async loadRecent() {
-    this.setData({ busy: true })
-    try { await this.initRecent() }
-    catch (e) { this.setData({ error: '未能读取本机笔记索引，可重新进入笔记页。' }) }
-    finally { this.setData({ busy: false }) }
   },
   dateFilter(e) {
     if (e.currentTarget.dataset.key) this.input(e)
@@ -100,14 +98,22 @@ Page({
     if (tab === 'diaries' && start_date && end_date && start_date > end_date) {
       return this.setData({ error: '开始日期不能晚于结束日期', diaries: [], more: false, loaded: false })
     }
-    const query = { page }
-    if (this.data.keyword.trim()) query.keyword = this.data.keyword.trim()
-    if (this.data.type) query.file_type = types[this.data.type]
-    if (this.data.subject.trim()) query.subject_tag = this.data.subject.trim()
+    const query = append ? { ...this.lastQuery, page } : { page }
+    if (!append && tab === 'files') {
+      if (this.data.keyword.trim()) query.keyword = this.data.keyword.trim()
+      if (this.data.type) query.file_type = types[this.data.type]
+      if (this.data.subject) query.subject_tag = this.data.subject
+    } else if (!append && tab === 'notes') {
+      if (this.data.noteKeyword.trim()) query.keyword = this.data.noteKeyword.trim()
+      if (this.data.tag.trim()) query.tag = this.data.tag.trim()
+      query.page_size = 20
+    }
     this.setData({ error: '', loaded: false, more: false, ...(append ? {} : { [tab]: [] }) })
     try {
-      const data = tab === 'files' ? await brain.files(query) : await brain.diaries(page, { start_date, end_date })
+      const data = tab === 'files' ? await brain.files(query) :
+        tab === 'notes' ? await brain.notes(query) : await brain.diaries(page, { start_date, end_date })
       if (serial !== this.serial || this.data.tab !== tab) return
+      this.lastQuery = query
       if (tab === 'files') this.fileQuery = query
       const rows = tab === 'files' ? data.items.map(x => ({ ...x, page, statusLabel: parseLabels[x.parse_status] })) : data.items
       const items = append ? this.data[tab].concat(rows) : rows
@@ -151,7 +157,7 @@ Page({
         throw new Error('请选择 PDF、PNG、JPG、JPEG、DOC、DOCX 或 TXT 文件')
       }
       if (selected.size > 20 * 1024 * 1024) throw new Error('文件超过 20 MB')
-      const record = await brain.upload(selected.path, this.data.subject.trim(), filename)
+      const record = await brain.upload(selected.path, subjectOf(this.data.subject), filename)
       this.setData({ keyword: '', type: 0, file: null })
       await this.list()
       wx.showToast({ title: parseLabels[record.parse_status] || '已上传', icon: 'none' })
@@ -182,12 +188,40 @@ Page({
     this.setData({ offset, parts: this.chunks.slice(offset, offset + 10), hasNext: offset + 10 < this.chunks.length })
   },
   closeFile() {
+    if (this.data.fromChat) {
+      this.chunks = []
+      return this.setData({ file: null, parts: [], fromChat: false, tab: 'chat', error: '' })
+    }
     if (this.data.busy) return
     this.chunks = []
     this.setData({ file: null, parts: [] })
     this.list()
   },
-  async saveNote() {
+  async confirm(title, content, confirmText) {
+    return new Promise(resolve => wx.showModal({ title, content, confirmText,
+      success: r => resolve(r.confirm), fail: () => resolve(false) }))
+  },
+  async editNote() {
+    const note = this.data.note
+    if (this.data.busy || !note) return
+    if ((this.data.title || this.data.markdown || this.data.tags) &&
+      !await this.confirm('替换当前草稿？', '尚未保存的内容将丢失。', '替换')) return
+    if (this.data.note !== note) return
+    this.setData({ editing: { id: note.id, version: note.version }, note: null, conflict: false,
+      title: note.title, tags: note.tags.join('，'), markdown: note.content_md, error: '' })
+  },
+  async cancelEdit() {
+    if (this.data.busy || !await this.confirm('放弃修改？', '将保留服务器上的版本。', '放弃')) return
+    this.setData({ editing: null, conflict: false, title: '', markdown: '', tags: '', error: '' })
+    await this.list()
+  },
+  closeNote() {
+    if (this.data.busy) return
+    this.setData({ note: null, error: '' })
+    if (this.data.fromChat) this.setData({ tab: 'chat', fromChat: false })
+    else return this.list()
+  },
+  async saveNote(e) {
     const title = this.data.title.trim(), content_md = this.data.markdown.trim()
     if (this.data.busy || !title || !content_md) return
     const tags = [...new Set(this.data.tags.split(/[,，]/).map(s => s.trim()).filter(Boolean))]
@@ -196,23 +230,96 @@ Page({
     }
     this.setData({ busy: true, error: '' })
     try {
-      if (!this.noteKey) await this.initRecent()
-      const note = await brain.saveNote({ title, content_md, tags })
-      // 暂无笔记列表接口。仅在本机按用户保存最近 20 条索引，正文每次从服务端取。
-      const recent = [{ id: note.id, title: note.title }, ...this.data.recent].slice(0, 20)
-      this.setData({ title: '', markdown: '', tags: '', note, recent })
-      try {
-        wx.setStorageSync(this.noteKey, recent)
-      } catch (err) { this.setData({ error: '笔记已保存，但本机未能记录索引' }) }
+      const editing = this.data.editing
+      if (editing && !Number.isInteger(editing.version)) throw Error('缺少笔记版本，请重新读取')
+      const copy = this.data.conflict && e && e.currentTarget.dataset.copy
+      const payload = { title, content_md, tags }
+      const note = editing && !copy ? await brain.updateNote(editing.id, { ...payload, version: editing.version }) :
+        await brain.saveNote(payload)
+      this.serial = (this.serial || 0) + 1
+      this.setData({ title: '', markdown: '', tags: '', editing: null, note, conflict: false,
+        noteKeyword: '', tag: '', fromChat: false, citations: [], answer: '' })
       wx.showToast({ title: '笔记已保存' })
-    } catch (err) { this.setData({ error: err.message }) }
-    finally { this.setData({ busy: false }) }
+    } catch (err) {
+      if (err.code === 'NOTE_VERSION_CONFLICT') {
+        this.setData({ conflict: true, error: '其他设备已更新这篇笔记。草稿仍在，可另存一份，或放弃修改后重新打开。' })
+      } else this.setData({ error: err.message })
+    } finally { this.setData({ busy: false }) }
   },
   async readNote(e) {
     if (this.data.busy) return
     this.setData({ busy: true, error: '' })
     try { this.setData({ note: await brain.note(e.currentTarget.dataset.id) }) }
     catch (e) { this.setData({ error: e.message }) }
+    finally { this.setData({ busy: false }) }
+  },
+  async removeResource() {
+    if (this.data.busy) return
+    const file = this.data.file, item = file || this.data.note
+    if (!item) return
+    this.setData({ busy: true, error: '' })
+    this.stopPoll()
+    try {
+      if (!await this.confirm(file ? '删除资料？' : '删除笔记？',
+        '删除《' + item.title + '》后无法恢复，关联的宫殿物品将无法再打开这份内容。', '删除')) return
+      if (file) await brain.removeFile(item.id)
+      else await brain.removeNote(item.id)
+      this.chunks = []
+      this.setData({ file: null, note: null, parts: [], fromChat: false, answer: '', citations: [] })
+      wx.showToast({ title: '已删除' })
+      await this.list()
+    } catch (err) { this.setData({ error: err.message }) }
+    finally { this.setData({ busy: false }); this.schedulePoll() }
+  },
+  stopChat() {
+    if (!this.task) return
+    this.output.cancel()
+    this.task.abort()
+    this.task = null
+    if (!this.closed) this.setData({ asking: false, partial: '' })
+  },
+  async ask() {
+    const question = this.data.question.trim()
+    if (!question || this.data.asking || this.data.busy) return
+    const scope = scopes[this.data.scopeIndex]
+    this.setData({ asking: true, asked: question, error: '', partial: '', answer: '', citations: [] })
+    const output = this.output = streamText(this)
+    try {
+      const task = this.task = brain.chat({ question, scope }, output.append)
+      const result = await task.promise
+      if (this.task !== task || this.closed) return
+      output.finish()
+      if (!result || typeof result.answer !== 'string' || !result.answer.trim() || !Array.isArray(result.citations)) {
+        throw new Error('问答结果不完整，请重试')
+      }
+      this.setData({ answer: result.answer, citations: result.citations })
+    } catch (err) {
+      if (this.output === output && !this.closed && err.code !== 'ABORTED') this.setData({ error: err.message })
+    } finally {
+      output.cancel()
+      if (this.output === output && !this.closed) {
+        this.task = null
+        this.setData({ asking: false, partial: '' })
+      }
+    }
+  },
+  async citation(e) {
+    if (this.data.busy || this.data.asking) return
+    const source = this.data.citations[e.currentTarget.dataset.index]
+    if (!source || !['note', 'file'].includes(source.source_type)) return
+    this.setData({ busy: true, error: '' })
+    try {
+      if (source.source_type === 'note') {
+        const note = await brain.note(source.source_id)
+        this.setData({ note, tab: 'notes', fromChat: true })
+      } else {
+        const detail = await brain.file(source.source_id)
+        this.setData({ tab: 'files', fromChat: true, citedSeq: source.seq })
+        this.showFile(detail)
+        const index = this.chunks.findIndex(c => c.seq === source.seq)
+        if (index >= 10) this.chunkPage({ currentTarget: { dataset: { step: Math.floor(index / 10) * 10 } } })
+      }
+    } catch (err) { this.setData({ error: err.status === 404 ? '引用来源已删除或不可访问' : err.message }) }
     finally { this.setData({ busy: false }) }
   },
   async saveDiary() {
