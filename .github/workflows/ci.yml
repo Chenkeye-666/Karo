@@ -156,7 +156,7 @@ jobs:
               idx_names = {i["name"] for i in inspect(conn).get_indexes("palace_item")}
               assert "idx_item_user_link" in idx_names, idx_names
               link_idx = next(i for i in inspect(conn).get_indexes("palace_item") if i["name"] == "idx_item_user_link")
-              assert [c["name"] for c in link_idx["column_names"]] == ["user_id", "link_type", "link_id"], link_idx
+              assert list(link_idx["column_names"]) == ["user_id", "link_type", "link_id"], link_idx
               model_col = next(c for c in inspect(conn).get_columns("solve_session") if c["name"] == "model")
               assert str(model_col["type"]).upper().startswith("VARCHAR(64)"), model_col["type"]
               tables = set(inspect(conn).get_table_names())
