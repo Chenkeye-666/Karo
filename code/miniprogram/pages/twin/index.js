@@ -20,22 +20,96 @@ function timeline(items) {
 }
 
 Page({
-  data: { avatars, panel: '', pictures: { a1: '/assets/companion.png', a2: '/assets/mochi.png', a3: '/assets/owl.png' }, presets: ['我卡住了', '帮我规划', '陪我学一会儿'], avatar: '', intimacy: null,
+  data: { avatars, mood: null, care: null, query: '', memories: null, searching: false, memoryError: '', panel: '', pictures: { a1: '/assets/companion.png', a2: '/assets/mochi.png', a3: '/assets/owl.png' }, presets: ['我卡住了', '帮我规划', '陪我学一会儿'], avatar: '', intimacy: null,
     messages: [], next: null, draft: '', partial: '', sending: false, loading: false, error: '', profileError: '', historyError: '' },
   onLoad() {
     if (!wx.getStorageSync('token')) return wx.reLaunch({ url: '/pages/login/index' })
     this.history()
   },
-  onHide() { this.hidden = true },
+  onHide() {
+    this.hidden = true
+    this.clearMemory()
+    this.moodStamp = this.careStamp = null
+    this.setData({ care: null, mood: null, topic: '' })
+  },
   onShow() {
     this.hidden = false
     this.scrollLatest()
     const now = new Date()
     this.setData({ date: (now.getMonth() + 1) + ' 月 ' + now.getDate() + ' 日　星期' + '日一二三四五六'[now.getDay()],
       welcome: now.getHours() < 6 ? '夜深了' : now.getHours() < 12 ? '早上好' : now.getHours() < 18 ? '下午好' : '晚上好' })
-    if (wx.getStorageSync('token')) this.profile()
+    if (wx.getStorageSync('token')) {
+      this.refreshMood()
+      this.loadCare()
+      this.dailyProfile(localDate(now))
+    }
   },
   onUnload() { this.closed = true; if (this.task) this.task.abort() },
+  async dailyProfile(day) {
+    if (day !== this.loginDay && !this.reporting) {
+      this.reporting = true
+      try {
+        await twin.intimacy('daily_login')
+        this.loginDay = day
+      } catch (err) { /* 计分失败仍读取资料，次日或下次进入可重试。 */ }
+      finally { this.reporting = false }
+    }
+    if (!this.closed && !this.hidden) await this.profile()
+  },
+  async refreshMood() {
+    const stamp = this.moodStamp = {}
+    try {
+      const mood = await twin.mood()
+      if (!this.closed && !this.hidden && stamp === this.moodStamp) {
+        const care = this.data.care
+        this.setData({ mood, ...(mood.reduce_push && care && care.scene !== 'care_crushed' ? { care: null } : {}) })
+      }
+    } catch (err) { /* 附加信息不可用时仍允许聊天。 */ }
+  },
+  async loadCare() {
+    const stamp = this.careStamp = {}
+    try {
+      const data = await twin.proactive()
+      if (this.hidden || this.closed || stamp !== this.careStamp) return
+      const care = data.push_enabled && !data.suppressed_reason && data.items.find(item =>
+        item.id !== this.openedCare && (!this.data.mood || !this.data.mood.reduce_push || item.scene === 'care_crushed'))
+      this.setData({ care: care || null })
+    } catch (err) { /* 回退到学伴问候。 */ }
+  },
+  async openCare() {
+    const care = this.data.care
+    if (!care) return
+    this.openedCare = care.id
+    this.setData({ panel: 'chat', care: null, topic: care.content }, () => this.scrollLatest())
+    try {
+      const p = await twin.intimacy('proactive_click')
+      if (!this.closed) this.setData({ intimacy: p.intimacy, level: p.level_title || '' })
+    } catch (err) { /* 不重试计分，避免重复累加。 */ }
+  },
+  clearMemory() {
+    this.memoryStamp = null
+    this.setData({ query: '', memories: null, searching: false, memoryError: '' })
+  },
+  memoryInput(e) {
+    this.memoryStamp = null
+    this.setData({ query: e.detail.value, memories: null, memoryError: '', searching: false })
+  },
+  async searchMemory() {
+    const query = this.data.query.trim()
+    if (!query || this.data.searching) return
+    const stamp = this.memoryStamp = {}
+    this.setData({ searching: true, memories: null, memoryError: '' })
+    try {
+      const data = await twin.memory(query)
+      if (stamp !== this.memoryStamp || this.closed) return
+      this.setData(data.personalized_enabled ? { memories: data.items } :
+        { memoryError: '个性化学习建议已关闭，可在“我的”隐私设置中开启。' })
+    } catch (err) {
+      if (stamp === this.memoryStamp && !this.closed) this.setData({ memoryError: err.message })
+    } finally {
+      if (stamp === this.memoryStamp && !this.closed) this.setData({ searching: false })
+    }
+  },
   async profile() {
     if (this.data.configuring || this.data.sending) return
     const version = this.version = (this.version || 0) + 1
@@ -74,7 +148,8 @@ Page({
   me() { wx.navigateTo({ url: '/pages/me/index' }) },
   panel(e) {
     const panel = e.currentTarget.dataset.panel || ''
-    this.setData({ panel }, () => this.scrollPanel(panel === 'chat' ? 10000000 : 0))
+    if (this.data.panel === 'memory') this.clearMemory()
+    this.setData({ panel, topic: '' }, () => this.scrollPanel(panel === 'chat' ? 10000000 : 0))
   },
   scrollPanel(scrollTop) {
     if (!this.hidden && !this.closed && typeof wx !== 'undefined' && typeof wx.pageScrollTo === 'function') {
@@ -105,7 +180,8 @@ Page({
           data.user_message.id === data.message.id) throw new Error('回复数据不完整，请刷新对话')
       this.version = (this.version || 0) + 1
       this.setData({ messages: timeline(this.data.messages.concat([data.user_message, data.message])),
-        draft: '', partial: '', outgoing: '', historyError: '' }, scroll)
+        draft: '', partial: '', outgoing: '', historyError: '', topic: '' }, scroll)
+      this.refreshMood()
       try {
         const p = await twin.intimacy('chat')
         if (!this.closed) this.setData({ intimacy: p.intimacy, level: p.level_title || '' })
