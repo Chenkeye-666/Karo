@@ -1,18 +1,19 @@
 # 接口框架
 
-> `account`（8 端点）、`timer`（9 端点）、`twin`（5 端点，后续 3 端点返回 501）、`brain`（7 端点，后续 2 端点返回 501）、`solve`（7 端点，后续 3 端点返回 501）与 `palace`（7 端点，后续 2 端点返回 501）共 43 个 V0.1 核心端点已全部实现；仅 10 个后续版本端点按契约返回 501。开发依据：`../功能实现规格书.md`。
+> `account`（10 端点全部已实现）、`timer`（9 端点全部已实现）、`twin`（8 端点全部已实现）、`brain`（12 端点全部已实现）、`solve`（7 已实现，3 后续）与 `palace`（7 已实现，2 个 V0.2 后续）共 **53/58** 个端点已实现，其余 5 个 V0.2 / V0.3 端点按契约返回 501。开发依据：`../功能实现规格书.md` 与 `../开发排期表.xlsx`。
 
 ## 目录
 
 ```
 code/
-├── contracts/api.md        53 端点契约（方法/路径/功能号/负责人/Sprint）
+├── contracts/api.md        58 端点契约（方法/路径/功能号/负责人/Sprint，V0.2 协议冻结）
 ├── server/
-│   ├── schema.sql          16 张表（MySQL 8）
-│   ├── app/__init__.py     应用工厂 + X-Client-Timezone 校验
-│   ├── app/common/         信封 / 错误 / JWT / 501 兜底
-│   ├── app/modules/<m>/    routes(接口) schemas(入参) service(签名) repository(查询) models(表注释)
-│   └── tests/              pytest 用例 325 条（路由/501/401/400/信封 + 公共底座 + 迁移 + 6 模块全量业务与 16/16 表结构一致性）
+│   ├── schema.sql          20 张建模表（19 张业务表 + ai_daily_quota）+ schema_migration 运维表
+│   ├── migrations/         双库增量迁移脚本 001–020（scripts/migrate.py 幂等执行）
+│   ├── app/__init__.py     应用工厂 + X-Client-Timezone 校验 + 微信 PATCH 转发白名单
+│   ├── app/common/         信封 / 错误 / JWT / 流式 / 轻量 AI 与视觉识图客户端 / 持久化日配额 / 存储 / 9 科字典
+│   ├── app/modules/<m>/    routes(接口) schemas(入参) service(签名) repository(查询) models(模型)
+│   └── tests/              pytest 用例 382 条（契约/公共底座/6 模块业务/迁移/20 表结构一致性）
 └── miniprogram/            小程序 7 页
 ```
 

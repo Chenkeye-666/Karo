@@ -4,11 +4,6 @@ from app.extensions import db
 from app.modules.solve.models import SolveSession, WrongQuestion
 
 
-def create_ocr_task(user_id, payload):
-    """记录 OCR 任务（image_url/user_id）；必须带 user_id。（SLV-01）"""
-    raise NotImplementedError("solve.create_ocr_task 待实现（SLV-01）")
-
-
 def create_solve_session(user_id, fields):
     """插入 solve_session；带 user_id，add + flush（commit 在 service）。（SLV-03）"""
     s = SolveSession(user_id=user_id, **fields)

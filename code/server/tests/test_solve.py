@@ -321,6 +321,55 @@ def test_ocr_subject_tag_echo(client, token, app, seeded):
     assert resp.status_code == 200
     assert "数学" in resp.get_json()["data"]["question_text"]
 
+    # 历史别名「高数」自动映射为「数学」
+    resp_alias = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png"), "subject_tag": "高数"}, content_type="multipart/form-data", headers=auth(token))
+    assert resp_alias.status_code == 200
+    assert "数学" in resp_alias.get_json()["data"]["question_text"]
+
+
+def test_solve_unifies_subject_tag_on_write_and_filter(client, token, app, seeded):
+    """解题与错题本遵循 9 科字典：「高数」映射「数学」、未知写入降级「未分类」、未知筛选不误捞「未分类」。"""
+    r1 = client.post(
+        "/api/v1/solve/sessions",
+        json={"source": "manual", "question_text": "求导 x^2", "subject_tag": "高数"},
+        headers=auth(token),
+    )
+    assert r1.status_code == 200
+    sid1 = [json.loads(x) for x in r1.get_data(as_text=True).splitlines() if x.strip()][-1]["data"]["session_id"]
+    d1 = client.get(f"/api/v1/solve/sessions/{sid1}", headers=auth(token)).get_json()["data"]
+    assert d1["subject_tag"] == "数学"
+
+    r2 = client.post(
+        "/api/v1/solve/sessions",
+        json={"source": "manual", "question_text": "未知学科题", "subject_tag": "火星文"},
+        headers=auth(token),
+    )
+    assert r2.status_code == 200
+    sid2 = [json.loads(x) for x in r2.get_data(as_text=True).splitlines() if x.strip()][-1]["data"]["session_id"]
+    d2 = client.get(f"/api/v1/solve/sessions/{sid2}", headers=auth(token)).get_json()["data"]
+    assert d2["subject_tag"] == "未分类"
+
+    # subject_tag 显式传 null 静默降级为「未分类」，不报 422（与 timer / brain 口径一致）
+    r3 = client.post(
+        "/api/v1/solve/sessions",
+        json={"source": "manual", "question_text": "null 学科题", "subject_tag": None},
+        headers=auth(token),
+    )
+    assert r3.status_code == 200
+    sid3 = [json.loads(x) for x in r3.get_data(as_text=True).splitlines() if x.strip()][-1]["data"]["session_id"]
+    assert client.get(f"/api/v1/solve/sessions/{sid3}", headers=auth(token)).get_json()["data"]["subject_tag"] == "未分类"
+
+    w1 = client.post("/api/v1/solve/wrongs", json={"session_id": sid1}, headers=auth(token))
+    w2 = client.post("/api/v1/solve/wrongs", json={"session_id": sid2}, headers=auth(token))
+    assert w1.status_code == 201 and w1.get_json()["data"]["wrong"]["subject_tag"] == "数学"
+    assert w2.status_code == 201 and w2.get_json()["data"]["wrong"]["subject_tag"] == "未分类"
+
+    # 筛选「高数」等价于「数学」；筛选「火星文」返回空集，不误返回「未分类」
+    assert len(client.get("/api/v1/solve/wrongs?subject_tag=高数", headers=auth(token)).get_json()["data"]["items"]) == 1
+    assert len(client.get("/api/v1/solve/wrongs?subject_tag=数学", headers=auth(token)).get_json()["data"]["items"]) == 1
+    assert len(client.get("/api/v1/solve/wrongs?subject_tag=未分类", headers=auth(token)).get_json()["data"]["items"]) == 1
+    assert len(client.get("/api/v1/solve/wrongs?subject_tag=火星文", headers=auth(token)).get_json()["data"]["items"]) == 0
+
 
 def test_ocr_missing_file(client, token, app, seeded):
     resp = client.post("/api/v1/solve/ocr", data={}, content_type="multipart/form-data", headers=auth(token))
@@ -605,3 +654,63 @@ def test_parse_steps_cap_20_split():
     text = f"【解题步骤】\n{lines}\n\n【最终答案】\n答案\n\n【知识点】\n数学\n\n【是否需核对】\n否\n"
     parsed = solve_service._parse_solution(text, "")
     assert len(parsed["solution_steps"]) == 20
+
+
+def test_parse_recite_title_needs_review():
+    """正文复述标题（非行首、无真正段落标题）→ 回退 find 命中，needs_review=True。"""
+    text = "下面按【解题步骤】和【最终答案】解答：\n1. 第一步\n2. 第二步\n\n最终答案是 x=1"
+    parsed = solve_service._parse_solution(text, "数学")
+    assert parsed["needs_review"] is True
+
+
+def test_parse_inline_mention_not_truncate():
+    """解题步骤正文顺口提到【知识点】不应截断步骤；各段行首标题齐全时 needs_review=False。"""
+    text = (
+        "【解题步骤】\n"
+        "1. 先结合【知识点】分析方程\n"
+        "2. 移项得 x = 1\n\n"
+        "【最终答案】\nx=1\n\n"
+        "【知识点】\n一元一次方程\n\n"
+        "【是否需核对】\n否\n"
+    )
+    parsed = solve_service._parse_solution(text, "数学")
+    assert parsed["solution_steps"] == ["先结合【知识点】分析方程", "移项得 x = 1"]
+    assert parsed["final_answer"] == "x=1"
+    assert parsed["needs_review"] is False
+
+
+def test_parse_steps_without_answer():
+    """有【解题步骤】但无【最终答案】→ final_answer 为提示语且 needs_review=True。"""
+    text = "【解题步骤】\n1. 第一步\n2. 第二步\n\n【知识点】\n数学\n\n【是否需核对】\n否\n"
+    parsed = solve_service._parse_solution(text, "数学")
+    assert parsed["final_answer"] == "（解答生成未完整，请核对步骤或重新求解）"
+    assert parsed["needs_review"] is True
+
+
+def test_normalize_space_negative_cases():
+    """空格归一化：区分 1 2/3 vs 12/3、every day vs everyday、print("a b") vs print("ab")；x² + 1 = 0 仍相等。"""
+    assert question_hash("求 1 2/3 的倒数") != question_hash("求 12/3 的倒数")
+    assert question_hash("every day") != question_hash("everyday")
+    assert question_hash('print("a b")') != question_hash('print("ab")')
+    assert question_hash("求 x² + 1 = 0") == question_hash("求x²+1=0")
+
+
+def test_stream_image_url_invalid_422(client, token, app, seeded):
+    """image_url 跨用户 / 外部地址 / 路径穿越 → 422。"""
+    for bad in (
+        "/uploads/solve/2/a.png",
+        "http://evil.com/a.png",
+        "/uploads/solve/1/../../etc/passwd",
+    ):
+        resp = client.post("/api/v1/solve/sessions", json={"source": "manual", "question_text": "1+1=?", "image_url": bad}, headers=auth(token))
+        assert resp.status_code == 422, bad
+        assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_update_wrong_empty_object_422(client, token, app, seeded):
+    """PATCH /solve/wrongs/{id} 空对象 → 422。"""
+    sid = _seed_session(app, question_text="1+1=?")
+    w = client.post("/api/v1/solve/wrongs", json={"session_id": sid}, headers=auth(token)).get_json()["data"]["wrong"]
+    resp = client.patch(f"/api/v1/solve/wrongs/{w['id']}", json={}, headers=auth(token))
+    assert resp.status_code == 422
+    assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"

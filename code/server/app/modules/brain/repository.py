@@ -1,7 +1,10 @@
-"""brain 数据访问层：所有查询必须带 user_id 过滤，禁止跨模块查表，不在本层 commit。"""
+"""brain 数据访问层：所有查询必须带 user_id 过滤（且排除已软删记录），禁止跨模块查表，不在本层 commit。"""
+
+import json
 
 from sqlalchemy import and_, func, or_
 
+from app.common.subjects import DEFAULT_SUBJECT_TAG
 from app.extensions import db
 from app.modules.brain.models import BrainChunk, BrainDiary, BrainFile, BrainNote, utcnow_naive
 
@@ -11,20 +14,29 @@ def _escape_like(value: str) -> str:
 
 
 def get_file_by_hash(user_id, file_hash):
-    """按 user_id + hash 查文件（上传去重 / 失败重试）。（BRN-01）"""
+    """按 user_id + hash 查未软删文件（上传去重 / 失败重试）。（BRN-01）"""
     return db.session.execute(
-        db.select(BrainFile).where(BrainFile.user_id == user_id, BrainFile.hash == file_hash)
+        db.select(BrainFile).where(
+            BrainFile.user_id == user_id,
+            BrainFile.hash == file_hash,
+            BrainFile.deleted_at.is_(None),
+        )
     ).scalar_one_or_none()
 
 
-def get_file_by_id(user_id, file_id):
-    """按 user_id + id 查文件详情。（BRN-01）"""
-    return db.session.execute(
-        db.select(BrainFile).where(BrainFile.user_id == user_id, BrainFile.id == file_id)
-    ).scalar_one_or_none()
+def get_file_by_id(user_id, file_id, *, for_update=False):
+    """按 user_id + id 查未软删文件详情。（BRN-01 / BRN-06）"""
+    stmt = db.select(BrainFile).where(
+        BrainFile.user_id == user_id,
+        BrainFile.id == file_id,
+        BrainFile.deleted_at.is_(None),
+    )
+    if for_update:
+        stmt = stmt.with_for_update()
+    return db.session.execute(stmt).scalar_one_or_none()
 
 
-def create_brain_file(user_id, *, title, file_type, oss_url, file_hash, subject_tag="", now=None):
+def create_brain_file(user_id, *, title, file_type, oss_url, file_hash, subject_tag=DEFAULT_SUBJECT_TAG, now=None):
     """创建 brain_file（初始 parse_status='parsing'）并 flush（不 commit）。（BRN-01）"""
     ts = now or utcnow_naive()
     rec = BrainFile(
@@ -33,7 +45,7 @@ def create_brain_file(user_id, *, title, file_type, oss_url, file_hash, subject_
         file_type=file_type,
         oss_url=oss_url,
         hash=file_hash,
-        subject_tag=subject_tag or "",
+        subject_tag=subject_tag or DEFAULT_SUBJECT_TAG,
         parse_status="parsing",
         summary="",
         created_at=ts,
@@ -63,15 +75,20 @@ def claim_file_for_retry(user_id, file_id, *, title, file_type, oss_url, subject
     )
     res = db.session.execute(
         db.update(BrainFile)
-        .where(BrainFile.user_id == user_id, BrainFile.id == file_id, retryable)
+        .where(
+            BrainFile.user_id == user_id,
+            BrainFile.id == file_id,
+            BrainFile.deleted_at.is_(None),
+            retryable,
+        )
         .values(**values)
     )
     return res.rowcount == 1
 
 
 def list_brain_files(user_id, *, keyword=None, file_type=None, subject_tag=None, page=1, page_size=20):
-    """按 user_id + 关键词/类型/科目筛选并分页返回 (items, total)。（BRN-05）"""
-    filters = [BrainFile.user_id == user_id]
+    """按 user_id + 关键词/类型/科目筛选并分页返回未软删文件 (items, total)。（BRN-05）"""
+    filters = [BrainFile.user_id == user_id, BrainFile.deleted_at.is_(None)]
     if file_type:
         filters.append(BrainFile.file_type == file_type)
     if subject_tag:
@@ -92,16 +109,22 @@ def list_brain_files(user_id, *, keyword=None, file_type=None, subject_tag=None,
     return items, int(total)
 
 
-def replace_chunks(user_id, source_type, source_id, chunk_texts, now=None):
-    """替换某份资源的全部切片（带 user_id 过滤，不 commit）。"""
-    ts = now or utcnow_naive()
-    db.session.execute(
+def delete_chunks(user_id, source_type, source_id):
+    """物理删除某份资源的全部切片（带 user_id 过滤，不 commit）。（BRN-06）"""
+    res = db.session.execute(
         db.delete(BrainChunk).where(
             BrainChunk.user_id == user_id,
             BrainChunk.source_type == source_type,
             BrainChunk.source_id == source_id,
         )
     )
+    return res.rowcount
+
+
+def replace_chunks(user_id, source_type, source_id, chunk_texts, now=None):
+    """替换某份资源的全部切片（带 user_id 过滤，不 commit）。"""
+    ts = now or utcnow_naive()
+    delete_chunks(user_id, source_type, source_id)
     chunks = []
     for seq, text in enumerate(chunk_texts):
         chunk = BrainChunk(
@@ -153,10 +176,102 @@ def create_brain_note(user_id, *, title, content_md, tags=None, now=None):
 
 
 def get_note_by_id(user_id, note_id):
-    """按 user_id + id 查笔记详情。（BRN-02）"""
+    """按 user_id + id 查未软删笔记详情。（BRN-02）"""
     return db.session.execute(
-        db.select(BrainNote).where(BrainNote.user_id == user_id, BrainNote.id == note_id)
+        db.select(BrainNote).where(
+            BrainNote.user_id == user_id,
+            BrainNote.id == note_id,
+            BrainNote.deleted_at.is_(None),
+        )
     ).scalar_one_or_none()
+
+
+def list_brain_notes(user_id, *, keyword=None, tag=None, page=1, page_size=20):
+    """按 user_id + 关键词/标签分页查询未软删笔记（updated_at DESC, id DESC），返回 (items, total)。（BRN-02）"""
+    filters = [BrainNote.user_id == user_id, BrainNote.deleted_at.is_(None)]
+    if keyword:
+        pattern = f"%{_escape_like(keyword)}%"
+        filters.append(or_(BrainNote.title.like(pattern, escape="\\"), BrainNote.content_md.like(pattern, escape="\\")))
+
+    offset = (page - 1) * page_size
+    if tag is not None:
+        dialect_name = db.session.get_bind().dialect.name
+        if dialect_name == "mysql":
+            filters.append(BrainNote.tags.is_not(None))
+            filters.append(func.json_type(BrainNote.tags) == "ARRAY")
+            filters.append(func.json_contains(BrainNote.tags, json.dumps(tag, ensure_ascii=False)) == 1)
+        else:
+            rows = db.session.execute(
+                db.select(BrainNote.id, BrainNote.tags)
+                .where(*filters)
+                .order_by(BrainNote.updated_at.desc(), BrainNote.id.desc())
+            ).all()
+            matched_ids = [
+                int(row_id)
+                for row_id, row_tags in rows
+                if isinstance(row_tags, list) and tag in row_tags
+            ]
+            total = len(matched_ids)
+            page_ids = matched_ids[offset : offset + page_size]
+            if not page_ids:
+                return [], total
+            fetched = (
+                db.session.execute(
+                    db.select(BrainNote).where(
+                        BrainNote.user_id == user_id,
+                        BrainNote.deleted_at.is_(None),
+                        BrainNote.id.in_(page_ids),
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            by_id = {int(item.id): item for item in fetched}
+            return [by_id[nid] for nid in page_ids if nid in by_id], total
+
+    total = db.session.execute(db.select(func.count(BrainNote.id)).where(*filters)).scalar() or 0
+    items = (
+        db.session.execute(
+            db.select(BrainNote)
+            .where(*filters)
+            .order_by(BrainNote.updated_at.desc(), BrainNote.id.desc())
+            .offset(offset)
+            .limit(page_size)
+        )
+        .scalars()
+        .all()
+    )
+    return items, int(total)
+
+
+def soft_delete_brain_file(user_id, file_id, *, deleted_hash, now=None):
+    """原子软删本人未删文件并改写 hash/清空 oss_url 防重传 409（不 commit）。（BRN-06）"""
+    ts = now or utcnow_naive()
+    res = db.session.execute(
+        db.update(BrainFile)
+        .where(
+            BrainFile.user_id == user_id,
+            BrainFile.id == file_id,
+            BrainFile.deleted_at.is_(None),
+        )
+        .values(deleted_at=ts, hash=deleted_hash, oss_url="")
+    )
+    return res.rowcount == 1
+
+
+def soft_delete_brain_note(user_id, note_id, *, now=None):
+    """原子软删本人未删笔记（不 commit）。（BRN-06）"""
+    ts = now or utcnow_naive()
+    res = db.session.execute(
+        db.update(BrainNote)
+        .where(
+            BrainNote.user_id == user_id,
+            BrainNote.id == note_id,
+            BrainNote.deleted_at.is_(None),
+        )
+        .values(deleted_at=ts)
+    )
+    return res.rowcount == 1
 
 
 def create_brain_diary(user_id, *, entry_date, mood="", content="", now=None):
@@ -198,11 +313,99 @@ def list_brain_diaries(user_id, *, start_date=None, end_date=None, page=1, page_
     return items, int(total)
 
 
-def update_brain_note(user_id, note_id, payload):
-    """更新 brain_note（乐观锁 version）；必须带 user_id。（BRN-06，后续版本）"""
-    raise NotImplementedError("brain.update_brain_note 待实现（BRN-06）")
+def update_brain_note(user_id, note_id, payload, *, expected_version=None, now=None):
+    """原子更新 brain_note 并递增 version（支持乐观锁 expected_version；必须带 user_id，不 commit）。（BRN-06）"""
+    ts = now or utcnow_naive()
+    values = {
+        "version": BrainNote.version + 1,
+        "updated_at": ts,
+    }
+    if "title" in payload:
+        values["title"] = payload["title"]
+    if "content_md" in payload:
+        values["content_md"] = payload["content_md"]
+    if "tags" in payload:
+        values["tags"] = list(payload["tags"])
+
+    conds = [
+        BrainNote.user_id == user_id,
+        BrainNote.id == note_id,
+        BrainNote.deleted_at.is_(None),
+    ]
+    if expected_version is not None:
+        conds.append(BrainNote.version == int(expected_version))
+
+    res = db.session.execute(db.update(BrainNote).where(*conds).values(**values))
+    return res.rowcount == 1
 
 
-def search_brain_chunks(user_id, query, scope):
-    """按 user_id + scope 查 brain_chunk Top-K；严禁跨用户。（BRN-04，后续版本）"""
-    raise NotImplementedError("brain.search_brain_chunks 待实现（BRN-04）")
+def list_rag_candidate_chunks(user_id, scope="all", limit=2000):
+    """按 user_id + scope 查询有效本人资料切片（严禁跨用户；排除已软删；文件仅取 parse_status='ok'）。（BRN-04）"""
+    file_titles: dict[int, str] = {}
+    note_titles: dict[int, str] = {}
+
+    if scope in ("all", "file"):
+        file_rows = db.session.execute(
+            db.select(BrainFile.id, BrainFile.title).where(
+                BrainFile.user_id == user_id,
+                BrainFile.parse_status == "ok",
+                BrainFile.deleted_at.is_(None),
+            )
+        ).all()
+        file_titles = {int(row[0]): row[1] for row in file_rows}
+
+    if scope in ("all", "note"):
+        note_rows = db.session.execute(
+            db.select(BrainNote.id, BrainNote.title).where(
+                BrainNote.user_id == user_id,
+                BrainNote.deleted_at.is_(None),
+            )
+        ).all()
+        note_titles = {int(row[0]): row[1] for row in note_rows}
+
+    allowed_types = []
+    if file_titles:
+        allowed_types.append("file")
+    if note_titles:
+        allowed_types.append("note")
+    if not allowed_types:
+        return []
+
+    stmt = (
+        db.select(BrainChunk.source_type, BrainChunk.source_id, BrainChunk.seq, BrainChunk.content)
+        .where(
+            BrainChunk.user_id == user_id,
+            BrainChunk.source_type.in_(allowed_types),
+        )
+        .order_by(BrainChunk.id.desc())
+        .limit(limit)
+    )
+    rows = db.session.execute(stmt).all()
+
+    candidates = []
+    for source_type, source_id, seq, content in rows:
+        sid = int(source_id)
+        if source_type == "file":
+            title = file_titles.get(sid)
+        elif source_type == "note":
+            title = note_titles.get(sid)
+        else:
+            title = None
+        if title is None or not (content or "").strip():
+            continue
+        candidates.append(
+            {
+                "source_type": source_type,
+                "source_id": sid,
+                "title": title,
+                "seq": int(seq),
+                "content": content,
+            }
+        )
+    return candidates
+
+
+def search_brain_chunks(user_id, query, scope="all"):
+    """兼容旧签名入口：按 user_id + scope 检索本人资料切片。（BRN-04）"""
+    del query
+    return list_rag_candidate_chunks(user_id, scope=scope)

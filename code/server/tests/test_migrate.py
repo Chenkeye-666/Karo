@@ -15,15 +15,52 @@ def _db_url(tmp_path):
 
 
 def _create_old_schema(engine):
-    """构造未应用 001~009 迁移的初始旧库表结构。"""
+    """构造未应用 001~020 迁移的初始旧库表结构。"""
     with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE user_account ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "phone VARCHAR(20) NOT NULL UNIQUE, "
+            "nickname VARCHAR(20) NOT NULL DEFAULT '', "
+            "avatar_url VARCHAR(255) NOT NULL DEFAULT '', "
+            "grade VARCHAR(16) NOT NULL DEFAULT '', "
+            "major VARCHAR(32) NOT NULL DEFAULT '', "
+            "goal VARCHAR(128) NOT NULL DEFAULT '', "
+            "status VARCHAR(16) NOT NULL DEFAULT 'active', "
+            "last_login_at DATETIME NULL, "
+            "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+            ")"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE user_device ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL, "
+            "device_id VARCHAR(64) NOT NULL, "
+            "platform VARCHAR(16) NOT NULL DEFAULT '', "
+            "last_active_at DATETIME NULL, "
+            "revoked_at DATETIME NULL, "
+            "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+            ")"
+        )
         conn.exec_driver_sql(
             "CREATE TABLE timer_session ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "user_id INTEGER NOT NULL, "
             "mode VARCHAR(16) NOT NULL DEFAULT 'pomodoro', "
+            "subject_tag VARCHAR(32) NOT NULL DEFAULT '未分类', "
             "status VARCHAR(16) NOT NULL DEFAULT 'ongoing', "
             "end_at DATETIME NULL"
+            ")"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE twin_profile ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL UNIQUE, "
+            "avatar_id VARCHAR(32) NOT NULL DEFAULT 'a1', "
+            "emotion VARCHAR(16) NOT NULL DEFAULT 'calm', "
+            "intimacy INTEGER NOT NULL DEFAULT 0, "
+            "mood_today VARCHAR(16) NOT NULL DEFAULT ''"
             ")"
         )
         conn.exec_driver_sql(
@@ -36,9 +73,30 @@ def _create_old_schema(engine):
             ")"
         )
         conn.exec_driver_sql(
+            "CREATE TABLE brain_file ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL, "
+            "title VARCHAR(128) NOT NULL, "
+            "file_type VARCHAR(16) NOT NULL, "
+            "subject_tag VARCHAR(32) NOT NULL DEFAULT ''"
+            ")"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE brain_note ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL, "
+            "title VARCHAR(128) NOT NULL, "
+            "content_md TEXT NOT NULL, "
+            "version INTEGER NOT NULL DEFAULT 1, "
+            "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+            ")"
+        )
+        conn.exec_driver_sql(
             "CREATE TABLE solve_session ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "user_id INTEGER NOT NULL, "
+            "subject_tag VARCHAR(32) NOT NULL DEFAULT '', "
             "question_text TEXT NOT NULL, "
             "knowledge_tags TEXT NULL, "
             "created_at DATETIME NOT NULL"
@@ -154,7 +212,7 @@ def test_mysql_and_sqlite_migration_pairs_and_schema_baseline_aligned():
     mysql_versions = [v for v, _ in _migration_files("mysql")]
     sqlite_versions = [v for v, _ in _migration_files("sqlite")]
     assert mysql_versions == sqlite_versions
-    assert len(mysql_versions) >= 9
+    assert len(mysql_versions) >= 20
 
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     for version in mysql_versions:
@@ -209,3 +267,230 @@ def test_migrate_non_empty_legacy_wrong_question_backfills_hashes_and_handles_du
     assert rows[3][3] == question_hash("1 + 1 = ?")
     # 用户 1 第 3 条历史重复题干未丢失且生成确定性不冲突指纹
     assert rows[2][3] != rows[0][3]
+
+
+def test_migrate_010_unifies_legacy_subject_tags_across_four_tables(tmp_path):
+    """010_unify_subject_tag 将 4 表存量「高数」（含首尾空白）归并为「数学」、空白归并为「未分类」，修剪标准科空白且不破坏未知旧值。"""
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO timer_session (user_id, mode, subject_tag, status) VALUES "
+                "(1, 'focus', '高数', 'completed'), (1, 'focus', ' 高数 ', 'completed'), "
+                "(1, 'focus', '', 'completed'), (1, 'focus', ' 英语 ', 'completed')"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO brain_file (user_id, title, file_type, subject_tag) VALUES "
+                "(1, 'a.txt', 'txt', ' 高数 '), (1, 'b.txt', 'txt', '   '), "
+                "(1, 'c.txt', 'txt', '政治 '), (1, 'd.txt', 'txt', '线代')"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO solve_session (user_id, subject_tag, question_text, created_at) VALUES "
+                "(1, '高数', 'q1', '2026-12-01 00:00:00'), (1, '', 'q2', '2026-12-01 00:00:00')"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO wrong_question (user_id, session_id, question_text) VALUES "
+                "(1, NULL, 'wq1')"
+            )
+        )
+    engine.dispose()
+
+    run_migrations(db_url)
+
+    engine = create_engine(db_url)
+    try:
+        with engine.connect() as conn:
+            t_tags = [r[0] for r in conn.execute(text("SELECT subject_tag FROM timer_session ORDER BY id")).fetchall()]
+            b_tags = [r[0] for r in conn.execute(text("SELECT subject_tag FROM brain_file ORDER BY id")).fetchall()]
+            s_tags = [r[0] for r in conn.execute(text("SELECT subject_tag FROM solve_session ORDER BY id")).fetchall()]
+            w_tags = [r[0] for r in conn.execute(text("SELECT subject_tag FROM wrong_question ORDER BY id")).fetchall()]
+    finally:
+        engine.dispose()
+
+    assert t_tags == ["数学", "数学", "未分类", "英语"]
+    assert b_tags == ["数学", "未分类", "政治", "线代"]
+    assert s_tags == ["数学", "未分类"]
+    assert w_tags == ["未分类"]
+
+
+def test_migrate_011_012_user_oauth_and_nullable_phone_preserves_data_and_fks(tmp_path):
+    """011 + 012 建 user_oauth 且重建 SQLite user_account 令 phone 允许多个 NULL，同时保留存量数据、唯一索引与子表外键。"""
+    from sqlalchemy.exc import IntegrityError
+
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE user_profile ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL UNIQUE, "
+            "FOREIGN KEY (user_id) REFERENCES user_account (id)"
+            ")"
+        )
+        conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138000', '老同学')"))
+        conn.execute(text("INSERT INTO user_profile (user_id) VALUES (1)"))
+    engine.dispose()
+
+    run_migrations(db_url)
+    # 再次运行完全幂等
+    assert run_migrations(db_url)[0] == 0
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            # 1. 原数据保留完整
+            old = conn.execute(text("SELECT id, phone, nickname FROM user_account WHERE id = 1")).fetchone()
+            assert old == (1, "13800138000", "老同学")
+
+            # 2. 支持多个微信用户 phone=NULL 且可写入 user_oauth
+            conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES (NULL, '微信A'), (NULL, '微信B')"))
+            conn.execute(
+                text(
+                    "INSERT INTO user_oauth (user_id, provider, openid, unionid) "
+                    "VALUES (2, 'wechat', 'openid_a', ''), (3, 'wechat', 'openid_b', 'u_b')"
+                )
+            )
+            assert conn.execute(text("SELECT COUNT(*) FROM user_account WHERE phone IS NULL")).scalar() == 2
+            assert conn.execute(text("SELECT COUNT(*) FROM user_oauth")).scalar() == 2
+
+            # 3. 外键完整性检查零异常
+            conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+            assert conn.execute(text("PRAGMA foreign_key_check")).fetchall() == []
+
+        # 4. 非空手机号唯一约束依然生效
+        with pytest.raises(IntegrityError):
+            with engine.begin() as conn:
+                conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138000', '重复')"))
+    finally:
+        engine.dispose()
+
+
+def test_migrate_013_014_ai_daily_quota_and_device_token_version(tmp_path):
+    """013 + 014 建 ai_daily_quota 表并为存量 user_device 补齐 token_version=1 默认值。"""
+    from sqlalchemy.exc import IntegrityError
+
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138111', '设备老用户')"))
+        conn.execute(text("INSERT INTO user_device (user_id, device_id, platform) VALUES (1, 'dev-old', 'ios')"))
+    engine.dispose()
+
+    run_migrations(db_url)
+    assert run_migrations(db_url)[0] == 0
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            ver = conn.execute(text("SELECT token_version FROM user_device WHERE device_id = 'dev-old'")).scalar()
+            assert ver == 1
+
+            conn.execute(
+                text(
+                    "INSERT INTO ai_daily_quota (user_id, quota_date, scope, used_count) "
+                    "VALUES (1, '2026-12-20', 'llm', 2), (1, '2026-12-20', 'ocr', 1)"
+                )
+            )
+            assert conn.execute(text("SELECT COUNT(*) FROM ai_daily_quota")).scalar() == 2
+
+        with pytest.raises(IntegrityError):
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO ai_daily_quota (user_id, quota_date, scope, used_count) "
+                        "VALUES (1, '2026-12-20', 'llm', 3)"
+                    )
+                )
+    finally:
+        engine.dispose()
+
+
+def test_migrate_015_018_brain_soft_delete_and_twin_daily_login(tmp_path):
+    """015~018 为 brain_file/brain_note 补 deleted_at 与 updated_at 索引，为 twin_profile 补 last_daily_login_date。"""
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138222', 'W7老用户')"))
+        conn.execute(text("INSERT INTO brain_file (user_id, title, file_type, subject_tag) VALUES (1, '旧讲义.txt', 'txt', '数学')"))
+        conn.execute(text("INSERT INTO brain_note (user_id, title, content_md) VALUES (1, '旧笔记', '# 正文')"))
+        conn.execute(text("INSERT INTO twin_profile (user_id, avatar_id, emotion, intimacy) VALUES (1, 'a2', 'calm', 6)"))
+    engine.dispose()
+
+    run_migrations(db_url)
+    assert run_migrations(db_url)[0] == 0
+
+    assert "deleted_at" in _columns(db_url, "brain_file")
+    assert "deleted_at" in _columns(db_url, "brain_note")
+    assert "idx_note_user_updated" in _indexes(db_url, "brain_note")
+    assert "last_daily_login_date" in _columns(db_url, "twin_profile")
+
+    engine = create_engine(db_url)
+    try:
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT deleted_at FROM brain_file WHERE id = 1")).scalar() is None
+            assert conn.execute(text("SELECT deleted_at FROM brain_note WHERE id = 1")).scalar() is None
+            assert conn.execute(text("SELECT last_daily_login_date FROM twin_profile WHERE user_id = 1")).scalar() == ""
+    finally:
+        engine.dispose()
+
+
+def test_migrate_019_020_twin_memory_and_notification_log(tmp_path):
+    """019 + 020 建 twin_memory（含 user_id+content_hash 唯一约束）与 notification_log，幂等且外键健康。"""
+    from sqlalchemy.exc import IntegrityError
+
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138333', 'V03老用户')"))
+    engine.dispose()
+
+    run_migrations(db_url)
+    assert run_migrations(db_url)[0] == 0
+
+    assert {"id", "user_id", "memory_type", "content", "content_hash", "source_message_id"}.issubset(
+        _columns(db_url, "twin_memory")
+    )
+    assert {"id", "user_id", "scene", "title", "content", "local_date", "status"}.issubset(
+        _columns(db_url, "notification_log")
+    )
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+            conn.execute(
+                text(
+                    "INSERT INTO twin_memory (user_id, memory_type, content, content_hash) "
+                    "VALUES (1, 'weakness', '中值定理容易忘条件', 'hash_abc')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO notification_log (user_id, scene, title, content, local_date) "
+                    "VALUES (1, 'care_crushed', '先缓口气', '休息一下', '2026-12-21')"
+                )
+            )
+            assert conn.execute(text("PRAGMA foreign_key_check")).fetchall() == []
+
+        with pytest.raises(IntegrityError):
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO twin_memory (user_id, memory_type, content, content_hash) "
+                        "VALUES (1, 'weakness', '重复内容', 'hash_abc')"
+                    )
+                )
+    finally:
+        engine.dispose()

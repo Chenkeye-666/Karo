@@ -8,15 +8,14 @@ from datetime import datetime, timedelta, time
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.common.errors import ApiError
+from app.common.subjects import normalize_subject_filter, normalize_subject_tag
 from app.extensions import db
 from app.modules.account.service import ensure_active_user
 from app.modules.timer import repository as repo
 from app.modules.timer.models import (
-    Subject,
     TimerMode,
     TimerSession,
     TimerStatus,
-    DEFAULT_SUBJECT_TAG,
     _utcnow,
 )
 
@@ -65,9 +64,7 @@ def create_session(user_id: int, payload: dict, client_tz) -> TimerSession:
         raise ApiError("SESSION_ACTIVE", "已有进行中的计时会话", 409)
 
     mode = TimerMode(payload["mode"])
-    raw_subject = payload.get("subject_tag")
-    valid_subjects = {s.value for s in Subject}
-    subject_tag = raw_subject if raw_subject in valid_subjects else DEFAULT_SUBJECT_TAG
+    subject_tag = normalize_subject_tag(payload.get("subject_tag"))
     target_end_at = payload.get("target_end_at")
     planned_sec = payload.get("planned_sec")
 
@@ -78,8 +75,11 @@ def create_session(user_id: int, payload: dict, client_tz) -> TimerSession:
         db.session.commit()
     except OperationalError as exc:
         db.session.rollback()
-        if _is_mysql_deadlock(exc) and repo.has_active_session(user_id):
-            raise ApiError("SESSION_ACTIVE", "已有进行中的计时会话", 409) from None
+        if _is_mysql_deadlock(exc):
+            locked = bool(repo.lock_active_sessions(user_id))
+            db.session.rollback()
+            if locked:
+                raise ApiError("SESSION_ACTIVE", "已有进行中的计时会话", 409) from None
         raise
     except Exception:
         db.session.rollback()
@@ -240,8 +240,6 @@ def settle_expired(user_id, client_tz):
 
     end_at = session.target_end_at
     paused_sec = session.paused_sec
-    if session.status == TimerStatus.PAUSED and session.paused_at is not None:
-        paused_sec += int((end_at - session.paused_at).total_seconds())
     raw = int((end_at - session.start_at).total_seconds()) - paused_sec
     duration_sec, cutoff = _apply_duration_cap(session.mode, raw)
 
@@ -315,7 +313,7 @@ def list_sessions(user_id, limit, subject_tag, client_tz):
     """TMR-08：专注历史（completed/aborted，按 id 倒序，limit 限制条数）。"""
     ensure_active_user(user_id)
     settle_expired(user_id, client_tz)
-    return repo.list_timer_sessions(user_id, limit, subject_tag)
+    return repo.list_timer_sessions(user_id, limit, normalize_subject_filter(subject_tag))
 
 
 def get_stats(user_id, params, client_tz):
@@ -328,7 +326,7 @@ def get_stats(user_id, params, client_tz):
     """
     ensure_active_user(user_id)
     settle_expired(user_id, client_tz)
-    subject = params.get("subject_tag")
+    subject = normalize_subject_filter(params.get("subject_tag"))
     range_ = params.get("range", "today")
     now = _utcnow()
     today_local = now.astimezone(client_tz).date()
@@ -402,7 +400,7 @@ def get_month_stats(user_id, params, client_tz):
     ensure_active_user(user_id)
     settle_expired(user_id, client_tz)
     month = params.get("month")
-    subject = params.get("subject_tag")
+    subject = normalize_subject_filter(params.get("subject_tag"))
     if month:
         parsed = datetime.strptime(month, "%Y-%m")
         year, mon = parsed.year, parsed.month

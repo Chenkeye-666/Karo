@@ -2,7 +2,7 @@
 列表筛选项空白串归一为 None（不筛）。
 """
 
-from marshmallow import EXCLUDE, Schema, fields, pre_load, validate
+from marshmallow import EXCLUDE, Schema, ValidationError, fields, pre_load, validate, validates_schema
 
 # 与 service.MAX_INT64 同值：避免 schemas 反向 import service 造成循环依赖
 MAX_INT64 = (1 << 63) - 1
@@ -15,12 +15,12 @@ class BaseSchema(Schema):
 
 class OcrSchema(BaseSchema):
     """POST /solve/ocr（SLV-01）：图片走 request.files["file"]，表单只校验可选科目。"""
-    subject_tag = fields.String(validate=validate.Length(max=32))
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
 
 class SolveCreateSchema(BaseSchema):
     """POST /solve/sessions（SLV-03）：提交题目求解。"""
     source = fields.String(required=True, validate=validate.OneOf(["photo", "manual"]))
-    subject_tag = fields.String(validate=validate.Length(max=32))
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
     question_text = fields.String(required=True, validate=validate.Length(min=1, max=2000))
     image_url = fields.String(validate=validate.Length(max=255))
 
@@ -35,7 +35,7 @@ class SolveDetailQuerySchema(BaseSchema):
 
 class SessionListSchema(BaseSchema):
     """GET /solve/sessions（SLV-06）：科目 + 分页。"""
-    subject_tag = fields.String(validate=validate.Length(max=32))
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
     page = fields.Integer(load_default=1, validate=validate.Range(min=1))
 
 class WrongCreateSchema(BaseSchema):
@@ -69,6 +69,11 @@ class WrongUpdateSchema(BaseSchema):
     """PATCH /solve/wrongs/{id}（SLV-05）：错因/复习状态可选。"""
     wrong_reason = fields.String(validate=validate.Length(max=500))
     review_status = fields.String(validate=validate.OneOf(["new", "reviewed", "mastered"]))
+
+    @validates_schema
+    def validate_not_empty(self, data, **kwargs):
+        if data.get("wrong_reason") is None and data.get("review_status") is None:
+            raise ValidationError("至少传入一项待更新字段", "wrong_reason")
 
 class WrongDeleteQuerySchema(BaseSchema):
     """DELETE /solve/wrongs/{id}（SLV-05）：无入参（二次确认由前端做）。"""
