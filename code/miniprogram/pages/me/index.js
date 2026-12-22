@@ -41,8 +41,31 @@ Page({
   },
   async loadDevices() {
     this.setData({ devices: null, error: '' })
-    try { this.setData({ devices: (await account.devices()).items.map(item => ({ ...item, activeTime: localTime(item.last_active_at) })) }) }
+    try { this.setData({ devices: (await account.devices()).items.map(item => ({ ...item,
+      current: !!item.device_id && item.device_id === wx.getStorageSync('device_id'), activeTime: localTime(item.last_active_at) })) }) }
     catch (e) { this.setData({ error: e.message }) }
+  },
+  revoke(e) {
+    if (!this.data.devices) return
+    const device = this.data.devices.find(d => d.id === e.currentTarget.dataset.id)
+    if (!device || this.data.busy) return
+    const token = wx.getStorageSync('token')
+    wx.showModal({
+      title: device.current ? '下线当前设备？' : '下线这台设备？',
+      content: (device.platform || '未知平台') + ' · ' + device.activeTime + '，下线后需要重新登录。',
+      confirmText: '下线',
+      success: async result => {
+        if (!result.confirm || this.data.busy || token !== wx.getStorageSync('token')) return
+        this.setData({ busy: true, error: '' })
+        try {
+          await account.revoke(device.id)
+          if (token !== wx.getStorageSync('token')) return
+          if (device.current) this.exitSession()
+          else await this.loadDevices()
+        } catch (err) { this.setData({ error: err.message }) }
+        finally { this.setData({ busy: false }) }
+      }
+    })
   },
   close() { this.setData({ onboarding: false, panel: '', error: '' }) },
   input(e) { this.setData({ ['draft.' + e.currentTarget.dataset.key]: e.detail.value }) },
@@ -80,9 +103,12 @@ Page({
   logout() {
     wx.showModal({ title: '退出登录？', content: '下次使用需要重新登录。', confirmText: '退出', success: r => {
       if (!r.confirm) return
-      wx.removeStorageSync('token')
-      getApp().globalData.token = ''
-      wx.reLaunch({ url: '/pages/login/index' })
+      this.exitSession()
     } })
+  },
+  exitSession() {
+    wx.removeStorageSync('token')
+    getApp().globalData.token = ''
+    wx.reLaunch({ url: '/pages/login/index' })
   }
 })

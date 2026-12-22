@@ -2,7 +2,7 @@ const { serverNow } = require('../../services/request')
 const api = require('../../services/api')
 const { formatDuration, formatClock, localDate } = require('../../utils/format')
 const modes = [{ key: 'pomodoro', label: '番茄钟' }, { key: 'countdown', label: '倒计时' }, { key: 'focus', label: '自由专注' }]
-const subjects = ['未分类', '高数', '英语', '编程', '其他']
+const { subjects, subjectOf } = require('../../utils/subjects')
 
 function localMonth() {
   const now = new Date()
@@ -137,7 +137,7 @@ Page({
     }
     this.syncedAt = Date.now()
     const values = { session }
-    if (session) Object.assign(values, { mode: session.mode, subjectIndex: Math.max(0, subjects.indexOf(session.subject_tag)), subject: session.subject_tag || '未分类' })
+    if (session) Object.assign(values, { mode: session.mode, subjectIndex: subjects.indexOf(subjectOf(session.subject_tag)), subject: subjectOf(session.subject_tag) })
     this.setData(values)
     this.tick()
     if (session && session.status === 'ongoing' && this.visible) this.ticker = setInterval(() => this.tick(), 1000)
