@@ -1,7 +1,7 @@
-"""brain 服务层：实现全部 12 个端点（BRN-01~06）及供 palace PLS-03/04 调用的只读归属校验。"""
+"""brain 服务层：实现全部 16 个端点（BRN-01~06 / BRN-08）及供 palace PLS-03/04 调用的只读归属校验。"""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import timedelta, timezone
 import hashlib
 import io
 import logging
@@ -22,7 +22,7 @@ from app.common.streaming import ndjson_delta, ndjson_done
 from app.common.subjects import DEFAULT_SUBJECT_TAG, normalize_subject_filter, normalize_subject_tag
 from app.extensions import db
 from app.modules.account import service as account_service
-from app.modules.brain import rag, repository
+from app.modules.brain import rag, repository, sm2
 from app.modules.brain.models import utcnow_naive
 
 logger = logging.getLogger(__name__)
@@ -840,3 +840,108 @@ def stream_chat_events(user_id: int, payload: dict, client_tz=None):
 def chat(user_id, payload, client_tz=None):
     """BRN-04 便捷别名：返回 NDJSON 事件流生成器。"""
     return stream_chat_events(user_id, payload, client_tz=client_tz)
+
+
+def create_flashcard(user_id: int, payload: dict) -> dict:
+    """BRN-08：创建 SM-2 复习闪卡（关联 file/note 时强校验本人归属与未软删状态）。"""
+    account_service.ensure_active_user(user_id)
+    source_type = payload["source_type"]
+    source_id = payload.get("source_id")
+
+    if source_type == "file":
+        if repository.get_file_by_id(user_id, source_id) is None:
+            raise ApiError("NOT_FOUND", "关联文件不存在或不属于当前用户", 404)
+    elif source_type == "note":
+        if repository.get_note_by_id(user_id, source_id) is None:
+            raise ApiError("NOT_FOUND", "关联笔记不存在或不属于当前用户", 404)
+
+    card = repository.create_brain_flashcard(
+        user_id,
+        front=payload["front"],
+        back=payload["back"],
+        source_type=source_type,
+        source_id=source_id,
+        subject_tag=payload["subject_tag"],
+        now=utcnow_naive(),
+    )
+    db.session.commit()
+    return card.to_dict()
+
+
+def _to_utc_naive(dt):
+    if dt is None:
+        return utcnow_naive()
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def list_flashcards(user_id: int, params: dict, *, now_utc=None) -> dict:
+    """BRN-08：闪卡分页列表与今日待复习队列（含 due_count 汇总）。"""
+    account_service.ensure_active_user(user_id)
+    now = _to_utc_naive(now_utc)
+    items, total, due_count = repository.list_brain_flashcards(
+        user_id,
+        due_only=bool(params.get("due_only")),
+        subject_tag=normalize_subject_filter(params.get("subject_tag")),
+        now=now,
+        page=params["page"],
+        page_size=params["page_size"],
+    )
+    return {
+        "items": [card.to_dict() for card in items],
+        "total": total,
+        "due_count": due_count,
+        "page": params["page"],
+    }
+
+
+def review_flashcard(user_id: int, card_id: int, payload: dict, *, now_utc=None) -> dict:
+    """BRN-08：提交 SM-2 闪卡复习评分（FOR UPDATE 锁行更新防并发双击覆盖，提交前锁内序列化）。"""
+    account_service.ensure_active_user(user_id)
+    if card_id < 1 or card_id > MAX_INT64:
+        raise ApiError("NOT_FOUND", "闪卡不存在或不属于当前用户", 404)
+
+    now = _to_utc_naive(now_utc)
+    try:
+        card = repository.get_flashcard_by_id(user_id, card_id, for_update=True)
+        if card is None:
+            db.session.rollback()
+            raise ApiError("NOT_FOUND", "闪卡不存在或不属于当前用户", 404)
+
+        next_state = sm2.schedule_next_review(
+            payload["quality"],
+            repetitions=card.repetitions,
+            interval_days=card.interval_days,
+            ease_factor_x100=card.ease_factor,
+            now_utc=now,
+        )
+        card.repetitions = next_state.repetitions
+        card.interval_days = next_state.interval_days
+        card.ease_factor = next_state.ease_factor_x100
+        card.due_at = next_state.due_at
+        card.last_review_at = now
+        card.updated_at = now
+        db.session.flush()
+        result = card.to_dict()
+        db.session.commit()
+    except ApiError:
+        raise
+    except Exception:
+        db.session.rollback()
+        raise
+
+    return result
+
+
+def delete_flashcard(user_id: int, card_id: int) -> dict:
+    """BRN-08：原子软删本人闪卡（越权/不存在 404，成功固定返回 {}）。"""
+    account_service.ensure_active_user(user_id)
+    if card_id < 1 or card_id > MAX_INT64:
+        raise ApiError("NOT_FOUND", "闪卡不存在或不属于当前用户", 404)
+    deleted = repository.soft_delete_brain_flashcard(user_id, card_id, now=utcnow_naive())
+    if not deleted:
+        db.session.rollback()
+        raise ApiError("NOT_FOUND", "闪卡不存在或不属于当前用户", 404)
+    db.session.commit()
+    return {}

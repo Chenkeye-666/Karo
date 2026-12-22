@@ -248,7 +248,8 @@ class FlashcardCreateSchema(BaseSchema):
             elif isinstance(raw_source, str):
                 data["source_type"] = raw_source.strip().lower() or "manual"
             raw_subject = data.get("subject_tag")
-            data["subject_tag"] = normalize_subject_tag(raw_subject)
+            if raw_subject is None or isinstance(raw_subject, str):
+                data["subject_tag"] = normalize_subject_tag(raw_subject)
         return data
 
     @validates_schema
@@ -278,8 +279,11 @@ class FlashcardListSchema(BaseSchema):
         else:
             return data
         raw_due = data.get("due_only")
-        if raw_due is None or (isinstance(raw_due, str) and not raw_due.strip()):
+        if raw_due is None:
             data["due_only"] = False
+        elif isinstance(raw_due, str):
+            stripped_due = raw_due.strip()
+            data["due_only"] = stripped_due if stripped_due else False
         raw_subject = data.get("subject_tag")
         if isinstance(raw_subject, str):
             val = raw_subject.strip()

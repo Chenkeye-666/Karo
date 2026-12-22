@@ -30,10 +30,13 @@ class SM2Result:
 
 def _normalize_utc_naive(now_utc: datetime | None) -> datetime:
     if now_utc is None:
-        return datetime.now(timezone.utc).replace(tzinfo=None)
-    if now_utc.tzinfo is not None:
-        return now_utc.astimezone(timezone.utc).replace(tzinfo=None)
-    return now_utc
+        dt = datetime.now(timezone.utc).replace(tzinfo=None)
+    elif now_utc.tzinfo is not None:
+        dt = now_utc.astimezone(timezone.utc).replace(tzinfo=None)
+    else:
+        dt = now_utc
+    # 向下截断至毫秒精度，与 MySQL DATETIME(3) 保持双库一致
+    return dt.replace(microsecond=(dt.microsecond // 1000) * 1000)
 
 
 def schedule_next_review(

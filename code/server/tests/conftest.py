@@ -14,7 +14,7 @@ from sqlalchemy import text  # noqa: E402
 
 TZ_HEADER = {"X-Client-Timezone": "Asia/Shanghai"}
 
-# 71 端点契约（唯一清单，含 V0.3 骨架 13 个 todo）：module / method / rule / 功能编号 / 负责人 / Sprint / 规格书章节 / 是否公开 / 状态（todo=未实现，done=已实现）
+# 71 端点契约（唯一清单，59 done / 12 todo）：module / method / rule / 功能编号 / 负责人 / Sprint / 规格书章节 / 是否公开 / 状态（todo=未实现，done=已实现）
 ENDPOINTS = [
     ("account", "POST", "/api/v1/account/otp/send", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
     ("account", "POST", "/api/v1/account/login", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
@@ -44,8 +44,8 @@ ENDPOINTS = [
     ("twin", "GET", "/api/v1/twin/messages", "TWN-08", "B", "W3", "§3 TWN-08", False, "done"),
     ("twin", "POST", "/api/v1/twin/messages", "TWN-03", "B", "W3", "§3 TWN-03", False, "done"),
     ("twin", "POST", "/api/v1/twin/memory/search", "TWN-04", "B", "V0.3", "§3 TWN-04", False, "done"),
-    ("twin", "GET", "/api/v1/twin/memories", "TWN-04", "B", "后续", "§3 TWN-04", False, "todo"),
-    ("twin", "DELETE", "/api/v1/twin/memories/<int:memory_id>", "TWN-04", "B", "后续", "§3 TWN-04", False, "todo"),
+    ("twin", "GET", "/api/v1/twin/memories", "TWN-04", "B", "V0.3", "§3 TWN-04", False, "done"),
+    ("twin", "DELETE", "/api/v1/twin/memories/<int:memory_id>", "TWN-04", "B", "V0.3", "§3 TWN-04", False, "done"),
     ("twin", "GET", "/api/v1/twin/proactive", "TWN-06", "B", "V0.3", "§3 TWN-06", False, "done"),
     ("twin", "POST", "/api/v1/twin/intimacy", "TWN-07", "B", "W3", "§3 TWN-07", False, "done"),
     ("twin", "GET", "/api/v1/twin/mood", "TWN-05", "B", "W7", "§3 TWN-05", False, "done"),
@@ -61,10 +61,10 @@ ENDPOINTS = [
     ("brain", "POST", "/api/v1/brain/diaries", "BRN-03", "B", "W4", "§4 BRN-03", False, "done"),
     ("brain", "GET", "/api/v1/brain/diaries", "BRN-03", "B", "W4", "§4 BRN-03", False, "done"),
     ("brain", "POST", "/api/v1/brain/chat", "BRN-04", "B", "W6", "§4 BRN-04", False, "done"),
-    ("brain", "POST", "/api/v1/brain/flashcards", "BRN-08", "B", "后续", "§4 BRN-08", False, "todo"),
-    ("brain", "GET", "/api/v1/brain/flashcards", "BRN-08", "B", "后续", "§4 BRN-08", False, "todo"),
-    ("brain", "POST", "/api/v1/brain/flashcards/<int:card_id>/review", "BRN-08", "B", "后续", "§4 BRN-08", False, "todo"),
-    ("brain", "DELETE", "/api/v1/brain/flashcards/<int:card_id>", "BRN-08", "B", "后续", "§4 BRN-08", False, "todo"),
+    ("brain", "POST", "/api/v1/brain/flashcards", "BRN-08", "B", "V0.3", "§4 BRN-08", False, "done"),
+    ("brain", "GET", "/api/v1/brain/flashcards", "BRN-08", "B", "V0.3", "§4 BRN-08", False, "done"),
+    ("brain", "POST", "/api/v1/brain/flashcards/<int:card_id>/review", "BRN-08", "B", "V0.3", "§4 BRN-08", False, "done"),
+    ("brain", "DELETE", "/api/v1/brain/flashcards/<int:card_id>", "BRN-08", "B", "V0.3", "§4 BRN-08", False, "done"),
     ("solve", "POST", "/api/v1/solve/ocr", "SLV-01", "C", "W3", "§5 SLV-01", False, "done"),
     ("solve", "POST", "/api/v1/solve/sessions", "SLV-03", "C", "W3", "§5 SLV-03", False, "done"),
     ("solve", "GET", "/api/v1/solve/sessions/<int:session_id>", "SLV-03", "C", "W3", "§5 SLV-03", False, "done"),

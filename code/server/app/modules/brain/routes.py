@@ -1,10 +1,10 @@
-"""brain 路由层：V0.2 12 端点已落地，BRN-08 复习闪卡 4 端点为 V0.3 骨架 501 占位。"""
+"""brain 路由层：全部 16 个端点已落地（files / notes / diaries / chat / flashcards）。"""
 
 from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
 from app.common.errors import get_json_object
-from app.common.response import failure, success
+from app.common.response import success
 from app.common.streaming import stream_ndjson
 from app.modules.brain import service
 from app.modules.brain.schemas import (
@@ -13,17 +13,15 @@ from app.modules.brain.schemas import (
     DiaryListSchema,
     FileListSchema,
     FileUploadSchema,
+    FlashcardCreateSchema,
+    FlashcardListSchema,
+    FlashcardReviewSchema,
     NoteCreateSchema,
     NoteListSchema,
     NoteUpdateSchema,
 )
 
 bp = Blueprint("brain", __name__, url_prefix="/api/v1/brain")
-
-
-def _todo(path, func, owner, sprint, spec):
-    message = f"brain {path}：负责人 {owner} / Sprint {sprint} / 功能 {func} / 规格书 {spec}"
-    return failure("NOT_IMPLEMENTED", message, 501)
 
 
 @bp.post("/files")
@@ -110,22 +108,25 @@ def chat():
 @bp.post("/flashcards")
 @auth_required
 def create_flashcard():
-    return _todo("POST /flashcards", "BRN-08", "B", "后续", "§4 BRN-08")
+    payload = FlashcardCreateSchema().load(get_json_object())
+    return success(service.create_flashcard(g.user_id, payload), status=201)
 
 
 @bp.get("/flashcards")
 @auth_required
 def list_flashcards():
-    return _todo("GET /flashcards", "BRN-08", "B", "后续", "§4 BRN-08")
+    params = FlashcardListSchema().load(request.args)
+    return success(service.list_flashcards(g.user_id, params))
 
 
 @bp.post("/flashcards/<int:card_id>/review")
 @auth_required
 def review_flashcard(card_id):
-    return _todo("POST /flashcards/{id}/review", "BRN-08", "B", "后续", "§4 BRN-08")
+    payload = FlashcardReviewSchema().load(get_json_object())
+    return success(service.review_flashcard(g.user_id, card_id, payload))
 
 
 @bp.delete("/flashcards/<int:card_id>")
 @auth_required
 def delete_flashcard(card_id):
-    return _todo("DELETE /flashcards/{id}", "BRN-08", "B", "后续", "§4 BRN-08")
+    return success(service.delete_flashcard(g.user_id, card_id))
