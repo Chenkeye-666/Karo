@@ -15,7 +15,7 @@ def _db_url(tmp_path):
 
 
 def _create_old_schema(engine):
-    """构造未应用 001~020 迁移的初始旧库表结构。"""
+    """构造未应用 001~022 迁移的初始旧库表结构。"""
     with engine.begin() as conn:
         conn.exec_driver_sql(
             "CREATE TABLE user_account ("
@@ -108,6 +108,16 @@ def _create_old_schema(engine):
             "user_id INTEGER NOT NULL, "
             "session_id INTEGER NULL, "
             "question_text TEXT NOT NULL"
+            ")"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE palace_item ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "room_id INTEGER NOT NULL, "
+            "user_id INTEGER NOT NULL, "
+            "item_type VARCHAR(32) NOT NULL, "
+            "link_type VARCHAR(16) NOT NULL DEFAULT 'none', "
+            "link_id INTEGER NULL"
             ")"
         )
 
@@ -212,7 +222,7 @@ def test_mysql_and_sqlite_migration_pairs_and_schema_baseline_aligned():
     mysql_versions = [v for v, _ in _migration_files("mysql")]
     sqlite_versions = [v for v, _ in _migration_files("sqlite")]
     assert mysql_versions == sqlite_versions
-    assert len(mysql_versions) >= 20
+    assert len(mysql_versions) >= 22
 
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     for version in mysql_versions:
@@ -492,5 +502,67 @@ def test_migrate_019_020_twin_memory_and_notification_log(tmp_path):
                         "VALUES (1, 'weakness', '重复内容', 'hash_abc')"
                     )
                 )
+    finally:
+        engine.dispose()
+
+
+def test_migrate_021_022_palace_link_idx_and_solve_model_width_rebuild(tmp_path):
+    """021 建 palace_item 索引；022 钩子重建 solve_session 到 VARCHAR(64) 并保留 user_id 外键与存量数据；幂等。"""
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        # 丢弃极简 solve_session，重建 022 前真实旧表（完整 14 列 + model 32 宽 + user_id 外键）
+        conn.exec_driver_sql("DROP TABLE solve_session")
+        conn.exec_driver_sql(
+            "CREATE TABLE solve_session ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL, "
+            "subject_tag VARCHAR(32) NOT NULL DEFAULT '未分类', "
+            "source VARCHAR(16) NOT NULL DEFAULT 'manual', "
+            "question_text TEXT NOT NULL, "
+            "image_url VARCHAR(255) NOT NULL DEFAULT '', "
+            "solution_steps TEXT NULL, "
+            "final_answer TEXT NULL, "
+            "knowledge_tags TEXT NULL, "
+            "model VARCHAR(32) NOT NULL DEFAULT '', "
+            "status VARCHAR(16) NOT NULL DEFAULT 'solving', "
+            "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "CONSTRAINT fk_solve_user FOREIGN KEY (user_id) REFERENCES user_account (id)"
+            ")"
+        )
+        conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138444', '老同学')"))
+        conn.execute(
+            text(
+                "INSERT INTO solve_session (user_id, subject_tag, question_text, model, created_at) VALUES "
+                "(1, '数学', 'q1', 'gpt-4o-mini', '2026-12-01 00:00:00'), "
+                "(1, '数学', 'q2', 'mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm', '2026-12-01 00:00:01')"
+            )
+        )
+        conn.execute(
+            text("INSERT INTO palace_item (room_id, user_id, item_type, link_type, link_id) VALUES (1, 1, 'frame', 'note', 1)")
+        )
+    engine.dispose()
+
+    expected_count = len(_migration_files("sqlite"))
+    applied, skipped = run_migrations(db_url)
+    assert applied == expected_count and skipped == 0
+    assert run_migrations(db_url)[0] == 0  # 幂等
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            model_type = next(
+                r[2] for r in conn.execute(text("PRAGMA table_info(solve_session)")).fetchall() if r[1] == "model"
+            )
+            assert "64" in str(model_type).upper(), model_type
+            fk_rows = conn.execute(text("PRAGMA foreign_key_list(solve_session)")).fetchall()
+            assert any(r[2] == "user_account" and r[3] == "user_id" and r[4] == "id" for r in fk_rows), fk_rows
+            rows = conn.execute(text("SELECT id, user_id, question_text, model FROM solve_session ORDER BY id")).fetchall()
+            assert rows == [(1, 1, "q1", "gpt-4o-mini"), (2, 1, "q2", "m" * 32)], rows
+            conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+            assert conn.execute(text("PRAGMA foreign_key_check")).fetchall() == []
+            assert "idx_solve_user_time" in {r[1] for r in conn.execute(text("PRAGMA index_list(solve_session)")).fetchall()}
+            assert "idx_item_user_link" in {r[1] for r in conn.execute(text("PRAGMA index_list(palace_item)")).fetchall()}
     finally:
         engine.dispose()

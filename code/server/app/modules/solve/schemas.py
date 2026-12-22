@@ -6,6 +6,7 @@ from marshmallow import EXCLUDE, Schema, ValidationError, fields, pre_load, vali
 
 # 与 service.MAX_INT64 同值：避免 schemas 反向 import service 造成循环依赖
 MAX_INT64 = (1 << 63) - 1
+MAX_PAGE = 10_000
 
 
 class BaseSchema(Schema):
@@ -36,7 +37,25 @@ class SolveDetailQuerySchema(BaseSchema):
 class SessionListSchema(BaseSchema):
     """GET /solve/sessions（SLV-06）：科目 + 分页。"""
     subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
-    page = fields.Integer(load_default=1, validate=validate.Range(min=1))
+    page = fields.Integer(load_default=1, validate=validate.Range(min=1, max=MAX_PAGE))
+    page_size = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
+
+    @pre_load
+    def clean_empty_filters(self, data, **kwargs):
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        elif isinstance(data, dict):
+            data = dict(data)
+        else:
+            return data
+        for key in ("subject_tag",):
+            val = data.get(key)
+            if isinstance(val, str):
+                val = val.strip()
+                data[key] = val if val else None
+            elif val is None:
+                data[key] = None
+        return data
 
 class WrongCreateSchema(BaseSchema):
     """POST /solve/wrongs（SLV-04）：session_id 必填，错因可选。"""
@@ -44,9 +63,11 @@ class WrongCreateSchema(BaseSchema):
     wrong_reason = fields.String(validate=validate.Length(max=500))
 
 class WrongListSchema(BaseSchema):
-    """GET /solve/wrongs（SLV-05）：科目/复习状态筛选（空串不筛）。"""
+    """GET /solve/wrongs（SLV-05）：科目/复习状态筛选（空串不筛）+ 分页。"""
     subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
     review_status = fields.String(load_default=None, allow_none=True, validate=validate.OneOf(["new", "reviewed", "mastered"]))
+    page = fields.Integer(load_default=1, validate=validate.Range(min=1, max=MAX_PAGE))
+    page_size = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
 
     @pre_load
     def clean_empty_filters(self, data, **kwargs):

@@ -58,7 +58,7 @@ ENDPOINTS = [
     ("solve", "POST", "/api/v1/solve/ocr", "SLV-01", "C", "W3", "§5 SLV-01", False, "done"),
     ("solve", "POST", "/api/v1/solve/sessions", "SLV-03", "C", "W3", "§5 SLV-03", False, "done"),
     ("solve", "GET", "/api/v1/solve/sessions/<int:session_id>", "SLV-03", "C", "W3", "§5 SLV-03", False, "done"),
-    ("solve", "GET", "/api/v1/solve/sessions", "SLV-06", "C", "后续", "后续版本", False, "todo"),
+    ("solve", "GET", "/api/v1/solve/sessions", "SLV-06", "C", "W5", "§5 SLV-06", False, "done"),
     ("solve", "POST", "/api/v1/solve/wrongs", "SLV-04", "C", "W3", "§5 SLV-04", False, "done"),
     ("solve", "GET", "/api/v1/solve/wrongs", "SLV-05", "C", "W3", "§5 SLV-05", False, "done"),
     ("solve", "PATCH", "/api/v1/solve/wrongs/<int:wrong_id>", "SLV-05", "C", "W3", "§5 SLV-05", False, "done"),

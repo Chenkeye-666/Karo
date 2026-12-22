@@ -11,8 +11,10 @@ from app.extensions import db
 from app.modules.account import service as account_service
 from app.modules.brain import service as brain_service
 from app.modules.palace import repository
-from app.modules.palace.models import DEFAULT_ITEMS, MAX_ITEMS, _utcnow
+from app.modules.palace.models import DEFAULT_ITEMS, MAX_INT64, MAX_ITEMS, _utcnow
 from app.modules.solve import service as solve_service
+
+_ALLOWED_UNLINK_LINK_TYPES = ("file", "note", "wrong")
 
 
 def _ensure_room(user_id):
@@ -178,6 +180,14 @@ def link_item(user_id, item_id, payload):
 
     link_type = payload["link_type"]
     link_id = payload["link_id"]
+
+    if link_type == "none":
+        # 显式解绑：跳过资源归属校验与文件解析检查，直接置未关联状态
+        item.link_type = "none"
+        item.link_id = None
+        db.session.commit()
+        return item.to_dict()
+
     resource = _get_resource(user_id, link_type, link_id)
     if resource is None:
         raise ApiError("NOT_FOUND", "关联内容不存在或无权访问", 404)
@@ -191,6 +201,19 @@ def link_item(user_id, item_id, payload):
 
     db.session.commit()
     return item.to_dict()
+
+
+def unlink_by_resource(user_id, link_type, link_id):
+    """跨模块解绑钩子：把该用户名下关联到 (link_type, link_id) 的物品解绑，返回解绑条数。
+
+    只做批量 UPDATE，不 commit / 不 rollback——提交权归调用方（brain/solve 的 delete 在
+    「删源 + 解绑」同一事务里 commit）。越权/不存在按 0 条处理，不抛异常。
+    """
+    if link_type not in _ALLOWED_UNLINK_LINK_TYPES:
+        return 0
+    if isinstance(link_id, bool) or not isinstance(link_id, int) or link_id <= 0 or link_id > MAX_INT64:
+        return 0
+    return repository.unlink_items_by_resource(user_id, link_type, link_id)
 
 
 def review_item(user_id, item_id):
