@@ -1,10 +1,10 @@
-"""twin 路由层：全部 8 个端点已落地（config / profile / messages / memory / proactive / intimacy / mood）。"""
+"""twin 路由层：V0.2/V0.3 方案一 8 端点已落地，TWN-04 记忆管理 2 端点为 V0.3 骨架 501 占位。"""
 
 from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
 from app.common.errors import get_json_object
-from app.common.response import success
+from app.common.response import failure, success
 from app.common.streaming import stream_ndjson
 from app.modules.twin import service
 from app.modules.twin.schemas import (
@@ -16,6 +16,11 @@ from app.modules.twin.schemas import (
 )
 
 bp = Blueprint("twin", __name__, url_prefix="/api/v1/twin")
+
+
+def _todo(path, func, owner, sprint, spec):
+    message = f"twin {path}：负责人 {owner} / Sprint {sprint} / 功能 {func} / 规格书 {spec}"
+    return failure("NOT_IMPLEMENTED", message, 501)
 
 
 @bp.post("/config")
@@ -70,3 +75,15 @@ def add_intimacy():
 @auth_required
 def get_mood():
     return success(service.get_mood(g.user_id, client_tz=g.client_tz))
+
+
+@bp.get("/memories")
+@auth_required
+def list_memories():
+    return _todo("GET /memories", "TWN-04", "B", "后续", "§3 TWN-04")
+
+
+@bp.delete("/memories/<int:memory_id>")
+@auth_required
+def delete_memory(memory_id):
+    return _todo("DELETE /memories/{id}", "TWN-04", "B", "后续", "§3 TWN-04")

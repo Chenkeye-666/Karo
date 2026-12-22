@@ -2,8 +2,11 @@
 
 from marshmallow import EXCLUDE, Schema, ValidationError, fields, pre_load, validate, validates_schema
 
+from app.common.subjects import normalize_subject_tag
+
 MAX_PAGE = 10_000
 MAX_INT32 = 2_147_483_647
+MAX_INT64 = (1 << 63) - 1
 
 
 class BaseSchema(Schema):
@@ -221,3 +224,70 @@ class ChatSchema(BaseSchema):
                 cleaned = raw_scope.strip().lower()
                 data["scope"] = cleaned or "all"
         return data
+
+
+class FlashcardCreateSchema(BaseSchema):
+    """POST /brain/flashcards（BRN-08，V0.3 骨架）：创建 SM-2 复习闪卡。"""
+
+    front = fields.String(required=True, validate=validate.Length(min=1, max=500))
+    back = fields.String(required=True, validate=validate.Length(min=1, max=5000))
+    source_type = fields.String(load_default="manual", validate=validate.OneOf(["manual", "file", "note"]))
+    source_id = fields.Integer(load_default=None, allow_none=True, strict=True, validate=validate.Range(min=1, max=MAX_INT64))
+    subject_tag = fields.String(load_default="", allow_none=True, validate=validate.Length(max=32))
+
+    @pre_load
+    def normalize(self, data, **kwargs):
+        if isinstance(data, dict):
+            data = dict(data)
+            for key in ("front", "back"):
+                if isinstance(data.get(key), str):
+                    data[key] = data[key].strip()
+            raw_source = data.get("source_type")
+            if raw_source is None:
+                data["source_type"] = "manual"
+            elif isinstance(raw_source, str):
+                data["source_type"] = raw_source.strip().lower() or "manual"
+            raw_subject = data.get("subject_tag")
+            data["subject_tag"] = normalize_subject_tag(raw_subject)
+        return data
+
+    @validates_schema
+    def validate_source_pair(self, data, **kwargs):
+        source_type = data.get("source_type", "manual")
+        source_id = data.get("source_id")
+        if source_type == "manual" and source_id is not None:
+            raise ValidationError({"source_id": ["手动创建闪卡（source_type=manual）不可指定 source_id"]})
+        if source_type in ("file", "note") and source_id is None:
+            raise ValidationError({"source_id": ["关联文件或笔记创建闪卡必须提供 source_id"]})
+
+
+class FlashcardListSchema(BaseSchema):
+    """GET /brain/flashcards（BRN-08，V0.3 骨架）：闪卡分页与待复习筛选。"""
+
+    due_only = fields.Boolean(load_default=False)
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
+    page = fields.Integer(load_default=1, validate=validate.Range(min=1, max=MAX_PAGE))
+    page_size = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
+
+    @pre_load
+    def clean_filters(self, data, **kwargs):
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        elif isinstance(data, dict):
+            data = dict(data)
+        else:
+            return data
+        raw_due = data.get("due_only")
+        if raw_due is None or (isinstance(raw_due, str) and not raw_due.strip()):
+            data["due_only"] = False
+        raw_subject = data.get("subject_tag")
+        if isinstance(raw_subject, str):
+            val = raw_subject.strip()
+            data["subject_tag"] = val or None
+        return data
+
+
+class FlashcardReviewSchema(BaseSchema):
+    """POST /brain/flashcards/{id}/review（BRN-08，V0.3 骨架）：SM-2 复习评分（0..5 严格整数）。"""
+
+    quality = fields.Integer(required=True, strict=True, validate=validate.Range(min=0, max=5))

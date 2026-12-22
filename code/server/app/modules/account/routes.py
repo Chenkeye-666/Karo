@@ -1,10 +1,10 @@
-"""account 路由：ACC-01/02/03/04/05/06/07 共 10 个接口已全部实现。"""
+"""account 路由：ACC-01~07 共 10 端点已实现，ACC-08 数据导出/注销 4 端点为 V0.3 骨架 501 占位。"""
 
 from flask import Blueprint, g
 
 from app.common.auth import auth_required
 from app.common.errors import get_json_object
-from app.common.response import success
+from app.common.response import failure, success
 from app.modules.account import service
 from app.modules.account.schemas import (
     LoginSchema,
@@ -16,6 +16,11 @@ from app.modules.account.schemas import (
 )
 
 bp = Blueprint("account", __name__, url_prefix="/api/v1/account")
+
+
+def _todo(path, func, owner, sprint, spec):
+    message = f"account {path}：负责人 {owner} / Sprint {sprint} / 功能 {func} / 规格书 {spec}"
+    return failure("NOT_IMPLEMENTED", message, 501)
 
 
 @bp.post("/otp/send")
@@ -79,3 +84,27 @@ def list_devices():
 @auth_required
 def revoke_device(device_id):
     return success(service.revoke_device(g.user_id, device_id))
+
+
+@bp.post("/data-export")
+@auth_required
+def create_data_export():
+    return _todo("POST /data-export", "ACC-08", "B", "后续", "§1 ACC-08")
+
+
+@bp.get("/data-requests")
+@auth_required
+def list_data_requests():
+    return _todo("GET /data-requests", "ACC-08", "B", "后续", "§1 ACC-08")
+
+
+@bp.post("/delete-request")
+@auth_required
+def create_delete_request():
+    return _todo("POST /delete-request", "ACC-08", "B", "后续", "§1 ACC-08")
+
+
+@bp.post("/delete-request/cancel")
+@auth_required
+def cancel_delete_request():
+    return _todo("POST /delete-request/cancel", "ACC-08", "B", "后续", "§1 ACC-08")

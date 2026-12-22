@@ -322,6 +322,81 @@ CREATE TABLE IF NOT EXISTS ai_daily_quota (
   KEY idx_quota_date (quota_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='单用户每日 AI 调用额度计数';
 
+-- =====================================================================
+-- V0.3 骨架新增表（021–029 预留给后端 C 的 V0.2 迁移，V0.3 从 030 起编号）
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS brain_flashcard (
+  id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id        BIGINT UNSIGNED NOT NULL,
+  source_type    VARCHAR(16) NOT NULL DEFAULT 'manual' COMMENT 'manual/file/note',
+  source_id      BIGINT UNSIGNED NULL,
+  subject_tag    VARCHAR(32) NOT NULL DEFAULT '未分类',
+  front          VARCHAR(500) NOT NULL,
+  back           TEXT NOT NULL,
+  ease_factor    INT NOT NULL DEFAULT 250 COMMENT 'SM-2 难度因子×100（250=2.50，下限130，上限300）',
+  interval_days  INT NOT NULL DEFAULT 0,
+  repetitions    INT NOT NULL DEFAULT 0,
+  due_at         DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  last_review_at DATETIME(3) NULL,
+  deleted_at     DATETIME(3) NULL,
+  created_at     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  KEY idx_flashcard_user_due (user_id, due_at),
+  KEY idx_flashcard_user_source (user_id, source_type, source_id),
+  CONSTRAINT fk_flashcard_user FOREIGN KEY (user_id) REFERENCES user_account (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='智脑 SM-2 间隔复习闪卡';
+
+CREATE TABLE IF NOT EXISTS data_subject_request (
+  id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id        BIGINT UNSIGNED NOT NULL,
+  request_type   VARCHAR(16) NOT NULL COMMENT 'export/delete',
+  status         VARCHAR(16) NOT NULL DEFAULT 'pending' COMMENT 'pending/cooling_off/ready/completed/cancelled',
+  reason         VARCHAR(200) NOT NULL DEFAULT '',
+  scheduled_at   DATETIME(3) NULL COMMENT '注销 7 天冷静期到期 UTC 时间',
+  completed_at   DATETIME(3) NULL,
+  cancelled_at   DATETIME(3) NULL,
+  result_summary JSON NULL COMMENT '仅存脱敏汇总元信息，绝不存原始内容或凭证',
+  created_at     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  KEY idx_dsr_user_type_status (user_id, request_type, status),
+  CONSTRAINT fk_dsr_user FOREIGN KEY (user_id) REFERENCES user_account (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='账号数据导出与冷静期注销申请';
+
+CREATE TABLE IF NOT EXISTS los_event (
+  id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id        BIGINT UNSIGNED NOT NULL,
+  event_name     VARCHAR(64) NOT NULL,
+  event_id       VARCHAR(64) NOT NULL,
+  source_module  VARCHAR(16) NOT NULL COMMENT 'account/timer/twin/brain/solve/palace',
+  schema_version VARCHAR(16) NOT NULL DEFAULT 'v1',
+  payload        JSON NULL,
+  occurred_at    DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  created_at     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_los_event_dedup (user_id, event_name, event_id),
+  KEY idx_los_event_user_time (user_id, occurred_at),
+  CONSTRAINT fk_los_event_user FOREIGN KEY (user_id) REFERENCES user_account (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='LOS 轻量同库学习事件日志（幂等汇聚）';
+
+CREATE TABLE IF NOT EXISTS los_profile (
+  id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id          BIGINT UNSIGNED NOT NULL,
+  focus_summary    JSON NULL,
+  weakness_summary JSON NULL,
+  emotion_summary  JSON NULL,
+  review_summary   JSON NULL,
+  last_event_id    BIGINT UNSIGNED NULL,
+  rebuilt_at       DATETIME(3) NULL,
+  created_at       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_los_profile_user (user_id),
+  CONSTRAINT fk_los_profile_user FOREIGN KEY (user_id) REFERENCES user_account (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='LOS 统一学情画像投影（只读聚合，可事件重放重建）';
+
 -- 迁移版本表与基线预置：新库建表即登记已内置的全部迁移版本，后续新增迁移可直接幂等运行 scripts/migrate.py
 CREATE TABLE IF NOT EXISTS schema_migration (
   version    VARCHAR(64) NOT NULL,
@@ -349,4 +424,8 @@ INSERT IGNORE INTO schema_migration (version, applied_at) VALUES
   ('017_brain_note_user_updated_idx', CURRENT_TIMESTAMP(3)),
   ('018_twin_daily_login_date', CURRENT_TIMESTAMP(3)),
   ('019_twin_memory', CURRENT_TIMESTAMP(3)),
-  ('020_notification_log', CURRENT_TIMESTAMP(3));
+  ('020_notification_log', CURRENT_TIMESTAMP(3)),
+  ('030_brain_flashcard', CURRENT_TIMESTAMP(3)),
+  ('031_data_subject_request', CURRENT_TIMESTAMP(3)),
+  ('032_los_event', CURRENT_TIMESTAMP(3)),
+  ('033_los_profile', CURRENT_TIMESTAMP(3));

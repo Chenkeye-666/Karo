@@ -8,7 +8,7 @@
 2. **基线同步**：新增迁移并在 `schema.sql` 同步更新后，需在 `schema.sql` 末尾的 `INSERT IGNORE INTO schema_migration` 中登记该版本号；对由旧版 `schema.sql` 建出但尚无 `schema_migration` 记录的库，先执行 `--stamp <已含版本>` 再运行迁移。
 3. **双库并发与 SQLite 列修改约定**：MySQL 迁移执行时自动通过 `GET_LOCK` 互斥防多进程并发冲突；SQLite 不支持 `ALTER TABLE ... MODIFY COLUMN`（如改可空约束），应在 `scripts/migrate.py` 编写幂等前置钩子执行安全表重建并校验 `PRAGMA foreign_key_check == []`（参考 `012_user_phone_nullable`）。
 
-## 已落地迁移清单（001–020）
+## 已落地迁移清单（001–020，021–029 预留 V0.2 后端 C，030–033 V0.3 骨架）
 
 - `001`–`009`（V0.1）：`planned_sec`、`twin_msg_user_id_idx`、`solve_needs_review`、`solve_updated_at`、`wrong_subject_tag`、`wrong_question_hash`、`wrong_subject_idx`、`wrong_hash_uk`（含前置非空回填与去重钩子）、`timer_status_end_idx`。
 - `010_unify_subject_tag`（V0.2）：全站 4 表统一 9 科字典（`'高数' → '数学'`、空值/未知降级 `'未分类'`，含前置 `TRIM` 钩子）。
@@ -22,6 +22,11 @@
 - `018_twin_daily_login_date`（V0.2）：`twin_profile` 新增 `last_daily_login_date` 支撑学伴每日登录亲密度幂等。
 - `019_twin_memory`（V0.3）：新建学伴长期记忆表 `twin_memory`（`UNIQUE(user_id, content_hash)`）。
 - `020_notification_log`（V0.3）：新建学伴主动消息与频控日志表 `notification_log`。
+- `021`–`029`（预留）：为后端 C 的 V0.2 增量迁移（`solve`/`palace`）预留号段，避免 `v0.3-dev` 合并回 `v0.2.0` 时迁移号冲突。
+- `030_brain_flashcard`（V0.3 骨架）：新建智脑 SM-2 间隔复习闪卡表 `brain_flashcard`。
+- `031_data_subject_request`（V0.3 骨架）：新建个人数据导出与 7 天冷静期注销申请表 `data_subject_request`。
+- `032_los_event`（V0.3 骨架）：新建 LOS 轻量同库学习事件日志表 `los_event`（`UNIQUE(user_id, event_name, event_id)`）。
+- `033_los_profile`（V0.3 骨架）：新建 LOS 统一学情画像投影表 `los_profile`（`UNIQUE(user_id)`）。
 
 ## 用法
 

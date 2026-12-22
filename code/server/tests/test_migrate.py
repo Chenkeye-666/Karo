@@ -212,7 +212,7 @@ def test_mysql_and_sqlite_migration_pairs_and_schema_baseline_aligned():
     mysql_versions = [v for v, _ in _migration_files("mysql")]
     sqlite_versions = [v for v, _ in _migration_files("sqlite")]
     assert mysql_versions == sqlite_versions
-    assert len(mysql_versions) >= 20
+    assert len(mysql_versions) >= 24
 
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     for version in mysql_versions:
@@ -492,5 +492,73 @@ def test_migrate_019_020_twin_memory_and_notification_log(tmp_path):
                         "VALUES (1, 'weakness', '重复内容', 'hash_abc')"
                     )
                 )
+    finally:
+        engine.dispose()
+
+
+def test_migrate_030_033_v03_skeleton_tables(tmp_path):
+    """030~033 建 brain_flashcard / data_subject_request / los_event / los_profile（预留 021~029 给后端 C）。"""
+    from sqlalchemy.exc import IntegrityError
+
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138444', 'V03骨架用户')"))
+    engine.dispose()
+
+    run_migrations(db_url)
+    assert run_migrations(db_url)[0] == 0
+
+    assert {"id", "user_id", "source_type", "subject_tag", "front", "back", "ease_factor", "interval_days", "due_at"}.issubset(
+        _columns(db_url, "brain_flashcard")
+    )
+    assert {"id", "user_id", "request_type", "status", "scheduled_at", "result_summary"}.issubset(
+        _columns(db_url, "data_subject_request")
+    )
+    assert {"id", "user_id", "event_name", "event_id", "source_module", "schema_version", "payload"}.issubset(
+        _columns(db_url, "los_event")
+    )
+    assert {"id", "user_id", "focus_summary", "weakness_summary", "emotion_summary", "review_summary"}.issubset(
+        _columns(db_url, "los_profile")
+    )
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+            conn.execute(
+                text(
+                    "INSERT INTO brain_flashcard (user_id, subject_tag, front, back) "
+                    "VALUES (1, '数学', '罗尔定理条件？', '闭区间连续、开区间可导、端点值相等')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO data_subject_request (user_id, request_type, status) "
+                    "VALUES (1, 'export', 'pending')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO los_event (user_id, event_name, event_id, source_module) "
+                    "VALUES (1, 'timer.completed', 'evt-1', 'timer')"
+                )
+            )
+            conn.execute(text("INSERT INTO los_profile (user_id, last_event_id) VALUES (1, 1)"))
+            assert conn.execute(text("PRAGMA foreign_key_check")).fetchall() == []
+
+        with pytest.raises(IntegrityError):
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO los_event (user_id, event_name, event_id, source_module) "
+                        "VALUES (1, 'timer.completed', 'evt-1', 'timer')"
+                    )
+                )
+
+        with pytest.raises(IntegrityError):
+            with engine.begin() as conn:
+                conn.execute(text("INSERT INTO los_profile (user_id) VALUES (1)"))
     finally:
         engine.dispose()

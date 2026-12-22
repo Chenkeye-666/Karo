@@ -1,4 +1,4 @@
-"""已落地表（account 4 表 + timer 2 表 + twin 4 表 + brain 4 表 + solve 2 表 + palace 3 表 + 公共 ai_daily_quota，共 20 表）的模型 DDL 与 schema.sql 一致性测试。
+"""已落地表（account 5 表 + timer 2 表 + twin 4 表 + brain 5 表 + solve 2 表 + palace 3 表 + los 2 表 + 公共 ai_daily_quota，共 24 表）的模型 DDL 与 schema.sql 一致性测试。
 
 比对：列名集合、类型族（沿用 _norm）、可空性、索引（名称 + 列顺序）、唯一约束（名称 + 列顺序）。
 不比对：列默认值（server_default 与 Python default 并存，语义不同）、ENUM(...) 与 VARCHAR(16) 字面差异
@@ -14,8 +14,9 @@ from sqlalchemy.dialects import mysql
 from sqlalchemy.schema import CreateTable
 
 from app.common.models import AiDailyQuota
-from app.modules.account.models import UserAccount, UserDevice, UserOAuth, UserProfile
-from app.modules.brain.models import BrainChunk, BrainDiary, BrainFile, BrainNote
+from app.modules.account.models import DataSubjectRequest, UserAccount, UserDevice, UserOAuth, UserProfile
+from app.modules.brain.models import BrainChunk, BrainDiary, BrainFile, BrainFlashcard, BrainNote
+from app.modules.los.models import LosEvent, LosProfile
 from app.modules.palace.models import PalaceItem, PalaceRoom, PalaceSkin
 from app.modules.solve.models import SolveSession, WrongQuestion
 from app.modules.timer.models import TimerSession, TimerCheckin
@@ -26,6 +27,7 @@ TESTED_MODELS = {
     "user_profile": UserProfile,
     "user_device": UserDevice,
     "user_oauth": UserOAuth,
+    "data_subject_request": DataSubjectRequest,
     "twin_profile": TwinProfile,
     "twin_message": TwinMessage,
     "twin_memory": TwinMemory,
@@ -34,6 +36,7 @@ TESTED_MODELS = {
     "brain_note": BrainNote,
     "brain_diary": BrainDiary,
     "brain_chunk": BrainChunk,
+    "brain_flashcard": BrainFlashcard,
     "timer_session": TimerSession,
     "timer_checkin": TimerCheckin,
     "solve_session": SolveSession,
@@ -41,6 +44,8 @@ TESTED_MODELS = {
     "palace_room": PalaceRoom,
     "palace_item": PalaceItem,
     "palace_skin": PalaceSkin,
+    "los_event": LosEvent,
+    "los_profile": LosProfile,
     "ai_daily_quota": AiDailyQuota,
 }
 
@@ -282,6 +287,22 @@ def test_ai_daily_quota_consistency():
     _assert_consistent("ai_daily_quota", AiDailyQuota)
 
 
+def test_brain_flashcard_consistency():
+    _assert_consistent("brain_flashcard", BrainFlashcard)
+
+
+def test_data_subject_request_consistency():
+    _assert_consistent("data_subject_request", DataSubjectRequest)
+
+
+def test_los_event_consistency():
+    _assert_consistent("los_event", LosEvent)
+
+
+def test_los_profile_consistency():
+    _assert_consistent("los_profile", LosProfile)
+
+
 def test_timer_session_indexes_match():
     m_plain, _ = _model_indexes(TimerSession)
     s_plain, _ = _schema_indexes("timer_session")
@@ -317,11 +338,11 @@ def test_cutoff_by_max_duration_present_both_sides():
 
 
 def test_all_schema_tables_accounted_for():
-    """schema.sql 中全部 20 张业务/公共持久化表必须全部登记在 TESTED_MODELS 或 SKIPPED_TABLES，不得静默遗漏。"""
+    """schema.sql 中全部 24 张业务/公共持久化表必须全部登记在 TESTED_MODELS 或 SKIPPED_TABLES，不得静默遗漏。"""
     text = SCHEMA_PATH.read_text(encoding="utf-8")
     all_tables = set(re.findall(r"CREATE TABLE IF NOT EXISTS\s+`?(\w+)`?", text, re.IGNORECASE))
     business_tables = all_tables - INFRA_TABLES
-    assert len(business_tables) == 20
+    assert len(business_tables) == 24
     assert set(TESTED_MODELS) | set(SKIPPED_TABLES) == business_tables
     assert not (set(TESTED_MODELS) & set(SKIPPED_TABLES))
 
@@ -361,8 +382,8 @@ def test_solve_schema_ready_for_w3_delivery():
 
 
 def test_subject_tag_columns_unified_across_modules():
-    """V0.2 护栏：timer / brain / solve 4 张含科目表在模型侧与 schema.sql 侧均为 VARCHAR(32) NOT NULL。"""
-    for table_name in ("timer_session", "brain_file", "solve_session", "wrong_question"):
+    """V0.2/V0.3 护栏：timer / brain / solve 5 张含科目表在模型侧与 schema.sql 侧均为 VARCHAR(32) NOT NULL。"""
+    for table_name in ("timer_session", "brain_file", "brain_flashcard", "solve_session", "wrong_question"):
         model = TESTED_MODELS[table_name]
         model_cols = _model_columns(model)
         schema_cols = _schema_columns(table_name)
