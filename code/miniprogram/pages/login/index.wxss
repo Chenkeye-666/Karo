@@ -16,4 +16,7 @@ checkbox {transform:scale(.76)}
 .send { margin: 0 0 0 16rpx; }
 .dev { margin-top: 16rpx; color: #6655cf; }
 .submit { margin-top: 40rpx; }
+.intro { text-align: center; font-size: 36rpx; font-weight: 600; }
+.subtitle { text-align: center; margin: 8rpx 0 32rpx; }
+button.switch-mode { margin-top: 12rpx; background: transparent; color: #594eb2; font-size: 27rpx; line-height: 80rpx; }
 .agree { display: flex; align-items: center; font-size: 23rpx; }
