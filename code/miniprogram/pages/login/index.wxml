@@ -7,23 +7,30 @@
   </view>
 
   <view class="card">
-    <view class="field">
-      <text class="label">手机号</text>
-      <input class="input" type="number" maxlength="11" placeholder="请输入手机号" value="{{phone}}" bindinput="onPhoneInput" />
-    </view>
-    <view class="field">
-      <text class="label">验证码</text>
-      <input class="input" type="number" maxlength="6" placeholder="6 位验证码" value="{{code}}" bindinput="onCodeInput" />
-      <button class="btn-ghost send" size="mini" disabled="{{sending || countdown > 0}}" bindtap="sendCode">
-        {{countdown > 0 ? countdown + 's 后重发' : '获取验证码'}}
-      </button>
-    </view>
-    <view class="dev muted" wx:if="{{devCode}}">开发环境验证码：{{devCode}}</view>
-    <button class="btn-primary submit" disabled="{{loading}}" loading="{{loading}}" bindtap="login">登录 / 注册</button>
+    <block wx:if="{{phoneMode}}">
+      <view class="field">
+        <text class="label">手机号</text>
+        <input class="input" type="number" maxlength="11" placeholder="请输入手机号" value="{{phone}}" bindinput="onPhoneInput" />
+      </view>
+      <view class="field">
+        <text class="label">验证码</text>
+        <input class="input" type="number" maxlength="6" placeholder="6 位验证码" value="{{code}}" bindinput="onCodeInput" />
+        <button class="btn-ghost send" size="mini" disabled="{{loading || sending || countdown > 0}}" bindtap="sendCode">
+          {{countdown > 0 ? countdown + 's 后重发' : '获取验证码'}}
+        </button>
+      </view>
+      <view class="dev muted" wx:if="{{devCode}}">开发环境验证码：{{devCode}}</view>
+      <button class="btn-primary submit" disabled="{{loading || sending}}" loading="{{loading}}" bindtap="login">登录 / 注册</button>
+    </block>
+    <block wx:else>
+      <view class="intro">欢迎来到 Karo</view>
+      <view class="subtitle muted">首次登录将创建学习账号，无需手机号</view>
+      <button class="btn-primary" disabled="{{loading}}" loading="{{loading}}" bindtap="wechatLogin">微信一键登录</button>
+    </block>
+    <button class="switch-mode" disabled="{{loading || sending}}" bindtap="toggleLogin">{{phoneMode ? '使用微信登录' : '使用手机号登录'}}</button>
     <checkbox-group class="agree-row" bindchange="onAgreeChange">
       <label class="agree muted">
-        <checkbox value="1" checked="{{agreed}}" color="#aaa4f4" />已阅读并同意</label><text class="link" catchtap="terms">《用户协议》</text>与<text class="link" data-type="privacy" catchtap="terms">《隐私政策》</text>
-
+        <checkbox value="1" checked="{{agreed}}" disabled="{{loading}}" color="#695ae3" />已阅读并同意</label><text class="link" catchtap="terms">《用户协议》</text>与<text class="link" data-type="privacy" catchtap="terms">《隐私政策》</text>
     </checkbox-group>
   </view>
 </view>

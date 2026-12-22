@@ -1,12 +1,13 @@
 const { request } = require('./request')
 
-// ===== 全量端点点表（与 contracts/api.md 一一对应，共 53 个）=====
+// ===== 小程序端点表（路径见 contracts/api.md）=====
 // status: 已实现 = 后端端点可用（前端可对接，不代表有页面在用）｜ 待实现 = 后端已声明但返回 501 ｜ 后续 = 后续版本
 // 页面只从这里取 path，禁止手写 URL
 const PATHS = {
   account: {
     otpSend: { method: 'POST', path: '/account/otp/send', status: '已实现' },
     login: { method: 'POST', path: '/account/login', status: '已实现' },
+    wechatLogin: { method: 'POST', path: '/account/wechat/login', status: '已实现' },
     me: { method: 'GET', path: '/account/me', status: '已实现' },
     meUpdate: { method: 'PATCH', path: '/account/me', status: '已实现' },
     profile: { method: 'GET', path: '/account/profile', status: '已实现' },
@@ -85,6 +86,10 @@ module.exports = {
   },
   login(phone, code, device = {}) {
     return request(PATHS.account.login.method, PATHS.account.login.path, { phone, code, ...device })
+  },
+  wechatLogin(code, device = {}) {
+    const { method, path } = PATHS.account.wechatLogin
+    return request(method, path, { code, device_id: device.device_id, platform: device.platform }, { auth: false })
   },
   getMe() {
     return request(PATHS.account.me.method, PATHS.account.me.path)
