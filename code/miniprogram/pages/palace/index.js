@@ -12,12 +12,12 @@ function grid(room, items) {
 }
 
 Page({
-  data: { linkLabels: { file: '文件', note: '笔记', wrong: '错题' }, room: null, cells: [], items: [], selected: null, moving: false, pending: null, name: '',
+  data: { panel: '', rewards: [], themes: [], panelError: '', themeName: '', linkLabels: { file: '文件', note: '笔记', wrong: '错题' }, room: null, cells: [], items: [], selected: null, moving: false, pending: null, name: '',
     icons: ['BookOpen', 'LampDesk', 'Box', 'Frame', 'Sprout', 'Lamp'], typeLabels: Object.values(types), type: 0, busy: false, error: '', review: null },
   onShow() {
     if (!wx.getStorageSync('token')) return wx.reLaunch({ url: '/pages/login/index' })
     const pending = takeLink()
-    if (pending) this.setData({ pending, moving: false, review: null })
+    if (pending) this.setData({ pending, panel: '', moving: false, review: null })
     if (this.data.busy || this.data.review) return
     return this.load()
   },
@@ -25,11 +25,12 @@ Page({
     const serial = this.serial = (this.serial || 0) + 1
     this.setData({ busy: true })
     try {
-      const { room, items } = await palace.room()
+      const { room, items, themes = [] } = await palace.room()
       if (serial !== this.serial) return
       const cells = grid(room, items)
       const selected = preferred && preferred.id ? cells.find(c => c.item && c.item.id === preferred.id) : null
-      this.setData({ room, items, cells, selected: selected || null, name: selected ? selected.item.name : '',
+      const current = themes.find(theme => theme.id === room.theme)
+      this.setData({ room, items, cells, themes, themeName: current ? current.name : room.theme === 'library' ? '星夜书房' : room.theme, selected: selected || null, name: selected ? selected.item.name : '',
         review: null, moving: false, error: '' })
     } catch (e) { if (serial === this.serial) this.setData({ error: e.message }) }
     finally { if (serial === this.serial) this.setData({ busy: false }) }
@@ -91,6 +92,52 @@ Page({
       return updated
     })
   },
+  async unbind() {
+    const { busy, selected } = this.data
+    if (busy || !selected || !selected.item || !selected.item.link_id) return
+    this.setData({ busy: true })
+    const yes = await new Promise(resolve => wx.showModal({
+      title: '解除绑定？', content: '物品和原学习内容都会保留。', confirmText: '解除',
+      success: r => resolve(r.confirm), fail: () => resolve(false)
+    }))
+    this.setData({ busy: false })
+    if (!yes || selected !== this.data.selected) return
+    return this.mutate(async () => {
+      try { return await palace.link(selected.item.id, { link_type: 'none', link_id: null }) }
+      catch (err) {
+        if (err.status === 422) throw Error('当前服务尚不支持解绑，原关联仍保留。')
+        throw err
+      }
+    })
+  },
+  closePanel() {
+    if (!this.data.busy) this.setData({ panel: '', panelError: '' })
+  },
+  async showRewards() {
+    if (this.data.busy) return
+    this.setData({ busy: true, panel: 'rewards', rewards: [], panelError: '' })
+    try {
+      const { items } = await palace.rewards()
+      this.setData({ rewards: items })
+      if (items.some(item => item.status === 'granted')) await this.load()
+    } catch (err) { this.setData({ panelError: err.message }) }
+    finally { this.setData({ busy: false }) }
+  },
+  showThemes() {
+    if (!this.data.busy) this.setData({ panel: 'themes', panelError: '' })
+  },
+  async applyTheme(e) {
+    const target = this.data.themes[e.currentTarget.dataset.index]
+    if (this.data.busy || !target || !target.unlocked || target.id === this.data.room.theme) return
+    this.setData({ busy: true, panelError: '' })
+    try {
+      const { room } = await palace.theme(target.id)
+      if (!room || room.theme !== target.id) throw Error('主题未确认，请刷新房间。')
+      this.setData({ room, themeName: target.name, panel: '' })
+    } catch (err) {
+      this.setData({ panelError: err.code === 'PALACE_THEME_LOCKED' ? '该主题尚未解锁' : err.message })
+    } finally { this.setData({ busy: false }) }
+  },
   cancelLink() { this.setData({ pending: null }) },
   async review() {
     if (this.data.busy || !this.data.selected || !this.data.selected.item) return
@@ -107,7 +154,7 @@ Page({
     finally { this.setData({ busy: false }) }
   },
   remove() {
-    if (this.data.busy || !this.data.selected || !this.data.selected.item) return
+    if (this.data.busy || !this.data.selected || !this.data.selected.item || this.data.selected.item.is_reward) return
     this.setData({ busy: true })
     const item = this.data.selected.item
     wx.showModal({ title: '移除这个物品？', content: '绑定的学习资料会保留。', success: r => {
