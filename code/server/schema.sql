@@ -235,7 +235,7 @@ CREATE TABLE IF NOT EXISTS solve_session (
   final_answer    TEXT NULL,
   knowledge_tags  JSON NULL,
   needs_review    TINYINT(1) NOT NULL DEFAULT 0,
-  model           VARCHAR(32) NOT NULL DEFAULT '',
+  model           VARCHAR(64) NOT NULL DEFAULT '',
   status          VARCHAR(16) NOT NULL DEFAULT 'solving' COMMENT 'solving/solved/failed',
   created_at      DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at      DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
@@ -300,6 +300,7 @@ CREATE TABLE IF NOT EXISTS palace_item (
   PRIMARY KEY (id),
   UNIQUE KEY uk_item_slot (room_id, grid_x, grid_y),
   KEY idx_item_user (user_id),
+  KEY idx_item_user_link (user_id, link_type, link_id),
   CONSTRAINT fk_item_room FOREIGN KEY (room_id) REFERENCES palace_room (id),
   CONSTRAINT fk_item_user FOREIGN KEY (user_id) REFERENCES user_account (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='宫殿物品';
@@ -349,4 +350,6 @@ INSERT IGNORE INTO schema_migration (version, applied_at) VALUES
   ('017_brain_note_user_updated_idx', CURRENT_TIMESTAMP(3)),
   ('018_twin_daily_login_date', CURRENT_TIMESTAMP(3)),
   ('019_twin_memory', CURRENT_TIMESTAMP(3)),
-  ('020_notification_log', CURRENT_TIMESTAMP(3));
+  ('020_notification_log', CURRENT_TIMESTAMP(3)),
+  ('021_palace_item_link_idx', CURRENT_TIMESTAMP(3)),
+  ('022_solve_session_model_width', CURRENT_TIMESTAMP(3));

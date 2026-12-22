@@ -37,6 +37,7 @@ class SessionListSchema(BaseSchema):
     """GET /solve/sessions（SLV-06）：科目 + 分页。"""
     subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
     page = fields.Integer(load_default=1, validate=validate.Range(min=1))
+    page_size = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
 
 class WrongCreateSchema(BaseSchema):
     """POST /solve/wrongs（SLV-04）：session_id 必填，错因可选。"""
@@ -44,9 +45,11 @@ class WrongCreateSchema(BaseSchema):
     wrong_reason = fields.String(validate=validate.Length(max=500))
 
 class WrongListSchema(BaseSchema):
-    """GET /solve/wrongs（SLV-05）：科目/复习状态筛选（空串不筛）。"""
+    """GET /solve/wrongs（SLV-05）：科目/复习状态筛选（空串不筛）+ 分页。"""
     subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
     review_status = fields.String(load_default=None, allow_none=True, validate=validate.OneOf(["new", "reviewed", "mastered"]))
+    page = fields.Integer(load_default=1, validate=validate.Range(min=1))
+    page_size = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
 
     @pre_load
     def clean_empty_filters(self, data, **kwargs):

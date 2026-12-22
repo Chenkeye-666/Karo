@@ -62,11 +62,11 @@ def _read_number_chain(pairs, default, cast):
 
 
 def solve_llm_model() -> str:
-    """求解模型 id（回退全局 LLM_MODEL；落库列宽 32，故截断）。"""
+    """求解模型 id（回退全局 LLM_MODEL；落库列宽 64，故截断）。"""
     return str(_read_chain(
         (("SOLVE_LLM_MODEL", "SOLVE_LLM_MODEL"), ("LLM_MODEL", "LLM_MODEL")),
         DEFAULT_SOLVE_LLM_MODEL,
-    ))[:32]
+    ))[:64]
 
 
 def solve_llm_timeout_seconds() -> float:

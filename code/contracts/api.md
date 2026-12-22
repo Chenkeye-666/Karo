@@ -64,7 +64,7 @@
 - SLV-01 POST /solve/ocr — 拍照 OCR 识题（Sprint W3 / 规格书 §5 SLV-01）
 - ★ SLV-03 POST /solve/sessions — 提交求解（流式）（Sprint W3 / 规格书 §5 SLV-03）
 - ★ SLV-03 GET /solve/sessions/{id} — 解题结果（Sprint W3 / 规格书 §5 SLV-03）
-- SLV-06 GET /solve/sessions — 解题历史（Sprint 后续 / 规格书 后续版本）
+- SLV-06 GET /solve/sessions — 解题历史（Sprint W5 / 规格书 §5 SLV-06）
 - ★ SLV-04 POST /solve/wrongs — 一键收入错题本（Sprint W3 / 规格书 §5 SLV-04）
 - ★ SLV-05 GET /solve/wrongs — 错题筛选 / 重做（Sprint W3 / 规格书 §5 SLV-05）
 - SLV-05 PATCH /solve/wrongs/{id} — 补错因 / 标记掌握（Sprint W3 / 规格书 §5 SLV-05）
@@ -111,7 +111,7 @@
   - `GET /palace/items`：回 `{items: [PalaceItem]}`；
   - `PATCH /palace/items/{id}`：入参至少传 `name`（去空白 1–64 字）或成对 `{grid_x, grid_y}`（房间边界内）；目标格已被其他物品占用时返回 `409 PALACE_SLOT_OCCUPIED`；回更新后的 `PalaceItem`；
   - `DELETE /palace/items/{id}`：奖励物品（`is_reward=true`）禁止删除并返回 `409 PALACE_REWARD_LOCKED`；删除物品不删关联的源资料/笔记/错题；固定返回 `200 {"data": {}, "meta": {...}}`（非空响应体，绝不返回 204）；
-  - `POST /palace/items/{id}/link`：入参 `{link_type: "file"|"note"|"wrong", link_id: 正整数}`；通过 `brain/service.py:get_linkable_resource` 或 `solve/service.py:get_linkable_resource` 校验本人归属（严禁跨模块 JOIN），资源不存在或越权返回 `404 NOT_FOUND`，若关联文件 `parse_status == "failed"` 返回 `409 PALACE_LINK_UNAVAILABLE`；绑定成功更新 `link_type`/`link_id`（仅当原 `name` 为空时用资源标题补齐），回更新后的 `PalaceItem`；
+  - `POST /palace/items/{id}/link`：入参 `{link_type: "file"|"note"|"wrong"|"none", link_id: 正整数}`（`link_type="none"` 时 `link_id` 必须为 `null`，为显式解绑：跳过归属校验直接回置未关联状态）；通过 `brain/service.py:get_linkable_resource` 或 `solve/service.py:get_linkable_resource` 校验本人归属（严禁跨模块 JOIN），资源不存在或越权返回 `404 NOT_FOUND`，若关联文件 `parse_status == "failed"` 返回 `409 PALACE_LINK_UNAVAILABLE`；绑定成功更新 `link_type`/`link_id`（仅当原 `name` 为空时用资源标题补齐），回更新后的 `PalaceItem`；
   - `POST /palace/items/{id}/review`：未绑定资源（`link_type == "none"` 或 `link_id is None`）返回 `409 PALACE_ITEM_UNLINKED`；关联资源已被删返回 `404 NOT_FOUND`；解析失败返回 `409 PALACE_LINK_UNAVAILABLE`；原子累加 `review_count += 1` 并更新 `last_review_at`，回 `{item_id, title, content, review_count, last_review_at}`。
 
 ## V0.2 联调协议冻结（2026-12-20 基线）
@@ -135,6 +135,8 @@
   - `POST /twin/intimacy`：`event_type="daily_login"` 按客户端自然日单调递增幂等计分（同日重复或切回旧时区回退返回 `delta: 0` 且不重复累加）；`chat` / `proactive_click` 保持每次上报原子累加。
 - **AI 解题室与记忆宫殿（`SLV-01/06/07` / `PLS-03/06/07`）**：
   - `POST /solve/ocr`（及 `BRN-01` 图片解析）：复用现有 OpenAI 兼容视觉大模型接口，走独立 `scope="ocr"` 日额度桶（`OCR_DAILY_QUOTA_PER_USER`，不挤占聊天/解题 `AI_DAILY_QUOTA_PER_USER`）；
+  - `GET /solve/sessions`（`SLV-06`）：可选 `subject_tag?`/`page?`（默认 1）/`page_size?`（默认 20，1–50），按 `created_at DESC, id DESC` 分页回 `{items: [{id, subject_tag, source, question_text, image_url, needs_review, created_at}], total, page}`（列表为精简摘要，不含解题步骤/答案/知识点；详情读仍为全量 10 键）；
+  - `GET /solve/wrongs`（`SLV-05`）：查询参数补 `page?`/`page_size?`（默认 1 / 20，1–50），回包在现有 `items` 基础上补 `total, page`，`items` 元素形状不变（旧调用不传分页完全兼容）；
   - `POST /palace/items/{id}/link` 扩展支持显式解绑：入参 `{"link_type": "none", "link_id": null}` 将物品重置为未关联状态；
   - `PATCH /palace/room`（已在微信 PATCH 白名单内）：切换未解锁主题返回 `409 PALACE_THEME_LOCKED`。
 

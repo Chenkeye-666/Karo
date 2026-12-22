@@ -71,7 +71,17 @@ class ItemUpdateSchema(BaseSchema):
 
 
 class ItemLinkSchema(BaseSchema):
-    """POST /palace/items/{id}/link（PLS-03）：链接文件/笔记/错题。"""
+    """POST /palace/items/{id}/link（PLS-03）：链接文件/笔记/错题，或 link_type=none 显式解绑。"""
 
     link_type = fields.String(required=True, validate=validate.OneOf(LINK_TYPES))
-    link_id = fields.Integer(required=True, validate=validate.Range(min=1, max=MAX_INT64))
+    link_id = fields.Integer(load_default=None, allow_none=True, validate=validate.Range(min=1, max=MAX_INT64))
+
+    @validates_schema
+    def validate_link_id(self, data, **kwargs):
+        link_type = data.get("link_type")
+        link_id = data.get("link_id")
+        if link_type == "none":
+            if link_id is not None:
+                raise ValidationError("解绑时不得传 link_id", "link_id")
+        elif link_id is None:
+            raise ValidationError("绑定类型必须传 link_id", "link_id")

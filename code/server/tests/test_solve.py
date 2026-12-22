@@ -714,3 +714,90 @@ def test_update_wrong_empty_object_422(client, token, app, seeded):
     resp = client.patch(f"/api/v1/solve/wrongs/{w['id']}", json={}, headers=auth(token))
     assert resp.status_code == 422
     assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_list_sessions_pagination(client, token, app, seeded):
+    """解题历史按 id 倒序分页，仅本人可见。"""
+    s1 = _seed_session(app, user_id=1, question_text="q1")
+    s2 = _seed_session(app, user_id=1, question_text="q2")
+    s3 = _seed_session(app, user_id=1, question_text="q3")
+    _seed_session(app, user_id=2, question_text="other")
+
+    resp = client.get("/api/v1/solve/sessions?page=1&page_size=2", headers=auth(token))
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["total"] == 3
+    assert data["page"] == 1
+    assert [x["id"] for x in data["items"]] == [s3, s2]
+
+    resp2 = client.get("/api/v1/solve/sessions?page=2&page_size=2", headers=auth(token))
+    data2 = resp2.get_json()["data"]
+    assert [x["id"] for x in data2["items"]] == [s1]
+
+
+def test_list_sessions_summary_shape(client, token, app, seeded):
+    """列表条目为精简摘要 7 键；详情读仍为全量 10 键。"""
+    sid = _seed_session(app, user_id=1, question_text="1+1=?")
+    resp = client.get("/api/v1/solve/sessions", headers=auth(token))
+    assert resp.status_code == 200
+    item = resp.get_json()["data"]["items"][0]
+    assert set(item.keys()) == {"id", "subject_tag", "source", "question_text", "image_url", "needs_review", "created_at"}
+
+    detail = client.get(f"/api/v1/solve/sessions/{sid}", headers=auth(token)).get_json()["data"]
+    assert {"solution_steps", "final_answer", "knowledge_tags"}.issubset(set(detail.keys()))
+
+
+def test_list_sessions_subject_filter(client, token, app, seeded):
+    """科目筛选：高数→数学 命中；未知值透传不降级为未分类。"""
+    _seed_session(app, user_id=1, question_text="q1", subject_tag="数学")
+    _seed_session(app, user_id=1, question_text="q2", subject_tag="英语")
+    resp = client.get("/api/v1/solve/sessions?subject_tag=高数", headers=auth(token))
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["total"] == 1
+    assert data["items"][0]["subject_tag"] == "数学"
+
+
+def test_list_wrongs_pagination(client, token, app, seeded):
+    """错题列表分页 total/page，items 形状不变。"""
+    for q in ("1+1=?", "2+2=?", "3+3=?"):
+        sid = _seed_session(app, question_text=q)
+        client.post("/api/v1/solve/wrongs", json={"session_id": sid}, headers=auth(token))
+    resp = client.get("/api/v1/solve/wrongs?page=1&page_size=2", headers=auth(token))
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["total"] == 3
+    assert data["page"] == 1
+    assert len(data["items"]) == 2
+    assert set(data["items"][0].keys()) == {
+        "id", "session_id", "question_text", "subject_tag", "answer",
+        "knowledge_tags", "wrong_reason", "review_status", "reviewed_at", "created_at",
+    }
+
+
+def test_list_wrongs_backward_compat(client, token, app, seeded):
+    """不传分页仍 200，items 形状不变（仅新增 total/page）。"""
+    sid = _seed_session(app, question_text="1+1=?")
+    client.post("/api/v1/solve/wrongs", json={"session_id": sid}, headers=auth(token))
+    resp = client.get("/api/v1/solve/wrongs", headers=auth(token))
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert "items" in data and "total" in data and "page" in data
+    assert len(data["items"]) == 1
+
+
+def test_list_pagination_validation(client, token, app, seeded):
+    """page<1 / page_size<1 / page_size>50 → 422。"""
+    for qs in ("page=0", "page_size=0", "page_size=51"):
+        resp = client.get(f"/api/v1/solve/sessions?{qs}", headers=auth(token))
+        assert resp.status_code == 422, qs
+        assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_solve_llm_model_64_not_truncated(app, monkeypatch):
+    """solve_llm_model 64 字符以内不截断。"""
+    monkeypatch.delenv("SOLVE_LLM_MODEL", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    with app.app_context():
+        monkeypatch.setitem(app.config, "LLM_MODEL", "m" * 64)
+        assert solve_settings.solve_llm_model() == "m" * 64

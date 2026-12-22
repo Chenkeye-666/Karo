@@ -15,7 +15,7 @@ def _db_url(tmp_path):
 
 
 def _create_old_schema(engine):
-    """构造未应用 001~020 迁移的初始旧库表结构。"""
+    """构造未应用 001~022 迁移的初始旧库表结构。"""
     with engine.begin() as conn:
         conn.exec_driver_sql(
             "CREATE TABLE user_account ("
@@ -108,6 +108,16 @@ def _create_old_schema(engine):
             "user_id INTEGER NOT NULL, "
             "session_id INTEGER NULL, "
             "question_text TEXT NOT NULL"
+            ")"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE palace_item ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "room_id INTEGER NOT NULL, "
+            "user_id INTEGER NOT NULL, "
+            "item_type VARCHAR(32) NOT NULL, "
+            "link_type VARCHAR(16) NOT NULL DEFAULT 'none', "
+            "link_id INTEGER NULL"
             ")"
         )
 

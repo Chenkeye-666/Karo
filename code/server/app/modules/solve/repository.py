@@ -1,5 +1,7 @@
 """solve 数据访问层：每个查询都必须带 user_id 过滤；禁止跨模块查表；事务在 service 层提交。"""
 
+from sqlalchemy import func
+
 from app.extensions import db
 from app.modules.solve.models import SolveSession, WrongQuestion
 
@@ -19,8 +21,21 @@ def get_solve_session(user_id, session_id):
 
 
 def list_solve_sessions(user_id, params):
-    """查 solve_session（user_id + 分页）；必须带 user_id。（SLV-06）"""
-    raise NotImplementedError("solve.list_solve_sessions 待实现（SLV-06）")
+    """查 solve_session（user_id + 可选科目筛选），created_at DESC, id DESC 分页；返回 (rows, total)。（SLV-06）"""
+    conditions = [SolveSession.user_id == user_id]
+    subject_tag = params.get("subject_tag")
+    if subject_tag:
+        conditions.append(SolveSession.subject_tag == subject_tag)
+    total = db.session.execute(
+        db.select(func.count()).select_from(SolveSession).where(*conditions)
+    ).scalar_one()
+    rows = db.session.execute(
+        db.select(SolveSession).where(*conditions)
+        .order_by(SolveSession.created_at.desc(), SolveSession.id.desc())
+        .offset((params["page"] - 1) * params["page_size"])
+        .limit(params["page_size"])
+    ).scalars().all()
+    return rows, total
 
 
 def create_wrong_question(user_id, fields):
@@ -44,16 +59,24 @@ def get_wrong_by_hash(user_id, question_hash):
 
 
 def list_wrong_questions(user_id, params):
-    """查 wrong_question（user_id + 可选筛选），created_at DESC, id DESC。（SLV-05）"""
-    stmt = db.select(WrongQuestion).where(WrongQuestion.user_id == user_id)
+    """查 wrong_question（user_id + 可选筛选 + 分页），created_at DESC, id DESC；返回 (rows, total)。（SLV-05）"""
+    conditions = [WrongQuestion.user_id == user_id]
     subject_tag = params.get("subject_tag")
     review_status = params.get("review_status")
     if subject_tag:
-        stmt = stmt.where(WrongQuestion.subject_tag == subject_tag)
+        conditions.append(WrongQuestion.subject_tag == subject_tag)
     if review_status:
-        stmt = stmt.where(WrongQuestion.review_status == review_status)
-    stmt = stmt.order_by(WrongQuestion.created_at.desc(), WrongQuestion.id.desc())
-    return db.session.execute(stmt).scalars().all()
+        conditions.append(WrongQuestion.review_status == review_status)
+    total = db.session.execute(
+        db.select(func.count()).select_from(WrongQuestion).where(*conditions)
+    ).scalar_one()
+    rows = db.session.execute(
+        db.select(WrongQuestion).where(*conditions)
+        .order_by(WrongQuestion.created_at.desc(), WrongQuestion.id.desc())
+        .offset((params["page"] - 1) * params["page_size"])
+        .limit(params["page_size"])
+    ).scalars().all()
+    return rows, total
 
 
 def update_wrong_question(user_id, wrong_id, fields):

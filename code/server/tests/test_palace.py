@@ -433,3 +433,98 @@ def test_review_refreshes_updated_at(client, token, app):
     with app.app_context():
         after = db.session.get(PalaceItem, item_id).updated_at
     assert after > before
+
+
+def test_link_unlink_explicit(client, token):
+    """link_type=none 显式解绑 → 200，link_type=none、link_id=None。"""
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    resp = _link_item(client, token, item_id, {"link_type": "none", "link_id": None})
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["link_type"] == "none"
+    assert data["link_id"] is None
+
+
+def test_link_unlink_skips_resource_check(client, token, monkeypatch):
+    """解绑分支不调用 get_linkable_resource。"""
+    from app.modules.palace import service as palace_service
+    called = {"n": 0}
+
+    def fake_get_resource(user_id, link_type, link_id):
+        called["n"] += 1
+        return None
+
+    monkeypatch.setattr(palace_service, "_get_resource", fake_get_resource)
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    resp = _link_item(client, token, item_id, {"link_type": "none", "link_id": None})
+    assert resp.status_code == 200
+    assert called["n"] == 0
+
+
+def test_link_unlink_validation(client, token):
+    """解绑 link_id 非 null → 422；绑定类型缺 link_id → 422。"""
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    assert _link_item(client, token, item_id, {"link_type": "none", "link_id": 3}).status_code == 422
+    assert _link_item(client, token, item_id, {"link_type": "wrong", "link_id": None}).status_code == 422
+
+
+def test_unlink_by_resource_no_commit(client, token, app, monkeypatch):
+    """unlink_by_resource 只批量 UPDATE 不 commit；越权返回 0。"""
+    from app.modules.palace import service as palace_service
+    from app.modules.palace.models import PalaceItem
+
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    with app.app_context():
+        item = db.session.get(PalaceItem, item_id)
+        item.link_type = "wrong"
+        item.link_id = 123
+        db.session.commit()
+
+    commits = {"n": 0}
+    monkeypatch.setattr(db.session, "commit", lambda: commits.__setitem__("n", commits["n"] + 1))
+    with app.app_context():
+        assert palace_service.unlink_by_resource(1, "wrong", 123) == 1
+        assert palace_service.unlink_by_resource(2, "wrong", 123) == 0
+    assert commits["n"] == 0
+
+
+def test_unlink_by_resource_idempotent(client, token, app):
+    """跨事务幂等：解绑提交后再次解绑返回 0，且不越权触碰他人物品。"""
+    from app.modules.palace import service as palace_service
+    from app.modules.palace.models import PalaceItem
+
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    with app.app_context():
+        item = db.session.get(PalaceItem, item_id)
+        item.link_type = "wrong"
+        item.link_id = 123
+        db.session.commit()
+
+    with app.app_context():
+        assert palace_service.unlink_by_resource(1, "wrong", 123) == 1
+        db.session.commit()
+    with app.app_context():
+        assert palace_service.unlink_by_resource(1, "wrong", 123) == 0
+        assert palace_service.unlink_by_resource(2, "wrong", 123) == 0
+        db.session.commit()
+
+
+def test_unlink_then_review_409(client, token, app):
+    """显式解绑后该物品走 review → 409 PALACE_ITEM_UNLINKED。"""
+    from app.modules.palace.models import PalaceItem
+
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    # 先绑定一个真实存在的 wrong（避免 404），再解绑
+    with app.app_context():
+        from app.modules.solve.models import WrongQuestion
+        w = WrongQuestion(user_id=1, question_text="1+1=?", question_hash="unlink-h")
+        db.session.add(w)
+        db.session.commit()
+        wid = w.id
+    _link_item(client, token, item_id, {"link_type": "wrong", "link_id": wid})
+
+    resp = _link_item(client, token, item_id, {"link_type": "none", "link_id": None})
+    assert resp.status_code == 200
+    resp = _review_item(client, token, item_id)
+    assert resp.status_code == 409
+    assert resp.get_json()["error"]["code"] == "PALACE_ITEM_UNLINKED"

@@ -63,7 +63,7 @@ class SolveSession(db.Model):
     final_answer = db.Column(db.Text, nullable=True)
     knowledge_tags = db.Column(db.JSON, nullable=True)
     needs_review = db.Column(db.Boolean, nullable=False, default=False)
-    model = db.Column(db.String(32), nullable=False, default="")
+    model = db.Column(db.String(64), nullable=False, default="")
     status = db.Column(db.String(16), nullable=False, default=STATUS_SOLVING)
     created_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow)
     updated_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow, onupdate=_utcnow)
