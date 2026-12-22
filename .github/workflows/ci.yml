@@ -118,6 +118,7 @@ jobs:
             CREATE TABLE brain_note (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, title VARCHAR(128) NOT NULL, content_md MEDIUMTEXT NOT NULL, version INT NOT NULL DEFAULT 1, created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)) ENGINE=InnoDB;
             CREATE TABLE solve_session (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, subject_tag VARCHAR(32) NOT NULL DEFAULT '', question_text TEXT NOT NULL, knowledge_tags JSON NULL, created_at DATETIME(3) NOT NULL) ENGINE=InnoDB;
             CREATE TABLE wrong_question (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, session_id BIGINT UNSIGNED NULL, question_text TEXT NOT NULL) ENGINE=InnoDB;
+            CREATE TABLE palace_item (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, room_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL, item_type VARCHAR(32) NOT NULL, link_type VARCHAR(16) NOT NULL DEFAULT 'none', link_id BIGINT UNSIGNED NULL, KEY idx_item_user (user_id)) ENGINE=InnoDB;
             INSERT INTO user_account (phone, nickname) VALUES ('13800000001', '存量用户');
             INSERT INTO user_device (user_id, device_id, platform) VALUES (1, 'legacy-dev-1', 'ios');
             INSERT INTO twin_profile (user_id, avatar_id, emotion, intimacy) VALUES (1, 'a2', 'calm', 5);
