@@ -566,3 +566,110 @@ def test_migrate_021_022_palace_link_idx_and_solve_model_width_rebuild(tmp_path)
             assert "idx_item_user_link" in {r[1] for r in conn.execute(text("PRAGMA index_list(palace_item)")).fetchall()}
     finally:
         engine.dispose()
+
+
+def test_migrate_023_solve_ocr_record(tmp_path):
+    """023 新建 solve_ocr_record（user_id+image_hash 唯一键 + user_id+created_at 索引），幂等且外键健康。"""
+    from sqlalchemy.exc import IntegrityError
+
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138555', 'V04老用户')"))
+    engine.dispose()
+
+    run_migrations(db_url)
+    assert run_migrations(db_url)[0] == 0  # 幂等
+
+    assert {"id", "user_id", "image_hash", "image_url", "question_text", "uncertain_segments", "created_at"}.issubset(
+        _columns(db_url, "solve_ocr_record")
+    )
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+            conn.execute(
+                text(
+                    "INSERT INTO solve_ocr_record (user_id, image_hash, image_url, question_text) "
+                    "VALUES (1, 'h1', '/uploads/solve/1/a.png', '题干甲')"
+                )
+            )
+            assert conn.execute(text("PRAGMA foreign_key_check")).fetchall() == []
+        with pytest.raises(IntegrityError):
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO solve_ocr_record (user_id, image_hash, image_url, question_text) "
+                        "VALUES (1, 'h1', '/uploads/solve/1/b.png', '重复')"
+                    )
+                )
+    finally:
+        engine.dispose()
+
+
+def test_migrate_024_solve_session_hints(tmp_path):
+    """024 给 solve_session 加 hints 列（sqlite 为 TEXT）；不预建该列；幂等。"""
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    engine.dispose()
+
+    assert "hints" not in _columns(db_url, "solve_session")  # 旧库不预建
+
+    run_migrations(db_url)
+    assert run_migrations(db_url)[0] == 0  # 幂等
+
+    assert "hints" in _columns(db_url, "solve_session")
+
+    engine = create_engine(db_url)
+    try:
+        with engine.connect() as conn:
+            hints_type = next(
+                r[2] for r in conn.execute(text("PRAGMA table_info(solve_session)")).fetchall() if r[1] == "hints"
+            )
+            assert "TEXT" in str(hints_type).upper(), hints_type
+    finally:
+        engine.dispose()
+
+
+def test_migrate_025_palace_reward_log(tmp_path):
+    """025 新建 palace_reward_log（user_id+achievement_code 唯一键）；不预建该表；幂等。"""
+    from sqlalchemy.exc import IntegrityError
+
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138666', 'V05老用户')"))
+    engine.dispose()
+
+    run_migrations(db_url)
+    assert run_migrations(db_url)[0] == 0  # 幂等
+
+    assert {"id", "user_id", "achievement_code", "status", "item_id", "granted_at", "created_at"}.issubset(
+        _columns(db_url, "palace_reward_log")
+    )
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+            conn.execute(
+                text(
+                    "INSERT INTO palace_reward_log (user_id, achievement_code, status) "
+                    "VALUES (1, 'first_focus', 'granted')"
+                )
+            )
+            assert conn.execute(text("PRAGMA foreign_key_check")).fetchall() == []
+        with pytest.raises(IntegrityError):
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO palace_reward_log (user_id, achievement_code, status) "
+                        "VALUES (1, 'first_focus', 'pending_slot')"
+                    )
+                )
+    finally:
+        engine.dispose()

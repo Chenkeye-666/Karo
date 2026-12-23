@@ -43,6 +43,22 @@ MAX_ITEMS = 20
 MAX_INT64 = (1 << 63) - 1
 DEFAULT_ITEMS = (("bookshelf", 0, 0, 0), ("desk", 1, 0, 1))  # (item_type, grid_x, grid_y, z_index)
 
+THEME_IDS = ("library", "forest", "ocean")
+
+REWARD_CATALOG = (
+    {"code": "first_focus", "name": "启航台灯", "item_type": "lamp", "skin_id": "reward_lamp_first", "metric": "total_checkin_days", "threshold": 1},
+    {"code": "streak_3", "name": "恒心绿植", "item_type": "plant", "skin_id": "reward_plant_streak3", "metric": "max_streak", "threshold": 3},
+    {"code": "upload_3_files", "name": "知识百宝箱", "item_type": "box", "skin_id": "reward_box_upload3", "metric": "file_count", "threshold": 3},
+    {"code": "review_5", "name": "星光相框", "item_type": "frame", "skin_id": "reward_frame_review5", "metric": "review_total", "threshold": 5},
+    {"code": "palace_5_items", "name": "博学书架", "item_type": "bookshelf", "skin_id": "reward_bookshelf_5", "metric": "item_count", "threshold": 5},
+)
+
+THEME_CATALOG = (
+    {"id": "library", "name": "星夜书房", "unlock_condition": "默认解锁"},
+    {"id": "forest", "name": "静谧森林", "unlock_condition": "累计打卡 ≥3 天，或宫殿累计复习 ≥5 次"},
+    {"id": "ocean", "name": "深海星穹", "unlock_condition": "累计打卡 ≥7 天，或宫殿累计复习 ≥15 次"},
+)
+
 
 class PalaceRoom(db.Model):
     """宫殿房间。"""
@@ -117,3 +133,21 @@ class PalaceSkin(db.Model):
     item_type = db.Column(db.String(32), nullable=False)
     image_url = db.Column(db.String(255), nullable=False, default="")
     unlock_condition = db.Column(db.String(128), nullable=False, default="")
+
+
+class PalaceRewardLog(db.Model):
+    """宫殿奖励发放日志（PLS-06）：每用户每成就一条，防重复发放。"""
+
+    __tablename__ = "palace_reward_log"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "achievement_code", name="uk_reward_user_code"),
+        db.Index("idx_reward_user", "user_id"),
+    )
+
+    id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
+    user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
+    achievement_code = db.Column(db.String(32), nullable=False)
+    status = db.Column(db.String(16), nullable=False, default="pending_slot")
+    item_id = db.Column(BIGINT_ID, nullable=True)
+    granted_at = db.Column(UTCDateTime(), nullable=True)
+    created_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow)

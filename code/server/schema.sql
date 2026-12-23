@@ -236,7 +236,8 @@ CREATE TABLE IF NOT EXISTS solve_session (
   knowledge_tags  JSON NULL,
   needs_review    TINYINT(1) NOT NULL DEFAULT 0,
   model           VARCHAR(64) NOT NULL DEFAULT '',
-  status          VARCHAR(16) NOT NULL DEFAULT 'solving' COMMENT 'solving/solved/failed',
+  status          VARCHAR(16) NOT NULL DEFAULT 'solving' COMMENT 'solving/solved/failed/hinting',
+  hints           JSON NULL,
   created_at      DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at      DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
@@ -265,6 +266,20 @@ CREATE TABLE IF NOT EXISTS wrong_question (
   CONSTRAINT fk_wrong_user FOREIGN KEY (user_id) REFERENCES user_account (id),
   CONSTRAINT fk_wrong_session FOREIGN KEY (session_id) REFERENCES solve_session (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='错题本';
+
+CREATE TABLE IF NOT EXISTS solve_ocr_record (
+  id                 BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id            BIGINT UNSIGNED NOT NULL,
+  image_hash         VARCHAR(64) NOT NULL,
+  image_url          VARCHAR(255) NOT NULL DEFAULT '',
+  question_text      TEXT NOT NULL,
+  uncertain_segments JSON NULL,
+  created_at         DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_ocr_user_hash (user_id, image_hash),
+  KEY idx_ocr_user_time (user_id, created_at),
+  CONSTRAINT fk_ocr_user FOREIGN KEY (user_id) REFERENCES user_account (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='拍照识题缓存';
 
 CREATE TABLE IF NOT EXISTS palace_room (
   id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -313,6 +328,20 @@ CREATE TABLE IF NOT EXISTS palace_skin (
   PRIMARY KEY (skin_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='物品皮肤字典';
 
+CREATE TABLE IF NOT EXISTS palace_reward_log (
+  id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id          BIGINT UNSIGNED NOT NULL,
+  achievement_code VARCHAR(32) NOT NULL,
+  status           VARCHAR(16) NOT NULL DEFAULT 'pending_slot' COMMENT 'granted/pending_slot',
+  item_id          BIGINT UNSIGNED NULL,
+  granted_at       DATETIME(3) NULL,
+  created_at       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_reward_user_code (user_id, achievement_code),
+  KEY idx_reward_user (user_id),
+  CONSTRAINT fk_reward_user FOREIGN KEY (user_id) REFERENCES user_account (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='宫殿奖励发放日志';
+
 CREATE TABLE IF NOT EXISTS ai_daily_quota (
   user_id    BIGINT UNSIGNED NOT NULL,
   quota_date VARCHAR(10) NOT NULL COMMENT '服务端 UTC 日 YYYY-MM-DD',
@@ -352,4 +381,7 @@ INSERT IGNORE INTO schema_migration (version, applied_at) VALUES
   ('019_twin_memory', CURRENT_TIMESTAMP(3)),
   ('020_notification_log', CURRENT_TIMESTAMP(3)),
   ('021_palace_item_link_idx', CURRENT_TIMESTAMP(3)),
-  ('022_solve_session_model_width', CURRENT_TIMESTAMP(3));
+  ('022_solve_session_model_width', CURRENT_TIMESTAMP(3)),
+  ('023_create_solve_ocr_record', CURRENT_TIMESTAMP(3)),
+  ('024_solve_session_hints', CURRENT_TIMESTAMP(3)),
+  ('025_palace_reward_log', CURRENT_TIMESTAMP(3));

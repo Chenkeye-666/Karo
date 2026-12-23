@@ -7,7 +7,7 @@ from app.common.errors import get_json_object
 from app.common.response import failure, success
 from app.common.streaming import stream_ndjson
 from app.modules.solve import service as solve_service
-from app.modules.solve.schemas import OcrSchema, SessionListSchema, SolveCreateSchema, WrongCreateSchema, WrongListSchema, WrongUpdateSchema
+from app.modules.solve.schemas import HintSchema, OcrSchema, SessionListSchema, SolveCreateSchema, WrongCreateSchema, WrongListSchema, WrongUpdateSchema
 
 bp = Blueprint("solve", __name__, url_prefix="/api/v1/solve")
 
@@ -76,7 +76,8 @@ def delete_wrong(wrong_id):
 @bp.post("/hints")
 @auth_required
 def hints():
-    return _todo("POST /hints", "SLV-07", "C", "后续", "后续版本")
+    payload = HintSchema().load(get_json_object())
+    return success(solve_service.hints(g.user_id, payload, g.client_tz))
 
 
 @bp.post("/variants")

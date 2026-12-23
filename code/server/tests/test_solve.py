@@ -13,7 +13,7 @@ from app.extensions import db
 from app.modules.solve import repository
 from app.modules.solve import settings as solve_settings
 from app.modules.solve import service as solve_service
-from app.modules.solve.models import SolveSession, WrongQuestion
+from app.modules.solve.models import SolveOcrRecord, SolveSession, WrongQuestion
 from app.modules.solve.schemas import SolveCreateSchema
 from app.modules.solve.service import get_linkable_resource, normalize_question, question_hash
 
@@ -631,16 +631,76 @@ def test_settings_llm_model_fallback(app, monkeypatch):
         assert solve_settings.solve_llm_timeout_seconds() == 12.0
 
 
-def test_ocr_provider_not_mock_501_no_file(client, token, app, seeded, monkeypatch):
+def test_ocr_provider_real_calls_vision_extract(client, token, app, seeded, monkeypatch):
     from pathlib import Path
+    calls = {"n": 0}
+
+    def fake_vision(image_bytes, **kwargs):
+        calls["n"] += 1
+        calls["user_id"] = kwargs.get("user_id")
+        return "已知函数 $f(x)=x^2$，求 $f'(x)$"
+
     monkeypatch.setattr(solve_settings, "ocr_provider", lambda: "real")
+    monkeypatch.setattr(ai_client, "vision_extract", fake_vision)
     raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 10
     resp = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png")}, content_type="multipart/form-data", headers=auth(token))
-    assert resp.status_code == 501
-    assert resp.get_json()["error"]["code"] == "NOT_IMPLEMENTED"
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["question_text"] == "已知函数 $f(x)=x^2$，求 $f'(x)$"
+    assert data["image_url"].startswith("/uploads/solve/1/")
+    assert data["uncertain_segments"] == []
+    assert calls["n"] == 1
+    assert calls["user_id"] == 1
     upload_dir = Path(app.config["UPLOAD_DIR"])
     files = [p for p in upload_dir.rglob("*") if p.is_file()] if upload_dir.exists() else []
-    assert files == []
+    assert len(files) == 1
+    with app.app_context():
+        cnt = db.session.execute(db.select(func.count()).select_from(SolveOcrRecord)).scalar_one()
+        assert cnt == 1
+
+
+def test_ocr_cache_dedup_second_request_not_call_vision(client, token, app, seeded, monkeypatch):
+    calls = {"n": 0}
+
+    def fake_vision(image_bytes, **kwargs):
+        calls["n"] += 1
+        return "识别结果甲"
+
+    monkeypatch.setattr(solve_settings, "ocr_provider", lambda: "real")
+    monkeypatch.setattr(ai_client, "vision_extract", fake_vision)
+    raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 10
+    r1 = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png")}, content_type="multipart/form-data", headers=auth(token))
+    assert r1.status_code == 200
+    r2 = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png")}, content_type="multipart/form-data", headers=auth(token))
+    assert r2.status_code == 200
+    assert r2.get_json()["data"]["question_text"] == "识别结果甲"
+    assert calls["n"] == 1
+    with app.app_context():
+        cnt = db.session.execute(db.select(func.count()).select_from(SolveOcrRecord)).scalar_one()
+        assert cnt == 1
+
+
+def test_ocr_cache_cross_user_isolated(client, token, app, seeded, monkeypatch):
+    from app.common.auth import create_token
+    calls = {"n": 0}
+
+    def fake_vision(image_bytes, **kwargs):
+        calls["n"] += 1
+        return "识别结果乙"
+
+    monkeypatch.setattr(solve_settings, "ocr_provider", lambda: "real")
+    monkeypatch.setattr(ai_client, "vision_extract", fake_vision)
+    raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 10
+    r1 = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png")}, content_type="multipart/form-data", headers=auth(token))
+    assert r1.status_code == 200
+    with app.app_context():
+        other_token = create_token(2)
+    r2 = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png")}, content_type="multipart/form-data", headers=auth(other_token))
+    assert r2.status_code == 200
+    assert calls["n"] == 2
+    with app.app_context():
+        cnt = db.session.execute(db.select(func.count()).select_from(SolveOcrRecord)).scalar_one()
+        assert cnt == 2
 
 
 def test_parse_tags_skip_uncategorized():
@@ -824,3 +884,163 @@ def test_solve_llm_model_64_not_truncated(app, monkeypatch):
     with app.app_context():
         monkeypatch.setitem(app.config, "LLM_MODEL", "m" * 64)
         assert solve_settings.solve_llm_model() == "m" * 64
+
+
+def test_hints_first_request_creates_hinting_draft(client, token, app, seeded):
+    """首次请求：生成三层、建 status='hinting' 草稿；回包 {session_id, level, hint, total_levels:3}，hint 非空。"""
+    resp = client.post("/api/v1/solve/hints", json={"question_text": "x+1=2", "level": 1}, headers=auth(token))
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert set(data.keys()) == {"session_id", "level", "hint", "total_levels"}
+    assert data["level"] == 1
+    assert data["total_levels"] == 3
+    assert data["hint"]
+    assert data["session_id"] > 0
+    with app.app_context():
+        rec = db.session.get(SolveSession, data["session_id"])
+        assert rec.status == "hinting"
+        assert isinstance(rec.hints, list) and len(rec.hints) == 3
+        assert all(isinstance(x, str) and x for x in rec.hints)
+
+
+def test_hints_cache_no_second_llm_call(client, token, app, seeded, monkeypatch):
+    """二次请求（带 session_id）命中缓存：不再次调 complete_chat，不重复扣 llm 额度。"""
+    calls = {"n": 0}
+    three = ["审题提示一", "公式提示二", "点拨提示三"]
+
+    def fake_complete(messages, **kwargs):
+        calls["n"] += 1
+        return json.dumps(three, ensure_ascii=False)
+
+    monkeypatch.setattr(ai_client, "complete_chat", fake_complete)
+    r1 = client.post("/api/v1/solve/hints", json={"question_text": "x+1=2", "level": 1}, headers=auth(token))
+    assert r1.status_code == 200
+    sid = r1.get_json()["data"]["session_id"]
+    assert calls["n"] == 1
+
+    r2 = client.post("/api/v1/solve/hints", json={"session_id": sid, "level": 2}, headers=auth(token))
+    assert r2.status_code == 200
+    assert r2.get_json()["data"]["hint"] == "公式提示二"
+    assert calls["n"] == 1  # 缓存读库，不重复调 LLM
+
+
+def test_hints_solved_session_miss_backfills_hints(client, token, app, seeded, monkeypatch):
+    """solved 老会话无 hints：后续态未命中 → 调 LLM 生成并回填既有会话（status 不变），回填后命中缓存不再调 LLM。"""
+    sid = _seed_session(app, user_id=1, question_text="x+1=2")
+    calls = {"n": 0}
+    three = ["审题一", "搭桥二", "点拨三"]
+
+    def fake_complete(messages, **kwargs):
+        calls["n"] += 1
+        return json.dumps(three, ensure_ascii=False)
+
+    monkeypatch.setattr(ai_client, "complete_chat", fake_complete)
+
+    r1 = client.post("/api/v1/solve/hints", json={"session_id": sid, "level": 2}, headers=auth(token))
+    assert r1.status_code == 200
+    data = r1.get_json()["data"]
+    assert data["hint"] == "搭桥二"
+    assert data["total_levels"] == 3
+    assert calls["n"] == 1
+
+    with app.app_context():
+        rec = db.session.get(SolveSession, sid)
+        assert rec.status == "solved"
+        assert isinstance(rec.hints, list) and len(rec.hints) == 3
+        assert all(isinstance(x, str) and x for x in rec.hints)
+        assert rec.hints == three
+
+    r2 = client.post("/api/v1/solve/hints", json={"session_id": sid, "level": 3}, headers=auth(token))
+    assert r2.status_code == 200
+    assert r2.get_json()["data"]["hint"] == "点拨三"
+    assert calls["n"] == 1  # 回填后命中缓存，不再调 LLM
+
+
+def test_hints_mock_branch_deterministic_no_answer(client, token, app, seeded):
+    """mock 分支：三层确定性非空、前两层不含答案数值；三层落库。"""
+    resp = client.post("/api/v1/solve/hints", json={"question_text": "x+1=2", "level": 1}, headers=auth(token))
+    assert resp.status_code == 200
+    sid = resp.get_json()["data"]["session_id"]
+    with app.app_context():
+        rec = db.session.get(SolveSession, sid)
+        assert rec.hints == solve_service.SOLVE_HINTS_MOCK
+        assert all(isinstance(x, str) and x for x in rec.hints)
+        assert not any(ch.isdigit() for ch in rec.hints[0] + rec.hints[1])
+
+
+def test_hints_validation_and_ownership(client, token, app, seeded):
+    """校验：level 越界 / 两态都缺 / 两态混传 → 422；他人与不存在 session_id → 404。"""
+    # level=4 → 422
+    r = client.post("/api/v1/solve/hints", json={"question_text": "x+1=2", "level": 4}, headers=auth(token))
+    assert r.status_code == 422
+    # session_id 与 question_text 都缺 → 422
+    r = client.post("/api/v1/solve/hints", json={"level": 1}, headers=auth(token))
+    assert r.status_code == 422
+    # 两态混传 → 422
+    r = client.post("/api/v1/solve/hints", json={"session_id": 1, "question_text": "x+1=2", "level": 1}, headers=auth(token))
+    assert r.status_code == 422
+    # 不存在 session_id → 404
+    r = client.post("/api/v1/solve/hints", json={"session_id": 999999, "level": 1}, headers=auth(token))
+    assert r.status_code == 404
+    # 他人 solved 会话 → 404
+    sid = _seed_session(app, user_id=2)
+    r = client.post("/api/v1/solve/hints", json={"session_id": sid, "level": 1}, headers=auth(token))
+    assert r.status_code == 404
+
+
+def test_hints_parse_fail_no_insert(client, token, app, seeded, monkeypatch):
+    """模型返回非法 JSON → 502，且不落 hinting 草稿。"""
+    monkeypatch.setattr(ai_client, "complete_chat", lambda *a, **k: "这不是 JSON")
+    resp = client.post("/api/v1/solve/hints", json={"question_text": "x+1=2", "level": 1}, headers=auth(token))
+    assert resp.status_code == 502
+    with app.app_context():
+        cnt = db.session.execute(db.select(func.count()).select_from(SolveSession)).scalar_one()
+        assert cnt == 0
+
+
+def test_hints_subject_tag_normalized(client, token, app, seeded):
+    """首次传 subject_tag='高数' → 落库归一为「数学」。"""
+    resp = client.post("/api/v1/solve/hints", json={"question_text": "求导 x^2", "subject_tag": "高数", "level": 1}, headers=auth(token))
+    assert resp.status_code == 200
+    sid = resp.get_json()["data"]["session_id"]
+    with app.app_context():
+        rec = db.session.get(SolveSession, sid)
+        assert rec.subject_tag == "数学"
+
+
+def test_hints_draft_isolated_from_list_detail_wrong(client, token, app, seeded):
+    """hinting 草稿不进历史列表、不可读详情、不可收入错题本。"""
+    resp = client.post("/api/v1/solve/hints", json={"question_text": "x+1=2", "level": 1}, headers=auth(token))
+    assert resp.status_code == 200
+    sid = resp.get_json()["data"]["session_id"]
+
+    lst = client.get("/api/v1/solve/sessions", headers=auth(token)).get_json()["data"]
+    assert all(x["id"] != sid for x in lst["items"])
+
+    assert client.get(f"/api/v1/solve/sessions/{sid}", headers=auth(token)).status_code == 404
+
+    w = client.post("/api/v1/solve/wrongs", json={"session_id": sid}, headers=auth(token))
+    assert w.status_code == 404
+
+
+def test_delete_wrong_unlinks_palace_item(client, token, app, seeded):
+    """SLV-05：删错题事务内联动解绑宫殿物品（物品保留、link_type=none、link_id=None）；未绑定删除正常。"""
+    sid = _seed_session(app, question_text="1+1=?")
+    wid = client.post("/api/v1/solve/wrongs", json={"session_id": sid}, headers=auth(token)).get_json()["data"]["wrong"]["id"]
+
+    item = client.post("/api/v1/palace/items", json={"item_type": "frame", "grid_x": 2, "grid_y": 0}, headers=auth(token)).get_json()["data"]
+    item_id = item["id"]
+    r = client.post(f"/api/v1/palace/items/{item_id}/link", json={"link_type": "wrong", "link_id": wid}, headers=auth(token))
+    assert r.status_code == 200
+
+    assert client.delete(f"/api/v1/solve/wrongs/{wid}", headers=auth(token)).status_code == 200
+
+    items = client.get("/api/v1/palace/items", headers=auth(token)).get_json()["data"]["items"]
+    linked = next(i for i in items if i["id"] == item_id)
+    assert linked["link_type"] == "none"
+    assert linked["link_id"] is None
+
+    # 未绑定任何物品的错题删除正常 200
+    sid2 = _seed_session(app, question_text="2+2=?")
+    wid2 = client.post("/api/v1/solve/wrongs", json={"session_id": sid2}, headers=auth(token)).get_json()["data"]["wrong"]["id"]
+    assert client.delete(f"/api/v1/solve/wrongs/{wid2}", headers=auth(token)).status_code == 200
