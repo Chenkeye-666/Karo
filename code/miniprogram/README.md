@@ -11,9 +11,9 @@
 | W4 智脑 | 资料上传（透传原名）、筛选、解析状态、切片、带标签笔记、按日期筛选日记 | 7 个通过 |
 | W4 宫殿 | 房间网格、摆放避让、移动改名、文件/笔记/错题三类绑定与复习计数 | 7 个通过 |
 
-> **V0.2 / V0.3 前端联调进度（`main@45f0688`，后端全站已达 54/58 并上线公网测试服：后端 B 30/30 全收官、后端 C W5 解题历史/错题分页与宫殿解绑已合入上线；测试服已切 `APP_ENV=production` 关闭 `dev_code` 回显）**：
+> **V0.2 / V0.3 前端联调进度（`main@9db3367`，后端全站已达 57/58 并上线公网测试服：V0.2 后端 B 30/30 + 后端 C 27/28 已 100% 收官，仅剩 `SLV-08` 留 V0.3；测试服已切 `APP_ENV=production` 关闭 `dev_code` 回显，且已开启 `VISION_MODEL=deepseek-flash` 真实视觉 OCR）**：
 > - **已合入 `main`**：`pages/login` 已接入个人主体微信一键登录（`wx.login()` → `POST /api/v1/account/wechat/login`，保留手机号验证码作备用入口，仅 `develop` 展示开发验证码，PR #57）并切换至团队 AppID `wxe2358c9e1261e164`；
-> - **待接入项**：`timer`/`solve`/`brain` 科目标签统一收敛为 9 科标准字典（未分类/数学/英语/政治/专业课/物理/化学/编程/其他）；`pages/me` 接 `DELETE /account/devices/{id}` 设备下线；`pages/brain` 接 `POST /brain/chat` 带引用流式问答、`GET /brain/notes` 云端分页列表、`PATCH /brain/notes/{id}` 乐观锁编辑及 `DELETE /brain/files|notes/{id}` 删除；`pages/solve` 接 `GET /solve/sessions` 解题历史与错题分页；`pages/palace` 接 `link_type="none"` 显式解绑；`pages/twin` 接 `GET /twin/mood`、`POST /twin/memory/search` 与 `GET /twin/proactive`；完整联调协议见 [api.md](../contracts/api.md) 与根目录 `开发排期表.xlsx`。
+> - **PR #60 联调收口项**：`timer`/`solve`/`brain` 科目标签统一收敛为 9 科标准字典（未分类/数学/英语/政治/专业课/物理/化学/编程/其他）；`pages/me` 接 `DELETE /account/devices/{id}` 设备下线；`pages/brain` 接 `POST /brain/chat` 带引用流式问答、`GET /brain/notes` 云端分页列表、`PATCH /brain/notes/{id}` 乐观锁编辑及 `DELETE /brain/files|notes/{id}` 删除；`pages/solve` 接真实视觉 OCR 缓存、`POST /solve/hints` 3 层引导提示、`GET /solve/sessions` 解题历史与错题分页及删错题联动解绑；`pages/palace` 接 `link_type="none"` 显式解绑、`GET /palace/rewards` 奖励发放与 `GET/PATCH /palace/room` 主题切换；`pages/twin` 接 `GET /twin/mood`、`POST /twin/memory/search` 与 `GET /twin/proactive`；完整联调协议见 [api.md](../contracts/api.md) 与根目录 `开发排期表.xlsx`。
 
 ## 本地启动
 

@@ -70,6 +70,7 @@ class TestingConfig(Config):
     ALLOW_MOCK_WECHAT_LOGIN = True
     LLM_API_KEY = ""
     VISION_API_KEY = ""
+    VISION_MODEL = ""
     AI_DAILY_QUOTA_PER_USER = 100
     OCR_DAILY_QUOTA_PER_USER = 30
     BRAIN_ASYNC_PARSE = False
