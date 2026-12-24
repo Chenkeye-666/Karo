@@ -87,7 +87,13 @@ def solve_max_image_bytes() -> int:
 
 
 def ocr_provider() -> str:
-    return str(_read("OCR_PROVIDER", "OCR_PROVIDER", DEFAULT_OCR_PROVIDER)).strip().lower()
+    """OCR 供应商：显式 OCR_PROVIDER 优先；未配置时按 VISION_MODEL/VISION_API_KEY 自动探测 real/mock。"""
+    explicit = str(_read("OCR_PROVIDER", "OCR_PROVIDER", "") or "").strip()
+    if explicit:
+        return explicit.lower()
+    vision_model = str(_read("VISION_MODEL", "VISION_MODEL", "") or "").strip()
+    vision_key = str(_read("VISION_API_KEY", "VISION_API_KEY", "") or "").strip()
+    return "real" if (vision_model or vision_key) else "mock"
 
 
 def ocr_api_key() -> str:

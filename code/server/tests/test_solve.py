@@ -1044,3 +1044,132 @@ def test_delete_wrong_unlinks_palace_item(client, token, app, seeded):
     sid2 = _seed_session(app, question_text="2+2=?")
     wid2 = client.post("/api/v1/solve/wrongs", json={"session_id": sid2}, headers=auth(token)).get_json()["data"]["wrong"]["id"]
     assert client.delete(f"/api/v1/solve/wrongs/{wid2}", headers=auth(token)).status_code == 200
+
+
+def test_parse_hints_strips_markdown_fence():
+    text = '```json\n["请先读题", "选对公式", "注意单位"]\n```'
+    assert solve_service._parse_hints(text) == ["请先读题", "选对公式", "注意单位"]
+
+
+def test_parse_hints_bracket_fallback_with_extra_text():
+    text = '以下是三条提示：["请先读题", "选对公式", "注意单位"]，请参考。'
+    assert solve_service._parse_hints(text) == ["请先读题", "选对公式", "注意单位"]
+
+
+def test_ocr_placeholder_not_cached(client, token, app, seeded, monkeypatch):
+    monkeypatch.setattr(solve_settings, "ocr_provider", lambda: "real")
+    monkeypatch.setattr(ai_client, "vision_extract", lambda *a, **k: solve_service.OCR_PLACEHOLDER)
+    raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 10
+    resp = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png")}, content_type="multipart/form-data", headers=auth(token))
+    assert resp.status_code == 200
+    assert resp.get_json()["data"]["question_text"] == solve_service.OCR_PLACEHOLDER
+    with app.app_context():
+        assert db.session.query(SolveOcrRecord).count() == 0
+
+
+def test_ocr_empty_not_cached(client, token, app, seeded, monkeypatch):
+    monkeypatch.setattr(solve_settings, "ocr_provider", lambda: "real")
+    monkeypatch.setattr(ai_client, "vision_extract", lambda *a, **k: "   ")
+    raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 10
+    resp = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png")}, content_type="multipart/form-data", headers=auth(token))
+    assert resp.status_code == 200
+    assert resp.get_json()["data"]["question_text"] == solve_service.OCR_PLACEHOLDER
+    with app.app_context():
+        assert db.session.query(SolveOcrRecord).count() == 0
+
+
+def test_ocr_quota_and_too_large_not_cached(client, token, app, seeded, monkeypatch):
+    from app.common.errors import ApiError
+    monkeypatch.setattr(solve_settings, "ocr_provider", lambda: "real")
+    raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 10
+
+    def raise_quota(*a, **k):
+        raise ApiError("AI_QUOTA_EXCEEDED", "今日识图次数已达上限", 429)
+    monkeypatch.setattr(ai_client, "vision_extract", raise_quota)
+    assert client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png")}, content_type="multipart/form-data", headers=auth(token)).status_code == 200
+
+    def raise_too_large(*a, **k):
+        raise ApiError("FILE_TOO_LARGE", "图片超过识图体积上限", 413)
+    monkeypatch.setattr(ai_client, "vision_extract", raise_too_large)
+    assert client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png")}, content_type="multipart/form-data", headers=auth(token)).status_code == 200
+
+    with app.app_context():
+        assert db.session.query(SolveOcrRecord).count() == 0
+
+
+def test_ocr_concurrent_unique_key_falls_back_to_cache(client, token, app, seeded, monkeypatch):
+    from types import SimpleNamespace
+    from sqlalchemy.exc import IntegrityError
+    from app.common import storage as storage_module
+
+    calls = {"vision": 0}
+    deleted = []
+    def fake_vision(image_bytes, **kwargs):
+        calls["vision"] += 1
+        return "识别结果"
+    monkeypatch.setattr(solve_settings, "ocr_provider", lambda: "real")
+    monkeypatch.setattr(ai_client, "vision_extract", fake_vision)
+    monkeypatch.setattr(storage_module, "delete_stored_file", lambda url: deleted.append(url))
+
+    get_calls = {"n": 0}
+    def fake_get_ocr(user_id, image_hash):
+        get_calls["n"] += 1
+        if get_calls["n"] == 1:
+            return None
+        return SimpleNamespace(question_text="胜出方题干", image_url="/uploads/solve/1/winner.png", uncertain_segments=[])
+
+    def fake_create(user_id, fields):
+        raise IntegrityError("dup", {}, None)
+
+    monkeypatch.setattr(repository, "get_ocr_record", fake_get_ocr)
+    monkeypatch.setattr(repository, "create_ocr_record", fake_create)
+
+    raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 10
+    resp = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png")}, content_type="multipart/form-data", headers=auth(token))
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["question_text"] == "胜出方题干"
+    assert calls["vision"] == 1
+    assert len(deleted) == 1  # 落败方落盘文件已删除
+
+
+def test_ocr_other_error_cleans_orphan(client, token, app, seeded, monkeypatch):
+    from pathlib import Path
+    from app.common import storage as storage_module
+
+    deleted = []
+    real_delete = storage_module.delete_stored_file
+    def spy_delete(url):
+        deleted.append(url)
+        return real_delete(url)
+    monkeypatch.setattr(storage_module, "delete_stored_file", spy_delete)
+    monkeypatch.setattr(solve_settings, "ocr_provider", lambda: "real")
+    raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 10
+
+    def upload_files():
+        d = Path(app.config["UPLOAD_DIR"])
+        return [p for p in d.rglob("*") if p.is_file()] if d.exists() else []
+
+    # 非 429/413 的 ApiError（AIClientError 502）：清孤儿图 + 原样 502
+    def raise_aiclient(*a, **k):
+        raise ai_client.AIClientError("识图服务暂时不可用，请重试")
+    monkeypatch.setattr(ai_client, "vision_extract", raise_aiclient)
+    resp = client.post("/api/v1/solve/ocr", data={"file": (io.BytesIO(raw), "q.png")}, content_type="multipart/form-data", headers=auth(token))
+    assert resp.status_code == 502
+    assert len(deleted) == 1
+    assert upload_files() == []
+
+    # 非 ApiError 异常：直接 service 调用断言原样上抛 + 清孤儿图
+    deleted.clear()
+    class FakeFile:
+        filename = "q.png"
+        def read(self, n):
+            return raw
+    def raise_value(*a, **k):
+        raise ValueError("boom")
+    monkeypatch.setattr(ai_client, "vision_extract", raise_value)
+    with app.app_context():
+        with pytest.raises(ValueError):
+            solve_service.ocr(1, FakeFile(), {})
+    assert len(deleted) == 1
+    assert upload_files() == []

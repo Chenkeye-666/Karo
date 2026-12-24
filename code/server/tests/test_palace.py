@@ -839,3 +839,65 @@ def test_get_readonly_focus_stats(client, token, app):
         ])
         db.session.commit()
         assert timer_service.get_readonly_focus_stats(1) == {"total_checkin_days": 3, "max_streak": 3}
+
+
+def test_theme_forest_unlock_persists_after_review_falls(client, token, app):
+    """review_5 成就兜底：复习满 5 解锁 forest，删物品使 review_total 回落后 forest 仍解锁可重切。"""
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    with app.app_context():
+        item = db.session.get(PalaceItem, item_id)
+        item.review_count = 5
+        db.session.commit()
+    # 触发 review_5 成就 granted
+    _get_rewards(client, token)
+    # 切到 forest（review_total=5 >= 5）
+    r = client.patch("/api/v1/palace/room", json={"theme": "forest"}, headers=_headers(token))
+    assert r.status_code == 200
+    # 删除被复习的普通物品，使 review_total 回落
+    assert _delete_item(client, token, item_id).status_code == 200
+    # GET /room：theme 仍 forest，forest 仍 unlocked
+    data = _get_room(client, token).get_json()["data"]
+    assert data["room"]["theme"] == "forest"
+    by_id = {t["id"]: t for t in data["themes"]}
+    assert by_id["forest"]["unlocked"] is True
+    # 再次切 forest 不报 409
+    assert client.patch("/api/v1/palace/room", json={"theme": "forest"}, headers=_headers(token)).status_code == 200
+
+
+def test_reward_mixed_19_items_one_granted_one_pending(client, token, app):
+    """19 件普通物品 + 1 签到：first_focus granted（占唯一空位），palace_5_items pending_slot。"""
+    occupied = {(0, 0), (1, 0)}
+    for x in range(10):
+        for y in range(10):
+            if len(occupied) >= 19:
+                break
+            if (x, y) in occupied:
+                continue
+            assert _create_item(client, token, {"item_type": "box", "grid_x": x, "grid_y": y}).status_code == 201
+            occupied.add((x, y))
+        if len(occupied) >= 19:
+            break
+
+    with app.app_context():
+        db.session.add(TimerCheckin(user_id=1, checkin_date=date(2026, 12, 1), streak=1, total_days=1))
+        db.session.commit()
+
+    items = _get_rewards(client, token).get_json()["data"]["items"]
+    by_code = {i["achievement_code"]: i for i in items}
+    assert set(by_code) == {"first_focus", "palace_5_items"}
+    assert by_code["first_focus"]["status"] == "granted"
+    assert by_code["first_focus"]["item_id"] is not None
+    assert by_code["first_focus"]["granted_at"] is not None
+    assert by_code["palace_5_items"]["status"] == "pending_slot"
+    assert by_code["palace_5_items"]["item_id"] is None
+    assert by_code["palace_5_items"]["granted_at"] is None
+
+    with app.app_context():
+        assert db.session.query(PalaceItem).filter_by(user_id=1).count() == 20
+        assert db.session.query(PalaceItem).filter_by(user_id=1, is_reward=True).count() == 1
+        logs = db.session.query(PalaceRewardLog).filter_by(user_id=1).all()
+        assert len(logs) == 2
+        granted = [log for log in logs if log.status == "granted"]
+        pending = [log for log in logs if log.status == "pending_slot"]
+        assert len(granted) == 1 and granted[0].item_id is not None and granted[0].granted_at is not None
+        assert len(pending) == 1 and pending[0].item_id is None and pending[0].granted_at is None

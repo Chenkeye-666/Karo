@@ -222,7 +222,7 @@ def test_mysql_and_sqlite_migration_pairs_and_schema_baseline_aligned():
     mysql_versions = [v for v, _ in _migration_files("mysql")]
     sqlite_versions = [v for v, _ in _migration_files("sqlite")]
     assert mysql_versions == sqlite_versions
-    assert len(mysql_versions) >= 22
+    assert len(mysql_versions) >= 25
 
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     for version in mysql_versions:
@@ -569,7 +569,7 @@ def test_migrate_021_022_palace_link_idx_and_solve_model_width_rebuild(tmp_path)
 
 
 def test_migrate_023_solve_ocr_record(tmp_path):
-    """023 新建 solve_ocr_record（user_id+image_hash 唯一键 + user_id+created_at 索引），幂等且外键健康。"""
+    """023 新建 solve_ocr_record（SQLite 侧仅有 user_id+image_hash 唯一约束；idx_ocr_user_time 索引仅 MySQL 侧存在），幂等且外键健康。"""
     from sqlalchemy.exc import IntegrityError
 
     db_url = _db_url(tmp_path)

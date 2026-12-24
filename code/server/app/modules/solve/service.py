@@ -264,18 +264,46 @@ def _build_hints_messages(question_text: str, subject_tag: str, stuck_point) -> 
     ]
 
 
-def _parse_hints(text: str) -> list[str]:
-    """解析模型返回的严格 JSON 数组：必须为 list、长度 3、元素均为非空字符串；否则抛 AIClientError（502）。"""
-    raw = (text or "").strip()
+def _try_parse_hints_json(raw: str):
+    """尝试 json.loads 并按 list / 长度 3 / 全非空字符串强校验；任一不满足返回 None。"""
     try:
         parsed = json.loads(raw)
     except (json.JSONDecodeError, TypeError):
-        raise ai_client.AIClientError()
+        return None
     if not isinstance(parsed, list) or len(parsed) != 3:
-        raise ai_client.AIClientError()
+        return None
     if not all(isinstance(x, str) and x.strip() for x in parsed):
-        raise ai_client.AIClientError()
+        return None
     return [x.strip() for x in parsed]
+
+
+def _parse_hints(text: str) -> list[str]:
+    """解析模型返回的严格 JSON 数组：兼容 Markdown 围栏与围栏外多余文字（先剥围栏、再按首尾 [] 截取兜底）；
+    必须为 list、长度 3、元素均为非空字符串，否则抛 AIClientError（502）。"""
+    raw = (text or "").strip()
+
+    # 剥离外层 Markdown 围栏（首行 ``` 可带 json/JSON 语言标记，去掉首行与末尾闭合 ```）
+    if raw.startswith("```"):
+        lines = raw.splitlines()
+        if len(lines) >= 2:
+            lines = lines[1:]
+            if lines and lines[-1].strip() == "```":
+                lines = lines[:-1]
+        raw = "\n".join(lines).strip()
+
+    parsed = _try_parse_hints_json(raw)
+    if parsed is not None:
+        return parsed
+
+    # 截取首个 [ 到最后一个 ] 之间（含两端括号）再解析
+    start = raw.find("[")
+    end = raw.rfind("]")
+    if start != -1 and end != -1 and end >= start:
+        parsed = _try_parse_hints_json(raw[start : end + 1])
+        if parsed is not None:
+            return parsed
+
+    raise ai_client.AIClientError()
 
 
 def _format_size_limit(max_bytes: int) -> str:
@@ -402,9 +430,23 @@ def ocr(user_id, file_storage, payload):
                 "image_url": image_url,
                 "uncertain_segments": [],
             }
+        # 其它 ApiError（如 502）：清理已落盘的孤儿图，保留原错误码原样上抛
+        storage.delete_stored_file(image_url)
+        raise
+    except Exception:
+        # 非 ApiError 异常（网络/解码等）：同样清理孤儿图后原样上抛，不转成 500
+        storage.delete_stored_file(image_url)
         raise
 
-    question_text = (extracted or "").strip() or OCR_PLACEHOLDER
+    question_text = (extracted or "").strip()
+    # 占位 / 空文本绝不写缓存，直接返回占位回包
+    if not question_text or question_text == OCR_PLACEHOLDER:
+        return {
+            "question_text": OCR_PLACEHOLDER,
+            "image_url": image_url,
+            "uncertain_segments": [],
+        }
+
     try:
         repository.create_ocr_record(user_id, {
             "image_hash": image_hash,
@@ -413,6 +455,19 @@ def ocr(user_id, file_storage, payload):
             "uncertain_segments": [],
         })
         db.session.commit()
+    except IntegrityError:
+        # 并发同图撞唯一键：回退到缓存命中结果
+        db.session.rollback()
+        cached = repository.get_ocr_record(user_id, image_hash)
+        if cached is not None:
+            # 并发方先落库胜出：删除本请求刚落盘的文件，按缓存命中返回
+            storage.delete_stored_file(image_url)
+            return {
+                "question_text": cached.question_text or "",
+                "image_url": cached.image_url or "",
+                "uncertain_segments": [x for x in (cached.uncertain_segments or []) if isinstance(x, str)],
+            }
+        raise
     except Exception:
         db.session.rollback()
         raise

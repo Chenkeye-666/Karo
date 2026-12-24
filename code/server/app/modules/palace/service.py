@@ -67,10 +67,11 @@ def get_room(user_id):
     room = _ensure_room(user_id)
     items = repository.list_items(user_id)
     metrics = _evaluate_metrics(user_id, room)
+    achieved_codes = _achieved_codes(user_id)
     return {
         "room": {"id": room.id, "theme": room.theme, "grid_w": room.grid_w, "grid_h": room.grid_h},
         "items": [item.to_dict() for item in items],
-        "themes": _dump_themes(metrics),
+        "themes": _dump_themes(metrics, achieved_codes, room.theme),
     }
 
 
@@ -278,24 +279,35 @@ def _evaluate_metrics(user_id, room):
     }
 
 
-def _theme_unlocked(theme_id, metrics):
-    """按冻结字典判定主题是否解锁（library 恒解锁；forest/ocean 按签到/复习阈值）。"""
+def _achieved_codes(user_id):
+    """返回该用户已达成（granted 与 pending_slot 均算）的奖励成就 code 集合。"""
+    return {log.achievement_code for log in repository.list_reward_logs(user_id)}
+
+
+def _theme_unlocked(theme_id, metrics, *, achieved_codes=frozenset(), current_theme=None):
+    """按冻结字典判定主题是否解锁：library 恒解锁；当前使用主题恒解锁；forest 有 review_5 成就兜底。"""
     if theme_id == "library":
         return True
+    if theme_id == current_theme:
+        return True
     if theme_id == "forest":
-        return metrics["total_checkin_days"] >= 3 or metrics["review_total"] >= 5
+        return (
+            metrics["total_checkin_days"] >= 3
+            or metrics["review_total"] >= 5
+            or "review_5" in achieved_codes
+        )
     if theme_id == "ocean":
         return metrics["total_checkin_days"] >= 7 or metrics["review_total"] >= 15
     return False
 
 
-def _dump_themes(metrics):
-    """主题列表：unlocked 由指标实时计算，unlock_condition 原样下发。"""
+def _dump_themes(metrics, achieved_codes, current_theme):
+    """主题列表：unlocked 由指标 + 成就兜底实时计算，unlock_condition 原样下发。"""
     return [
         {
             "id": t["id"],
             "name": t["name"],
-            "unlocked": _theme_unlocked(t["id"], metrics),
+            "unlocked": _theme_unlocked(t["id"], metrics, achieved_codes=achieved_codes, current_theme=current_theme),
             "unlock_condition": t["unlock_condition"],
         }
         for t in THEME_CATALOG
@@ -388,12 +400,13 @@ def update_theme(user_id, payload):
     if room is None:
         raise ApiError("NOT_FOUND", "房间不存在", 404)
     metrics = _evaluate_metrics(user_id, room)
-    if not _theme_unlocked(theme, metrics):
+    achieved_codes = _achieved_codes(user_id)
+    if not _theme_unlocked(theme, metrics, achieved_codes=achieved_codes, current_theme=room.theme):
         db.session.rollback()
         raise ApiError("PALACE_THEME_LOCKED", "该主题尚未解锁", 409)
     room.theme = theme
     db.session.commit()
     return {
         "room": {"id": room.id, "theme": room.theme, "grid_w": room.grid_w, "grid_h": room.grid_h},
-        "themes": _dump_themes(metrics),
+        "themes": _dump_themes(metrics, achieved_codes, theme),
     }
