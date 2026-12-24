@@ -100,10 +100,40 @@ class WrongDeleteQuerySchema(BaseSchema):
     """DELETE /solve/wrongs/{id}（SLV-05）：无入参（二次确认由前端做）。"""
 
 class HintSchema(BaseSchema):
-    """POST /solve/hints（SLV-07）：引导式分步求解。"""
-    session_id = fields.Integer(required=True, validate=validate.Range(min=1))
-    step = fields.Integer(required=True, validate=validate.Range(min=1, max=3))
-    stuck_point = fields.String(validate=validate.Length(max=200))
+    """POST /solve/hints（SLV-07）：两态互斥——首次 {question_text, subject_tag?, level}，后续 {session_id, level}。"""
+    session_id = fields.Integer(load_default=None, allow_none=True, validate=validate.Range(min=1, max=MAX_INT64))
+    question_text = fields.String(load_default=None, allow_none=True, validate=validate.Length(min=1, max=2000))
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
+    level = fields.Integer(required=True, validate=validate.Range(min=1, max=3))
+    stuck_point = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=200))
+
+    @pre_load
+    def _normalize(self, data, **kwargs):
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        elif isinstance(data, dict):
+            data = dict(data)
+        else:
+            return data
+        # 兼容老字段 step：level 缺失时兜底映射为 level
+        if data.get("level") is None and "step" in data:
+            data["level"] = data["step"]
+        # 空白串归一为 None，避免拼出「卡点：」空串 / 空题干
+        for key in ("question_text", "stuck_point"):
+            val = data.get(key)
+            if isinstance(val, str):
+                val = val.strip()
+                data[key] = val if val else None
+        return data
+
+    @validates_schema
+    def validate_two_state(self, data, **kwargs):
+        has_session = data.get("session_id") is not None
+        has_question = data.get("question_text") is not None
+        if not has_session and not has_question:
+            raise ValidationError("session_id 与 question_text 至少传一项", "session_id")
+        if has_session and has_question:
+            raise ValidationError("session_id 与 question_text 不能同时传", "question_text")
 
 class VariantSchema(BaseSchema):
     """POST /solve/variants（SLV-08）：变式题推荐（V0.5）。"""

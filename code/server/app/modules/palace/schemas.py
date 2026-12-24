@@ -2,7 +2,7 @@
 
 from marshmallow import EXCLUDE, Schema, ValidationError, fields, pre_load, validate, validates_schema
 
-from app.modules.palace.models import ITEM_TYPES, LINK_TYPES
+from app.modules.palace.models import ITEM_TYPES, LINK_TYPES, THEME_IDS
 
 MAX_INT64 = (1 << 63) - 1
 
@@ -85,3 +85,9 @@ class ItemLinkSchema(BaseSchema):
                 raise ValidationError("解绑时不得传 link_id", "link_id")
         elif link_id is None:
             raise ValidationError("绑定类型必须传 link_id", "link_id")
+
+
+class ThemeUpdateSchema(BaseSchema):
+    """PATCH /palace/room（PLS-07）：主题切换。"""
+
+    theme = fields.String(required=True, validate=validate.OneOf(THEME_IDS))

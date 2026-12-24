@@ -121,6 +121,16 @@ def count_checkins(user_id):
     return TimerCheckin.query.filter_by(user_id=user_id).count()
 
 
+def max_streak(user_id):
+    """统计 user_id 历史最高连签 streak，无签到返回 0。（PLS-06 只读指标）"""
+    return int(
+        db.session.query(func.coalesce(func.max(TimerCheckin.streak), 0))
+        .filter(TimerCheckin.user_id == user_id)
+        .scalar()
+        or 0
+    )
+
+
 def get_latest_checkin(user_id):
     """查 user_id 最近一条签到（checkin_date desc）。（TMR-08）"""
     return TimerCheckin.query.filter_by(user_id=user_id).order_by(TimerCheckin.checkin_date.desc()).first()
