@@ -63,7 +63,7 @@ ENDPOINTS = [
     ("solve", "GET", "/api/v1/solve/wrongs", "SLV-05", "C", "W3", "§5 SLV-05", False, "done"),
     ("solve", "PATCH", "/api/v1/solve/wrongs/<int:wrong_id>", "SLV-05", "C", "W3", "§5 SLV-05", False, "done"),
     ("solve", "DELETE", "/api/v1/solve/wrongs/<int:wrong_id>", "SLV-05", "C", "W3", "§5 SLV-05", False, "done"),
-    ("solve", "POST", "/api/v1/solve/hints", "SLV-07", "C", "后续", "后续版本", False, "todo"),
+    ("solve", "POST", "/api/v1/solve/hints", "SLV-07", "C", "W6", "§5 SLV-07", False, "done"),
     ("solve", "POST", "/api/v1/solve/variants", "SLV-08", "C", "后续", "后续版本", False, "todo"),
     ("palace", "GET", "/api/v1/palace/room", "PLS-01", "C", "W4", "§6 PLS-01", False, "done"),
     ("palace", "POST", "/api/v1/palace/items", "PLS-02", "C", "W4", "§6 PLS-02", False, "done"),
@@ -72,8 +72,8 @@ ENDPOINTS = [
     ("palace", "POST", "/api/v1/palace/items/<int:item_id>/link", "PLS-03", "C", "W4", "§6 PLS-03", False, "done"),
     ("palace", "POST", "/api/v1/palace/items/<int:item_id>/review", "PLS-04", "C", "W4", "§6 PLS-04", False, "done"),
     ("palace", "GET", "/api/v1/palace/items", "PLS-05", "C", "W4", "§6 PLS-05", False, "done"),
-    ("palace", "GET", "/api/v1/palace/rewards", "PLS-06", "C", "后续", "后续版本", False, "todo"),
-    ("palace", "PATCH", "/api/v1/palace/room", "PLS-07", "C", "后续", "后续版本", False, "todo"),
+    ("palace", "GET", "/api/v1/palace/rewards", "PLS-06", "C", "W7", "§6 PLS-06", False, "done"),
+    ("palace", "PATCH", "/api/v1/palace/room", "PLS-07", "C", "W7", "§6 PLS-07", False, "done"),
 ]
 
 
@@ -97,8 +97,8 @@ def token(app):
 MYSQL_WIPE_TABLES = (
     "ai_daily_quota",
     "brain_chunk", "brain_diary", "brain_file", "brain_note",
-    "palace_item", "palace_room", "palace_skin",
-    "solve_session", "timer_checkin", "timer_session",
+    "palace_item", "palace_reward_log", "palace_room", "palace_skin",
+    "solve_ocr_record", "solve_session", "timer_checkin", "timer_session",
     "notification_log", "twin_memory", "twin_message", "twin_profile",
     "user_oauth", "user_device", "user_profile", "user_account", "wrong_question",
 )
@@ -161,8 +161,10 @@ def other_user(app):
                 "brain_file",
                 "brain_note",
                 "palace_item",
+                "palace_reward_log",
                 "palace_room",
                 "wrong_question",
+                "solve_ocr_record",
                 "solve_session",
                 "timer_checkin",
                 "timer_session",

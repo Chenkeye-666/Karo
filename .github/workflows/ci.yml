@@ -104,7 +104,7 @@ jobs:
           python -c "
           from scripts.migrate import run_migrations
           applied, skipped = run_migrations('mysql+pymysql://root:ci-local-only@127.0.0.1:3306/karo_test?charset=utf8mb4')
-          assert applied == 0 and skipped >= 22, (applied, skipped)
+          assert applied == 0 and skipped >= 25, (applied, skipped)
           "
           MYSQL_PWD=ci-local-only mysql -h 127.0.0.1 -uroot -e "
             CREATE DATABASE karo_mig_test DEFAULT CHARSET=utf8mb4;
@@ -159,8 +159,15 @@ jobs:
               assert list(link_idx["column_names"]) == ["user_id", "link_type", "link_id"], link_idx
               model_col = next(c for c in inspect(conn).get_columns("solve_session") if c["name"] == "model")
               assert str(model_col["type"]).upper().startswith("VARCHAR(64)"), model_col["type"]
+              assert "hints" in {c["name"] for c in inspect(conn).get_columns("solve_session")}
               tables = set(inspect(conn).get_table_names())
-              assert {"twin_memory", "notification_log"}.issubset(tables), tables
+              assert {"twin_memory", "notification_log", "solve_ocr_record", "palace_reward_log"}.issubset(tables), tables
+              ocr_cols = {c["name"] for c in inspect(conn).get_columns("solve_ocr_record")}
+              assert {"image_hash", "image_url", "question_text", "uncertain_segments"}.issubset(ocr_cols), ocr_cols
+              assert "uk_ocr_user_hash" in {i["name"] for i in inspect(conn).get_indexes("solve_ocr_record")}
+              reward_cols = {c["name"] for c in inspect(conn).get_columns("palace_reward_log")}
+              assert {"achievement_code", "status", "item_id", "granted_at"}.issubset(reward_cols), reward_cols
+              assert "uk_reward_user_code" in {i["name"] for i in inspect(conn).get_indexes("palace_reward_log")}
           e.dispose()
           PY
 

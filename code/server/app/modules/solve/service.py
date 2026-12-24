@@ -4,6 +4,7 @@
 """
 
 import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -22,6 +23,8 @@ from app.modules.solve.models import (
     REVIEW_STATUS_MASTERED,
     REVIEW_STATUS_NEW,
     REVIEW_STATUS_REVIEWED,
+    SOURCE_MANUAL,
+    STATUS_HINTING,
     STATUS_SOLVED,
     _utcnow,
 )
@@ -63,6 +66,21 @@ SOLVE_MOCK_REPLY = (
     "【是否需核对】\n"
     "是\n"
 )
+SOLVE_OCR_PROMPT = (
+    "请识别图片中的题目，仅输出题干文字；数学公式用简洁 LaTeX 表示（如 $x^2$、\\frac{a}{b}）。"
+    "不要输出解题步骤、答案或任何多余说明。"
+)
+OCR_PLACEHOLDER = "【拍照识题占位】请核对或补充题干后点击求解"
+SOLVE_HINTS_SYSTEM_PROMPT = (
+    "你是一名解题引导老师。只输出一个严格 JSON 数组，恰好包含 3 条中文提示，"
+    "依次为「审题破冰（≤40 字）」「公式搭桥（≤60 字）」「关键点拨」；"
+    "前两层不得出现最终答案或结果数值；不要输出 JSON 以外的任何解释、代码块或 Markdown。"
+)
+SOLVE_HINTS_MOCK = [
+    "请先读题，圈出已知条件与所求",
+    "本题用对应公式连接已知与所求",
+    "梳理关键步骤，先不代入最终结果",
+]
 
 
 def normalize_question(text: str) -> str:
@@ -232,6 +250,62 @@ def _build_solve_messages(question_text: str, subject_tag: str) -> list[dict]:
     ]
 
 
+def _build_hints_messages(question_text: str, subject_tag: str, stuck_point) -> list[dict]:
+    """组装 hints 的 messages：科目（未分类省略）+ 题目 + 可选卡点。"""
+    parts = []
+    if subject_tag and subject_tag != SUBJECT_UNCATEGORIZED:
+        parts.append(f"科目：{subject_tag}")
+    parts.append(f"题目：{question_text}")
+    if stuck_point:
+        parts.append(f"卡点：{stuck_point}")
+    return [
+        {"role": "system", "content": SOLVE_HINTS_SYSTEM_PROMPT},
+        {"role": "user", "content": "\n".join(parts)},
+    ]
+
+
+def _try_parse_hints_json(raw: str):
+    """尝试 json.loads 并按 list / 长度 3 / 全非空字符串强校验；任一不满足返回 None。"""
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(parsed, list) or len(parsed) != 3:
+        return None
+    if not all(isinstance(x, str) and x.strip() for x in parsed):
+        return None
+    return [x.strip() for x in parsed]
+
+
+def _parse_hints(text: str) -> list[str]:
+    """解析模型返回的严格 JSON 数组：兼容 Markdown 围栏与围栏外多余文字（先剥围栏、再按首尾 [] 截取兜底）；
+    必须为 list、长度 3、元素均为非空字符串，否则抛 AIClientError（502）。"""
+    raw = (text or "").strip()
+
+    # 剥离外层 Markdown 围栏（首行 ``` 可带 json/JSON 语言标记，去掉首行与末尾闭合 ```）
+    if raw.startswith("```"):
+        lines = raw.splitlines()
+        if len(lines) >= 2:
+            lines = lines[1:]
+            if lines and lines[-1].strip() == "```":
+                lines = lines[:-1]
+        raw = "\n".join(lines).strip()
+
+    parsed = _try_parse_hints_json(raw)
+    if parsed is not None:
+        return parsed
+
+    # 截取首个 [ 到最后一个 ] 之间（含两端括号）再解析
+    start = raw.find("[")
+    end = raw.rfind("]")
+    if start != -1 and end != -1 and end >= start:
+        parsed = _try_parse_hints_json(raw[start : end + 1])
+        if parsed is not None:
+            return parsed
+
+    raise ai_client.AIClientError()
+
+
 def _format_size_limit(max_bytes: int) -> str:
     if max_bytes >= 1024 * 1024 and max_bytes % (1024 * 1024) == 0:
         return f"{max_bytes // (1024 * 1024)}MB"
@@ -286,12 +360,9 @@ def _dump_wrong(rec) -> dict:
 
 
 def ocr(user_id, file_storage, payload):
-    """SLV-01：拍照识题。校验顺序严格照 brain：
-    ensure_active_user → 取 file（无/空文件名 422）→ 扩展名白名单（422）
-    → read(max_bytes + 1) → 空文件 422 → 超限 413 FILE_TOO_LARGE
-    → 验魔数 422 → OCR_PROVIDER 非 mock 直接 501（先判后写，不留孤儿文件）
-    → save_bytes(namespace="solve") 落盘 → 返回占位题干。
-    mock 阶段不写 solve_session、不扣 AI 额度。"""
+    """SLV-01：拍照识题。校验顺序严格照 brain，随后按 (user_id, image_hash) 命中缓存去重：
+    mock provider 维持占位（不落库、不扣额度）；real provider 调 ai_client.vision_extract 真识图
+    并落 solve_ocr_record 缓存。缓存命中路径严禁调 vision_extract（不重复扣 ocr 额度）。"""
     account_service.ensure_active_user(user_id)
 
     if file_storage is None or not getattr(file_storage, "filename", ""):
@@ -314,17 +385,96 @@ def ocr(user_id, file_storage, payload):
     if ext in (".jpg", ".jpeg") and not raw_bytes.startswith(OCR_JPEG_MAGIC):
         raise ApiError("VALIDATION_ERROR", "无效的 JPEG 图片文件头", 422)
 
-    if solve_settings.ocr_provider() != "mock":
-        raise ApiError("NOT_IMPLEMENTED", "OCR 供应商尚未接入", 501)
+    image_hash = hashlib.sha256(raw_bytes).hexdigest()
+
+    cached = repository.get_ocr_record(user_id, image_hash)
+    if cached is not None:
+        return {
+            "question_text": cached.question_text or "",
+            "image_url": cached.image_url or "",
+            "uncertain_segments": [x for x in (cached.uncertain_segments or []) if isinstance(x, str)],
+        }
+
+    if solve_settings.ocr_provider() == "mock":
+        image_url = storage.save_bytes(user_id, filename, raw_bytes, namespace="solve")
+        subject_tag = normalize_subject_tag(payload.get("subject_tag"))
+        label = f"【拍照识题占位 · {subject_tag}】" if subject_tag != SUBJECT_UNCATEGORIZED else "【拍照识题占位】"
+        return {
+            "question_text": f"{label}请核对或补充题干后点击求解",
+            "image_url": image_url,
+            "uncertain_segments": ["当前为占位识别，请手动补充或修改题干"],
+        }
 
     image_url = storage.save_bytes(user_id, filename, raw_bytes, namespace="solve")
+    mime_type = "image/png" if ext == ".png" else "image/jpeg"
+    db.session.remove()
 
-    subject_tag = normalize_subject_tag(payload.get("subject_tag"))
-    label = f"【拍照识题占位 · {subject_tag}】" if subject_tag != SUBJECT_UNCATEGORIZED else "【拍照识题占位】"
+    try:
+        extracted = ai_client.vision_extract(
+            raw_bytes,
+            mime_type=mime_type,
+            prompt=SOLVE_OCR_PROMPT,
+            user_id=user_id,
+            mock_reply=OCR_PLACEHOLDER,
+        )
+    except ApiError as exc:
+        if exc.code == "AI_QUOTA_EXCEEDED":
+            return {
+                "question_text": f"{OCR_PLACEHOLDER}（今日识图额度已用完，已保留原图归档）",
+                "image_url": image_url,
+                "uncertain_segments": [],
+            }
+        if exc.code == "FILE_TOO_LARGE":
+            return {
+                "question_text": f"{OCR_PLACEHOLDER}（图片超过识图体积上限，已保留原图归档）",
+                "image_url": image_url,
+                "uncertain_segments": [],
+            }
+        # 其它 ApiError（如 502）：清理已落盘的孤儿图，保留原错误码原样上抛
+        storage.delete_stored_file(image_url)
+        raise
+    except Exception:
+        # 非 ApiError 异常（网络/解码等）：同样清理孤儿图后原样上抛，不转成 500
+        storage.delete_stored_file(image_url)
+        raise
+
+    question_text = (extracted or "").strip()
+    # 占位 / 空文本绝不写缓存，直接返回占位回包
+    if not question_text or question_text == OCR_PLACEHOLDER:
+        return {
+            "question_text": OCR_PLACEHOLDER,
+            "image_url": image_url,
+            "uncertain_segments": [],
+        }
+
+    try:
+        repository.create_ocr_record(user_id, {
+            "image_hash": image_hash,
+            "image_url": image_url,
+            "question_text": question_text,
+            "uncertain_segments": [],
+        })
+        db.session.commit()
+    except IntegrityError:
+        # 并发同图撞唯一键：回退到缓存命中结果
+        db.session.rollback()
+        cached = repository.get_ocr_record(user_id, image_hash)
+        if cached is not None:
+            # 并发方先落库胜出：删除本请求刚落盘的文件，按缓存命中返回
+            storage.delete_stored_file(image_url)
+            return {
+                "question_text": cached.question_text or "",
+                "image_url": cached.image_url or "",
+                "uncertain_segments": [x for x in (cached.uncertain_segments or []) if isinstance(x, str)],
+            }
+        raise
+    except Exception:
+        db.session.rollback()
+        raise
     return {
-        "question_text": f"{label}请核对或补充题干后点击求解",
+        "question_text": question_text,
         "image_url": image_url,
-        "uncertain_segments": ["当前为占位识别，请手动补充或修改题干"],
+        "uncertain_segments": [],
     }
 
 
@@ -396,7 +546,7 @@ def get_session(user_id, session_id):
     if not isinstance(session_id, int) or session_id < 1 or session_id > MAX_INT64:
         raise ApiError("NOT_FOUND", "解题记录不存在", 404)
     rec = repository.get_solve_session(user_id, session_id)
-    if rec is None:
+    if rec is None or rec.status != STATUS_SOLVED:
         raise ApiError("NOT_FOUND", "解题记录不存在", 404)
     return _dump_session(rec)
 
@@ -405,7 +555,7 @@ def create_wrong(user_id, payload):
     """SLV-04：一键收入错题本（(user_id, question_hash) 去重，重复 409）。"""
     account_service.ensure_active_user(user_id)
     rec = repository.get_solve_session(user_id, payload["session_id"])
-    if rec is None:
+    if rec is None or rec.status != STATUS_SOLVED:
         raise ApiError("NOT_FOUND", "解题记录不存在", 404)
     h = question_hash(rec.question_text)
     if repository.get_wrong_by_hash(user_id, h) is not None:
@@ -469,13 +619,24 @@ def update_wrong(user_id, wrong_id, payload):
     return {"wrong": _dump_wrong(updated)}
 
 
+def _unlink_palace_resource(user_id, resource_type, resource_id):
+    """跨模块联动解绑记忆宫殿关联物品（延迟导入避免与 palace/service.py 循环依赖）。"""
+    from app.modules.palace import service as palace_service
+
+    unlink_fn = getattr(palace_service, "unlink_by_resource", None)
+    if callable(unlink_fn):
+        unlink_fn(user_id, resource_type, resource_id)
+
+
 def delete_wrong(user_id, wrong_id):
-    """SLV-05：删除错题。"""
+    """SLV-05：删除错题（事务内联动解绑宫殿关联物品，物品保留）。"""
     account_service.ensure_active_user(user_id)
     if not isinstance(wrong_id, int) or wrong_id < 1 or wrong_id > MAX_INT64:
         raise ApiError("NOT_FOUND", "错题不存在", 404)
     if not repository.delete_wrong_question(user_id, wrong_id):
         raise ApiError("NOT_FOUND", "错题不存在", 404)
+    db.session.flush()
+    _unlink_palace_resource(user_id, "wrong", wrong_id)
     db.session.commit()
     return {}
 
@@ -504,15 +665,83 @@ def list_sessions(user_id, params):
     return {"items": [_dump_session_summary(x) for x in rows], "total": total, "page": params["page"]}
 
 
-def hints(user_id, payload):
-    """SLV-07：引导式分步求解。
+def hints(user_id, payload, client_tz=None):
+    """SLV-07：引导式分步求解。首次（question_text）生成三层并建 status='hinting' 草稿；
+    后续（session_id）按层读缓存，不重复调 LLM/扣额度。绝不返回全解字段。"""
+    account_service.ensure_active_user(user_id)
+    level = payload["level"]
 
-    实现步骤：
-    1. 按 user_id 校验会话归属。
-    2. 按卡点返回下一层提示（≤20 字），不直接给全解。
-    3. 最后一步才返回完整过程；V0.1 结果页保留「换种讲法」入口。
-    """
-    raise NotImplementedError("solve.hints 待实现（SLV-07）")
+    if payload.get("session_id") is not None:
+        rec = repository.get_solve_session(user_id, payload["session_id"])
+        if rec is None or rec.status not in (STATUS_HINTING, STATUS_SOLVED):
+            raise ApiError("NOT_FOUND", "解题记录不存在", 404)
+        cached = rec.hints
+        if isinstance(cached, list) and len(cached) == 3 and all(isinstance(x, str) and x for x in cached):
+            return {"session_id": rec.id, "level": level, "hint": cached[level - 1], "total_levels": 3}
+        # solved 老会话无 hints：复用生成流程，写回既有会话 hints，不新建草稿行
+        question_text = rec.question_text or ""
+        subject_tag = rec.subject_tag or ""
+        stuck_point = None
+        chosen_model = solve_settings.solve_llm_model()
+        db.session.remove()
+        full_text = ai_client.complete_chat(
+            _build_hints_messages(question_text, subject_tag, stuck_point),
+            user_id=user_id,
+            client_tz=client_tz,
+            model=chosen_model,
+            max_tokens=solve_settings.solve_llm_max_tokens(),
+            timeout=solve_settings.solve_llm_timeout_seconds(),
+            mock_reply=json.dumps(SOLVE_HINTS_MOCK, ensure_ascii=False),
+        )
+        parsed = _parse_hints(full_text)
+        try:
+            fresh = repository.get_solve_session(user_id, payload["session_id"])
+            if fresh is None:
+                raise ApiError("NOT_FOUND", "解题记录不存在", 404)
+            fresh.hints = parsed
+            db.session.flush()
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            raise
+        return {"session_id": fresh.id, "level": level, "hint": parsed[level - 1], "total_levels": 3}
+
+    question_text = payload["question_text"]
+    subject_tag = normalize_subject_tag(payload.get("subject_tag"))
+    stuck_point = payload.get("stuck_point")
+    chosen_model = solve_settings.solve_llm_model()
+
+    db.session.remove()
+    full_text = ai_client.complete_chat(
+        _build_hints_messages(question_text, subject_tag, stuck_point),
+        user_id=user_id,
+        client_tz=client_tz,
+        model=chosen_model,
+        max_tokens=solve_settings.solve_llm_max_tokens(),
+        timeout=solve_settings.solve_llm_timeout_seconds(),
+        mock_reply=json.dumps(SOLVE_HINTS_MOCK, ensure_ascii=False),
+    )
+    parsed = _parse_hints(full_text)
+
+    try:
+        rec = repository.create_solve_session(user_id, {
+            "subject_tag": subject_tag,
+            "source": SOURCE_MANUAL,
+            "question_text": question_text,
+            "image_url": "",
+            "solution_steps": None,
+            "final_answer": None,
+            "knowledge_tags": None,
+            "needs_review": False,
+            "model": chosen_model,
+            "status": STATUS_HINTING,
+            "hints": parsed,
+        })
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    return {"session_id": rec.id, "level": level, "hint": parsed[level - 1], "total_levels": 3}
 
 
 def variants(user_id, payload):

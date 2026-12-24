@@ -7,10 +7,10 @@
 4. 不抛 ApiError；返回 ORM 对象或标量，禁止把 Query 对象返回出去。
 """
 
-from sqlalchemy import update
+from sqlalchemy import func, update
 
 from app.extensions import db
-from app.modules.palace.models import MAX_INT64, PalaceItem, PalaceRoom
+from app.modules.palace.models import MAX_INT64, PalaceItem, PalaceRewardLog, PalaceRoom
 
 
 def get_room_by_user(user_id):
@@ -104,3 +104,37 @@ def unlink_items_by_resource(user_id, link_type, link_id):
     )
     result = db.session.execute(stmt, execution_options={"synchronize_session": False})
     return result.rowcount
+
+
+def review_total(user_id):
+    """统计 user_id 全部物品 review_count 之和，空结果返回 0。（PLS-06）"""
+    return int(
+        db.session.query(func.coalesce(func.sum(PalaceItem.review_count), 0))
+        .filter(PalaceItem.user_id == user_id)
+        .scalar()
+        or 0
+    )
+
+
+def list_reward_logs(user_id):
+    """按 user_id 查全部奖励日志。（PLS-06）"""
+    return PalaceRewardLog.query.filter_by(user_id=user_id).all()
+
+
+def get_reward_log(user_id, code):
+    """按 (user_id, code) 查单条奖励日志；无则 None。（PLS-06）"""
+    return PalaceRewardLog.query.filter_by(user_id=user_id, achievement_code=code).first()
+
+
+def create_reward_log(user_id, code, status, item_id=None, granted_at=None):
+    """构造 palace_reward_log 并 add + flush（不 commit）。（PLS-06）"""
+    log = PalaceRewardLog(
+        user_id=user_id,
+        achievement_code=code,
+        status=status,
+        item_id=item_id,
+        granted_at=granted_at,
+    )
+    db.session.add(log)
+    db.session.flush()
+    return log

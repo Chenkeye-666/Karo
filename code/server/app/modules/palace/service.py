@@ -1,7 +1,4 @@
-"""palace 服务层：PLS-01 房间初始化 / PLS-02 摆放 / PLS-03 链接 / PLS-04 复习 / PLS-05 移动·重命名·删除·列表。
-
-rewards（PLS-06）与 update_theme（PLS-07）仍抛 NotImplementedError，由全局 handler 转 501。
-"""
+"""palace 服务层：PLS-01 房间初始化 / PLS-02 摆放 / PLS-03 链接 / PLS-04 复习 / PLS-05 移动·重命名·删除·列表 / PLS-06 奖励 / PLS-07 主题切换。"""
 
 from sqlalchemy.exc import IntegrityError
 
@@ -11,8 +8,16 @@ from app.extensions import db
 from app.modules.account import service as account_service
 from app.modules.brain import service as brain_service
 from app.modules.palace import repository
-from app.modules.palace.models import DEFAULT_ITEMS, MAX_INT64, MAX_ITEMS, _utcnow
+from app.modules.palace.models import (
+    DEFAULT_ITEMS,
+    MAX_INT64,
+    MAX_ITEMS,
+    REWARD_CATALOG,
+    THEME_CATALOG,
+    _utcnow,
+)
 from app.modules.solve import service as solve_service
+from app.modules.timer import service as timer_service
 
 _ALLOWED_UNLINK_LINK_TYPES = ("file", "note", "wrong")
 
@@ -57,13 +62,16 @@ def _get_resource(user_id, link_type, link_id):
 
 
 def get_room(user_id):
-    """PLS-01：房间初始化 / 读取。"""
+    """PLS-01：房间初始化 / 读取（含主题解锁状态）。"""
     account_service.ensure_active_user(user_id)
     room = _ensure_room(user_id)
     items = repository.list_items(user_id)
+    metrics = _evaluate_metrics(user_id, room)
+    achieved_codes = _achieved_codes(user_id)
     return {
         "room": {"id": room.id, "theme": room.theme, "grid_w": room.grid_w, "grid_h": room.grid_h},
         "items": [item.to_dict() for item in items],
+        "themes": _dump_themes(metrics, achieved_codes, room.theme),
     }
 
 
@@ -259,11 +267,146 @@ def list_items(user_id):
     return {"items": [item.to_dict() for item in items]}
 
 
+def _evaluate_metrics(user_id, room):
+    """跨模块只读取数（不写对侧库、不 JOIN 对侧表）：签到/连签、智脑未删文件数、宫殿复习总和、物品数。"""
+    timer_stats = timer_service.get_readonly_focus_stats(user_id)
+    return {
+        "total_checkin_days": timer_stats["total_checkin_days"],
+        "max_streak": timer_stats["max_streak"],
+        "file_count": brain_service.list_files(user_id, {"page": 1, "page_size": 1})["total"],
+        "review_total": repository.review_total(user_id),
+        "item_count": repository.count_items(user_id, room.id),
+    }
+
+
+def _achieved_codes(user_id):
+    """返回该用户已达成（granted 与 pending_slot 均算）的奖励成就 code 集合。"""
+    return {log.achievement_code for log in repository.list_reward_logs(user_id)}
+
+
+def _theme_unlocked(theme_id, metrics, *, achieved_codes=frozenset(), current_theme=None):
+    """按冻结字典判定主题是否解锁：library 恒解锁；当前使用主题恒解锁；forest 有 review_5 成就兜底。"""
+    if theme_id == "library":
+        return True
+    if theme_id == current_theme:
+        return True
+    if theme_id == "forest":
+        return (
+            metrics["total_checkin_days"] >= 3
+            or metrics["review_total"] >= 5
+            or "review_5" in achieved_codes
+        )
+    if theme_id == "ocean":
+        return metrics["total_checkin_days"] >= 7 or metrics["review_total"] >= 15
+    return False
+
+
+def _dump_themes(metrics, achieved_codes, current_theme):
+    """主题列表：unlocked 由指标 + 成就兜底实时计算，unlock_condition 原样下发。"""
+    return [
+        {
+            "id": t["id"],
+            "name": t["name"],
+            "unlocked": _theme_unlocked(t["id"], metrics, achieved_codes=achieved_codes, current_theme=current_theme),
+            "unlock_condition": t["unlock_condition"],
+        }
+        for t in THEME_CATALOG
+    ]
+
+
+def _dump_reward(log, entry):
+    """奖励回包元素（7 键）；pending_slot 的 item_id/granted_at 为 null。"""
+    return {
+        "achievement_code": log.achievement_code,
+        "name": entry["name"],
+        "item_type": entry["item_type"],
+        "skin_id": entry["skin_id"],
+        "status": log.status,
+        "item_id": log.item_id,
+        "granted_at": iso_utc(log.granted_at),
+    }
+
+
+def _place_reward_item(room, entry, occupied):
+    """选格并构造奖励物品（is_reward=True），返回 item 或 None（无空位）。"""
+    picked = _pick_slot(room, occupied, 0, 0)
+    if picked is None:
+        return None
+    grid_x, grid_y = picked
+    occupied.add((grid_x, grid_y))
+    item = repository.add_item(room.id, room.user_id, entry["item_type"], grid_x, grid_y, entry["skin_id"], 0, entry["name"])
+    item.is_reward = True
+    return item
+
+
 def rewards(user_id):
-    """PLS-06：奖励物品列表（后续版本）。"""
-    raise NotImplementedError("palace.rewards 待实现（PLS-06）")
+    """PLS-06：奖励物品列表（懒评估 + 行锁内发放/补发 + 满房 pending_slot）。"""
+    account_service.ensure_active_user(user_id)
+    _ensure_room(user_id)
+    db.session.rollback()
+    room = repository.get_room_by_user_for_update(user_id)
+    if room is None:
+        raise ApiError("NOT_FOUND", "房间不存在", 404)
+
+    metrics = _evaluate_metrics(user_id, room)
+    existing = {log.achievement_code: log for log in repository.list_reward_logs(user_id)}
+    occupied = repository.occupied_slots(user_id, room.id)
+    item_count = metrics["item_count"]
+    now = _utcnow()
+
+    items = []
+    for entry in REWARD_CATALOG:
+        code = entry["code"]
+        log = existing.get(code)
+        if log is not None:
+            # 已有日志：单调不倒退——granted 原样沿用；pending_slot 有空位则补发升级
+            if log.status == "pending_slot" and item_count < MAX_ITEMS:
+                item = _place_reward_item(room, entry, occupied)
+                if item is not None:
+                    log.status = "granted"
+                    log.item_id = item.id
+                    log.granted_at = now
+                    item_count += 1
+            items.append(_dump_reward(log, entry))
+            continue
+
+        # 无日志：按当前指标判定；未达成跳过，达成则按「未满 granted / 满房 pending_slot」落库
+        if metrics[entry["metric"]] < entry["threshold"]:
+            continue  # 未达成：不写日志、不进回包
+
+        if item_count < MAX_ITEMS:
+            item = _place_reward_item(room, entry, occupied)
+            if item is not None:
+                log = repository.create_reward_log(user_id, code, "granted", item_id=item.id, granted_at=now)
+                item_count += 1
+            else:
+                log = repository.create_reward_log(user_id, code, "pending_slot")
+        else:
+            log = repository.create_reward_log(user_id, code, "pending_slot")
+
+        items.append(_dump_reward(log, entry))
+
+    db.session.commit()
+    return {"items": items}
 
 
 def update_theme(user_id, payload):
-    """PLS-07：主题切换（后续版本）。"""
-    raise NotImplementedError("palace.update_theme 待实现（PLS-07）")
+    """PLS-07：主题切换（非法 422 由 Schema 拦截；未解锁 409；成功回 {room, themes}）。"""
+    account_service.ensure_active_user(user_id)
+    _ensure_room(user_id)
+    theme = payload["theme"]
+    db.session.rollback()
+    room = repository.get_room_by_user_for_update(user_id)
+    if room is None:
+        raise ApiError("NOT_FOUND", "房间不存在", 404)
+    metrics = _evaluate_metrics(user_id, room)
+    achieved_codes = _achieved_codes(user_id)
+    if not _theme_unlocked(theme, metrics, achieved_codes=achieved_codes, current_theme=room.theme):
+        db.session.rollback()
+        raise ApiError("PALACE_THEME_LOCKED", "该主题尚未解锁", 409)
+    room.theme = theme
+    db.session.commit()
+    return {
+        "room": {"id": room.id, "theme": room.theme, "grid_w": room.grid_w, "grid_h": room.grid_h},
+        "themes": _dump_themes(metrics, achieved_codes, theme),
+    }

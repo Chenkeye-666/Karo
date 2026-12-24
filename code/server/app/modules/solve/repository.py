@@ -3,7 +3,7 @@
 from sqlalchemy import func
 
 from app.extensions import db
-from app.modules.solve.models import SolveSession, WrongQuestion
+from app.modules.solve.models import STATUS_SOLVED, SolveOcrRecord, SolveSession, WrongQuestion
 
 
 def create_solve_session(user_id, fields):
@@ -21,8 +21,8 @@ def get_solve_session(user_id, session_id):
 
 
 def list_solve_sessions(user_id, params):
-    """查 solve_session（user_id + 可选科目筛选），created_at DESC, id DESC 分页；返回 (rows, total)。（SLV-06）"""
-    conditions = [SolveSession.user_id == user_id]
+    """查 solve_session（user_id + status=solved + 可选科目筛选），created_at DESC, id DESC 分页；返回 (rows, total)。（SLV-06）"""
+    conditions = [SolveSession.user_id == user_id, SolveSession.status == STATUS_SOLVED]
     subject_tag = params.get("subject_tag")
     if subject_tag:
         conditions.append(SolveSession.subject_tag == subject_tag)
@@ -99,9 +99,20 @@ def delete_wrong_question(user_id, wrong_id):
     return True
 
 
-def get_solve_hint(user_id, payload):
-    """查 solve_session + 提示状态（user_id）。（SLV-07）"""
-    raise NotImplementedError("solve.get_solve_hint 待实现（SLV-07）")
+def get_ocr_record(user_id, image_hash):
+    """按 (user_id, image_hash) 查拍照识题缓存记录（SLV-01）。"""
+    stmt = db.select(SolveOcrRecord).where(
+        SolveOcrRecord.user_id == user_id, SolveOcrRecord.image_hash == image_hash
+    )
+    return db.session.execute(stmt).scalar_one_or_none()
+
+
+def create_ocr_record(user_id, fields):
+    """插入 solve_ocr_record；add + flush（commit 在 service）。（SLV-01）"""
+    rec = SolveOcrRecord(user_id=user_id, **fields)
+    db.session.add(rec)
+    db.session.flush()
+    return rec
 
 
 def list_variant_questions(user_id, payload):

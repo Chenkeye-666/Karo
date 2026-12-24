@@ -1,4 +1,4 @@
-"""palace 路由：7 个端点已接线；GET /rewards、PATCH /room 仍返回 501 占位。"""
+"""palace 路由：PLS-01~07 端点已接线（房间/物品/链接/复习/列表/奖励/主题）。"""
 
 from flask import Blueprint, g
 
@@ -6,7 +6,7 @@ from app.common.auth import auth_required
 from app.common.errors import get_json_object
 from app.common.response import failure, success
 from app.modules.palace import service as palace_service
-from app.modules.palace.schemas import ItemCreateSchema, ItemLinkSchema, ItemUpdateSchema
+from app.modules.palace.schemas import ItemCreateSchema, ItemLinkSchema, ItemUpdateSchema, ThemeUpdateSchema
 
 bp = Blueprint("palace", __name__, url_prefix="/api/v1/palace")
 
@@ -64,10 +64,11 @@ def list_items():
 @bp.get("/rewards")
 @auth_required
 def list_rewards():
-    return _todo("GET /rewards", "PLS-06", "C", "后续", "后续版本")
+    return success(palace_service.rewards(g.user_id))
 
 
 @bp.patch("/room")
 @auth_required
 def update_theme():
-    return _todo("PATCH /room", "PLS-07", "C", "后续", "后续版本")
+    payload = ThemeUpdateSchema().load(get_json_object())
+    return success(palace_service.update_theme(g.user_id, payload))
