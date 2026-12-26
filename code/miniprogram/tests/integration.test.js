@@ -15,11 +15,12 @@ const account = require('../services/account')
 const { installWx, checkSolvePalace } = require('./serviceHarness')
 const questions = require('../utils/questions')
 
-test('小程序服务层直连 Flask，覆盖账号、计时、学伴、智脑、解题、宫殿 44 个端点', { timeout: 45000 }, async t => {
+test('小程序服务层直连 Flask，逐一核对 V0.2 已开放的 57 个端点', { timeout: 45000 }, async t => {
   const bootstrap = [
     'from app import create_app', 'from app.config import TestingConfig',
     'from werkzeug.serving import make_server',
-    'TestingConfig.AI_DAILY_QUOTA_PER_USER = 2',
+    // 学伴、资料问答、三层提示、完整解题各一次。后两层提示只能读缓存。
+    'TestingConfig.AI_DAILY_QUOTA_PER_USER = 4',
     "s = make_server('127.0.0.1', 0, create_app(TestingConfig))",
     'print(s.server_port, flush=True)', 's.serve_forever()'
   ].join('\n')
@@ -42,7 +43,8 @@ test('小程序服务层直连 Flask，覆盖账号、计时、学伴、智脑�
   })
   const lines = createInterface({ input: server.stdout })
   const [port] = await Promise.race([once(lines, 'line'), once(server, 'exit').then(() => { throw Error('Flask 启动失败') })])
-  const authenticate = installWx('http://127.0.0.1:' + port + '/api/v1')
+  const covered = new Set()
+  const authenticate = installWx('http://127.0.0.1:' + port + '/api/v1', covered)
   // TestingConfig 在本地模拟微信换取 openid，不使用真实微信凭证。
   const wechat = await api.wechatLogin('mock-code', { device_id: 'wx-local', platform: 'ios' })
   assert.equal(wechat.is_new, true)
@@ -50,6 +52,11 @@ test('小程序服务层直连 Flask，覆盖账号、计时、学伴、智脑�
   authenticate(wechat.access_token)
   assert.equal((await api.getMe()).id, wechat.user.id)
   assert.equal((await account.devices()).items[0].device_id, 'wx-local')
+  const empty = await brain.chat({ scope: 'all', question: '导数' }, () => {}).promise
+  assert.deepEqual(empty.citations, [])
+  assert.ok(empty.answer)
+  await account.revoke((await account.devices()).items[0].id)
+  await assert.rejects(api.getMe(), { status: 401 })
   authenticate('')
   const phone = '13900000001'
   const otp = await api.sendOtp(phone)
@@ -108,6 +115,11 @@ test('小程序服务层直连 Flask，覆盖账号、计时、学伴、智脑�
   const older = await twin.history(latest.next_before_id, 1)
   assert.deepEqual(older.items, [pair.user_message])
   assert.equal(older.next_before_id, null)
+  assert.ok((await twin.mood()).emotion)
+  assert.ok(Array.isArray((await twin.proactive()).items))
+  assert.ok(Array.isArray((await twin.memory('学习')).items))
+  await api.updatePrivacy({ personalized_rec: false })
+  assert.equal((await twin.memory('学习')).personalized_enabled, false)
   const file = await brain.upload('tmp', '高数', 'review.txt')
   assert.equal(file.title, 'review.txt')
   assert.equal(file.parse_status, 'ok')
@@ -122,13 +134,30 @@ test('小程序服务层直连 Flask，覆盖账号、计时、学伴、智脑�
   const saved = await brain.note(note.id)
   assert.equal(saved.content_md, '## 定义')
   assert.deepEqual(saved.tags, ['数学'])
+  const notes = await brain.notes({ keyword: '导数', tag: '数学', page: 1, page_size: 20 })
+  assert.equal(notes.items[0].id, note.id)
+  const patch = { version: saved.version, content_md: '导数是函数的瞬时变化率' }
+  assert.equal((await brain.updateNote(note.id, patch)).version, saved.version + 1)
+  await assert.rejects(brain.updateNote(note.id, patch), { status: 409, code: 'NOTE_VERSION_CONFLICT' })
+  const chunks = []
+  const answer = await brain.chat({ scope: 'note', question: '导数' }, text => chunks.push(text)).promise
+  assert.equal(answer.answer, chunks.join(''))
+  assert.equal(answer.citations[0].source_id, note.id)
+  assert.equal(answer.citations[0].source_type, 'note')
   const date = '2026-12-10'
   const diary = await brain.saveDiary({ entry_date: date, mood: '平静', content: '完成复习' })
   assert.equal((await brain.diaries(1, { start_date: date, end_date: date })).items[0].id, diary.id)
   assert.equal((await brain.diaries(1, { start_date: '2026-12-11' })).total, 0)
   await checkSolvePalace(file, note)
+  await assert.rejects(brain.note(note.id), { status: 404 })
+  await assert.rejects(brain.file(file.id), { status: 404 })
   await assert.rejects(twin.send('超额', () => {}).promise, { status: 429, code: 'AI_QUOTA_EXCEEDED' })
   assert.deepEqual((await twin.history()).items, [pair.message, pair.user_message])
   assert.equal((await twin.profile()).intimacy, 2)
-
+  assert.ok((await twin.intimacy('daily_login')).delta > 0)
+  assert.equal((await twin.intimacy('daily_login')).delta, 0)
+  const active = Object.values(api.PATHS).flatMap(Object.values)
+    .filter(e => e.status === '已实现').map(e => e.method + ' ' + e.path)
+  assert.equal(active.length, 57)
+  assert.deepEqual([...covered].sort(), active.sort())
 })

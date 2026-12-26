@@ -13,7 +13,8 @@ const PATHS = {
     profile: { method: 'GET', path: '/account/profile', status: '已实现' },
     privacy: { method: 'PUT', path: '/account/privacy', status: '已实现' },
     questionnaire: { method: 'POST', path: '/account/questionnaire', status: '已实现' },
-    devices: { method: 'GET', path: '/account/devices', status: '已实现' }
+    devices: { method: 'GET', path: '/account/devices', status: '已实现' },
+    deviceRevoke: { method: 'DELETE', path: '/account/devices/{id}', status: '已实现' }
   },
   timer: {
     sessions: { method: 'POST', path: '/timer/sessions', status: '已实现' },
@@ -31,33 +32,36 @@ const PATHS = {
     profile: { method: 'GET', path: '/twin/profile', status: '已实现' },
     messages: { method: 'GET', path: '/twin/messages', status: '已实现' },
     messageSend: { method: 'POST', path: '/twin/messages', status: '已实现' },
-    memorySearch: { method: 'POST', path: '/twin/memory/search', status: '后续' },
-    proactive: { method: 'GET', path: '/twin/proactive', status: '后续' },
+    memorySearch: { method: 'POST', path: '/twin/memory/search', status: '已实现' },
+    proactive: { method: 'GET', path: '/twin/proactive', status: '已实现' },
     intimacy: { method: 'POST', path: '/twin/intimacy', status: '已实现' },
-    mood: { method: 'GET', path: '/twin/mood', status: '后续' }
+    mood: { method: 'GET', path: '/twin/mood', status: '已实现' }
   },
   brain: {
     fileUpload: { method: 'POST', path: '/brain/files', status: '已实现' },
     fileList: { method: 'GET', path: '/brain/files', status: '已实现' },
     fileDetail: { method: 'GET', path: '/brain/files/{id}', status: '已实现' },
+    fileDelete: { method: 'DELETE', path: '/brain/files/{id}', status: '已实现' },
+    noteList: { method: 'GET', path: '/brain/notes', status: '已实现' },
+    noteDelete: { method: 'DELETE', path: '/brain/notes/{id}', status: '已实现' },
     noteCreate: { method: 'POST', path: '/brain/notes', status: '已实现' },
     noteDetail: { method: 'GET', path: '/brain/notes/{id}', status: '已实现' },
-    noteUpdate: { method: 'PATCH', path: '/brain/notes/{id}', status: '后续' },
+    noteUpdate: { method: 'PATCH', path: '/brain/notes/{id}', status: '已实现' },
     diaryCreate: { method: 'POST', path: '/brain/diaries', status: '已实现' },
     diaryList: { method: 'GET', path: '/brain/diaries', status: '已实现' },
-    chat: { method: 'POST', path: '/brain/chat', status: '后续' }
+    chat: { method: 'POST', path: '/brain/chat', status: '已实现' }
   },
   solve: {
     ocr: { method: 'POST', path: '/solve/ocr', status: '已实现' },
     sessionCreate: { method: 'POST', path: '/solve/sessions', status: '已实现' },
     sessionDetail: { method: 'GET', path: '/solve/sessions/{id}', status: '已实现' },
-    sessionList: { method: 'GET', path: '/solve/sessions', status: '后续' },
+    sessionList: { method: 'GET', path: '/solve/sessions', status: '已实现' },
     wrongCreate: { method: 'POST', path: '/solve/wrongs', status: '已实现' },
     wrongList: { method: 'GET', path: '/solve/wrongs', status: '已实现' },
     wrongUpdate: { method: 'PATCH', path: '/solve/wrongs/{id}', status: '已实现' },
     wrongDelete: { method: 'DELETE', path: '/solve/wrongs/{id}', status: '已实现' },
-    hints: { method: 'POST', path: '/solve/hints', status: '后续' },
-    variants: { method: 'POST', path: '/solve/variants', status: '后续' }
+    hints: { method: 'POST', path: '/solve/hints', status: '已实现' },
+    variants: { method: 'POST', path: '/solve/variants', status: '待实现' }
   },
   palace: {
     room: { method: 'GET', path: '/palace/room', status: '已实现' },
@@ -67,8 +71,8 @@ const PATHS = {
     itemLink: { method: 'POST', path: '/palace/items/{id}/link', status: '已实现' },
     itemReview: { method: 'POST', path: '/palace/items/{id}/review', status: '已实现' },
     itemList: { method: 'GET', path: '/palace/items', status: '已实现' },
-    rewards: { method: 'GET', path: '/palace/rewards', status: '后续' },
-    themeUpdate: { method: 'PATCH', path: '/palace/room', status: '后续' }
+    rewards: { method: 'GET', path: '/palace/rewards', status: '已实现' },
+    themeUpdate: { method: 'PATCH', path: '/palace/room', status: '已实现' }
   }
 }
 
@@ -82,10 +86,10 @@ module.exports = {
   fill,
   // ===== 已实现接口封装（页面直接用这些函数，不要手写 URL）=====
   sendOtp(phone) {
-    return request(PATHS.account.otpSend.method, PATHS.account.otpSend.path, { phone })
+    return request(PATHS.account.otpSend.method, PATHS.account.otpSend.path, { phone }, { auth: false })
   },
   login(phone, code, device = {}) {
-    return request(PATHS.account.login.method, PATHS.account.login.path, { phone, code, ...device })
+    return request(PATHS.account.login.method, PATHS.account.login.path, { phone, code, ...device }, { auth: false })
   },
   wechatLogin(code, device = {}) {
     const { method, path } = PATHS.account.wechatLogin
