@@ -1,19 +1,19 @@
 # 接口框架
 
-> `account`（10 端点全部已实现）、`timer`（9 端点全部已实现）、`twin`（8 端点全部已实现）、`brain`（12 端点全部已实现）、`solve`（9 已实现，1 后续）与 `palace`（9 端点全部已实现）共 **57/58** 个端点已实现（V0.2 后端 100% 收官），仅余 `SLV-08` 1 个 V0.3 端点按契约返回 501。开发依据：`../功能实现规格书.md` 与 `../开发排期表.xlsx`。
+> `account`（14 端点全部已实现）、`timer`（9 端点全部已实现）、`twin`（10 端点全部已实现）、`brain`（16 端点全部已实现）、`solve`（9 已实现，1 待 V0.3 实装）、`palace`（9 端点全部已实现）与 `los`（3 端点全部已实现）共 **70/71** 个端点已实现，仅余 `SLV-08` 1 个端点按契约返回 501（完整契约已冻结）。开发依据：`../功能实现规格书.md` 与 `../开发排期表.xlsx`。
 
 ## 目录
 
 ```
 code/
-├── contracts/api.md        58 端点契约（方法/路径/功能号/负责人/Sprint，V0.2 协议冻结）
+├── contracts/api.md        71 端点契约（方法/路径/功能号/负责人/Sprint，V0.3 全员协议冻结）
 ├── server/
-│   ├── schema.sql          22 张建模表（21 张业务表 + ai_daily_quota）+ schema_migration 运维表
-│   ├── migrations/         双库增量迁移脚本 001–025（scripts/migrate.py 幂等执行）
+│   ├── schema.sql          26 张建模表（25 张业务表 + ai_daily_quota）+ schema_migration 运维表
+│   ├── migrations/         双库增量迁移脚本 001–029（scripts/migrate.py 幂等执行）
 │   ├── app/__init__.py     应用工厂 + X-Client-Timezone 校验 + 微信 PATCH 转发白名单
 │   ├── app/common/         信封 / 错误 / JWT / 流式 / 轻量 AI 与视觉识图客户端 / 持久化日配额 / 存储 / 9 科字典
-│   ├── app/modules/<m>/    routes(接口) schemas(入参) service(签名) repository(查询) models(模型)
-│   └── tests/              pytest 用例 439 条（契约/公共底座/6 模块业务/迁移/22 表结构一致性）
+│   ├── app/modules/<m>/    routes(接口) schemas(入参) service(签名) repository(查询) models(模型)（7 模块含 los）
+│   └── tests/              pytest 用例 468 条（契约/公共底座/7 模块业务/迁移/26 表结构一致性）
 └── miniprogram/            小程序 7 页（W5–W7 全收官，83 条前端单测覆盖 57/57 已开放端点）
 ```
 
