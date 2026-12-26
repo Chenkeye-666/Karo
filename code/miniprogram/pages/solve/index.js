@@ -3,8 +3,24 @@ const api = require('../../services/solve')
 const { selectLink } = require('../../utils/link')
 const stringList = value => Array.isArray(value) && value.every(s => typeof s === 'string')
 const { subjects, subjectOf } = require('../../utils/subjects')
+const { localDate } = require('../../utils/format')
+const { readableMath } = require('../../utils/mathText')
 const statuses = ['全部状态', '待复习', '已重做', '已掌握']
 const codes = ['', 'new', 'reviewed', 'mastered']
+
+// 翻页间可能新增记录。只追加尚未展示的行，保留已展开的答案、错因草稿。
+function appendPage(page, key, rows, append, total, next) {
+  const existing = append ? page.data[key] : []
+  const seen = new Set(existing.map(row => row.id))
+  let count = existing.length
+  for (const row of rows) {
+    if (seen.has(row.id)) continue
+    seen.add(row.id)
+    next[key + '[' + count++ + ']'] = row
+  }
+  next[key === 'history' ? 'historyMore' : 'more'] = rows.length > 0 && count < total
+  page.setData(next)
+}
 
 // 片段来自 OCR，按字面量定位，避免把 LaTeX 解释为正则表达式。
 function proofread(text, segments) {
@@ -28,9 +44,9 @@ Page({
     filterSubject: 0, filterStatus: 0, question: '', partial: '', source: 'manual', imageUrl: '', uncertain: [],
     result: null, sessionId: null, wrongs: [], busy: false, saved: false, loaded: false, error: '' },
   onShow() { if (!wx.getStorageSync('token')) wx.reLaunch({ url: '/pages/login/index' }) },
-  onUnload() { this.closed = true; if (this.task) this.task.abort() },
+  onUnload() { this.closed = true; this.serial = this.historySerial = null; this.stop() },
   tab(e) {
-    if (this.data.busy) return
+    if (this.data.busy || this.data.drawer) return
     const tab = e.currentTarget.dataset.tab
     this.serial = (this.serial || 0) + 1
     this.setData({ tab, error: '' })
@@ -38,6 +54,7 @@ Page({
   },
   invalidate(patch) { this.setData({ hints: [], hintId: null, proof: [], result: null, sessionId: null, saved: false, newReason: '', partial: '', error: '', ...patch }) },
   input(e) {
+    if (this.data.busy || this.data.drawer) return
     const question = e.detail.value
     if (!question.trim()) this.invalidate({ question, source: 'manual', imageUrl: '', uncertain: [] })
     else this.invalidate({ question, proof: this.data.uncertain.length ? proofread(question, this.data.uncertain) : [] })
@@ -45,26 +62,37 @@ Page({
   resetQuestion() {
     if (!this.data.busy) this.invalidate({ question: '', source: 'manual', imageUrl: '', uncertain: [] })
   },
-  subjectChange(e) { this.invalidate({ proof: this.data.proof, subjectIndex: Number(e.detail.value), subject: subjects[e.detail.value] }) },
+  subjectChange(e) {
+    const index = Number(e.detail.value)
+    if (this.data.busy || index === this.data.subjectIndex) return
+    this.invalidate({ proof: this.data.proof, subjectIndex: index, subject: subjects[index] })
+  },
   async photo() {
     if (this.data.busy) return
-    this.setData({ busy: true, error: '' })
+    this.setData({ busy: true, recognizing: true, error: '' })
     try {
       const media = await new Promise((resolve, reject) => wx.chooseMedia({ count: 1, mediaType: ['image'], sourceType: ['album','camera'], success: resolve, fail: reject }))
       const file = media.tempFiles[0]
+      if (this.closed) return
       if (!/\.(png|jpe?g)$/i.test(file.tempFilePath)) throw new Error('请选择 PNG、JPG 或 JPEG 图片')
       if (file.size > 10 * 1024 * 1024) throw new Error('图片超过 10 MB，请重新选择')
       const data = await api.ocr(file.tempFilePath, this.data.subject)
+      if (this.closed) return
       if (typeof data.question_text !== 'string' || !data.question_text.trim()) throw new Error('没有识别到题干，请重拍或手输')
       if (data.uncertain_segments !== undefined && !stringList(data.uncertain_segments)) {
         throw new Error('识别结果格式异常，请重拍或手输')
       }
-      const placeholder = (data.uncertain_segments || []).some(text => text.includes('占位识别'))
-      this.invalidate({ proof: !placeholder && data.uncertain_segments && data.uncertain_segments.length ?
-        proofread(data.question_text, data.uncertain_segments) : [], question: placeholder ? '' : data.question_text, source: 'photo', imageUrl: data.image_url || '', uncertain: data.uncertain_segments || [] })
+      // 额度或体积超限时，真视觉服务也可能返回 200 和占位题干，不能拿它继续扣费求解。
+      const uncertain = data.uncertain_segments || []
+      const text = data.question_text.trim()
+      const placeholder = text.startsWith('【拍照识题占位') || uncertain.some(s => s.includes('占位识别'))
+      const reason = text.includes('额度') ? '今日识图额度已用完' : text.includes('体积') ? '图片超过识图上限' : '未识别到有效题目'
+      this.invalidate({ proof: !placeholder && uncertain.length ? proofread(text, uncertain) : [],
+        question: placeholder ? '' : text, source: 'photo', imageUrl: data.image_url || '',
+        uncertain: placeholder ? [] : uncertain, error: placeholder ? reason + '，请手动输入题干。' : '' })
     } catch (e) {
-      if (!/cancel/.test(e.errMsg || '')) this.setData({ error: e.message || '无法读取图片，请重拍或手输' })
-    } finally { this.setData({ busy: false }) }
+      if (!this.closed && !/cancel/.test(e.errMsg || '')) this.setData({ error: e.message || '无法读取图片，请重拍或手输' })
+    } finally { if (!this.closed) this.setData({ busy: false, recognizing: false }) }
   },
   openHistory() {
     if (this.data.busy) return
@@ -81,6 +109,7 @@ Page({
   },
   async historyPage(e) {
     const append = !!(e && e.currentTarget.dataset.more)
+    if (append && (!this.data.historyMore || this.data.historyLoading)) return
     const serial = this.historySerial = {}
     const page = append ? this.lastHistory + 1 : 1
     const query = { page, page_size: 20 }
@@ -89,9 +118,10 @@ Page({
     try {
       const data = await api.history(query)
       if (this.closed || serial !== this.historySerial) return
-      const history = append ? this.data.history.concat(data.items) : data.items
       this.lastHistory = page
-      this.setData({ history, historyMore: !!data.items.length && history.length < data.total })
+      const rows = data.items.map(item => ({ ...item, date: item.created_at ? localDate(item.created_at) : '',
+        preview: readableMath(item.question_text).slice(0, 100) }))
+      appendPage(this, 'history', rows, append, data.total, {})
     } catch (err) {
       if (!this.closed && serial === this.historySerial) this.setData({ historyError: err.message })
     } finally {
@@ -103,30 +133,32 @@ Page({
     if (!item || this.data.busy) return
     this.closeHistory()
     const subject = subjectOf(item.subject_tag)
-    this.invalidate({ sessionId: item.id, question: item.question_text, subject, subjectIndex: subjects.indexOf(subject),
+    this.invalidate({ tab: 'solve', sessionId: item.id, question: item.question_text, subject, subjectIndex: subjects.indexOf(subject),
       source: item.source || 'manual', imageUrl: item.image_url || '', uncertain: [] })
     return this.detail()
   },
   async hint() {
     const { question, subject, hints, hintId, busy } = this.data
-    if (!question.trim() || busy || hints.length >= 3) return
-    this.setData({ busy: true, error: '' })
+    if (!question.trim() || busy || this.data.sessionId || hints.length >= 3) return
+    if (question.trim().length > 2000) return this.setData({ error: '请将题干缩短到 2000 字以内' })
+    this.setData({ busy: true, hinting: true, error: '' })
     try {
       const payload = hintId ? { session_id: hintId, level: hints.length + 1 } :
         { question_text: question.trim(), subject_tag: subject, level: 1 }
       const data = await api.hint(payload)
       if (!Number.isInteger(data.session_id) || data.session_id <= 0 || (hintId && hintId !== data.session_id) ||
-          data.level !== payload.level || typeof data.hint !== 'string' || !data.hint.trim()) throw Error('提示内容不完整，请重试')
-      if (!this.closed) this.setData({ hintId: data.session_id, hints: hints.concat(data.hint) })
+          data.level !== payload.level || data.total_levels !== 3 ||
+          typeof data.hint !== 'string' || !data.hint.trim()) throw Error('提示内容不完整，请重试')
+      if (!this.closed) this.setData({ hintId: data.session_id, hints: hints.concat(readableMath(data.hint)) })
     } catch (err) { if (!this.closed) this.setData({ error: err.message }) }
-    finally { if (!this.closed) this.setData({ busy: false }) }
+    finally { if (!this.closed) this.setData({ busy: false, hinting: false }) }
   },
   stop() {
     if (this.task) this.task.abort()
   },
   async solve() {
     const question = this.data.question.trim()
-    if (this.data.busy || !question) return
+    if (this.data.busy || this.data.sessionId || !question) return
     if (question.length > 2000) return this.setData({ error: '请将题干缩短到 2000 字以内' })
     this.invalidate({ busy: true, generating: true, proof: this.data.proof,
       hints: this.data.hints, hintId: this.data.hintId || null })
@@ -167,7 +199,10 @@ Page({
           typeof result.final_answer !== 'string' || typeof result.needs_review !== 'boolean') {
         throw new Error('解题详情不完整，请重新读取')
       }
-      if (id === this.data.sessionId && !this.closed) this.setData({ result, partial: '', error: '' })
+      if (id === this.data.sessionId && !this.closed) this.setData({
+        result: { ...result, solution_steps: result.solution_steps.map(readableMath), final_answer: readableMath(result.final_answer) },
+        partial: '', error: ''
+      })
     } catch (e) { if (!this.closed && id === this.data.sessionId) this.setData({ error: e.message }) }
   },
   newReason(e) { this.setData({ newReason: e.detail.value }) },
@@ -176,17 +211,19 @@ Page({
     this.setData({ busy: true, error: '' })
     try {
       await api.save(this.data.sessionId, (this.data.newReason || '').trim())
-      this.setData({ saved: true })
+      if (!this.closed) this.setData({ saved: true })
     }
     catch (e) {
+      if (this.closed) return
       const duplicate = e.status === 409 && e.code === 'WRONG_DUPLICATE'
       this.setData({ error: duplicate ? '此题已在错题本中' : e.message, saved: duplicate })
     }
-    finally { this.setData({ busy: false }) }
+    finally { if (!this.closed) this.setData({ busy: false }) }
   },
   filter(e) { this.setData({ [e.currentTarget.dataset.key]: Number(e.detail.value) }); this.list() },
   async list(e) {
     const append = !!(e && e.currentTarget.dataset.more)
+    if (append && (!this.data.more || this.data.listing || this.data.busy)) return
     const page = append ? this.bookPage + 1 : 1
     const query = { page, page_size: 20 }, serial = (this.serial || 0) + 1
     this.serial = serial
@@ -196,10 +233,10 @@ Page({
     try {
       const { items, total } = await api.list(query)
       if (serial !== this.serial || this.closed) return
-      const rows = items.map(x => ({ ...x, label: statuses[codes.indexOf(x.review_status)] }))
-      const wrongs = append ? this.data.wrongs.concat(rows) : rows
+      const rows = items.map(x => ({ ...x, preview: readableMath(x.question_text),
+        answerText: readableMath(x.answer), label: statuses[codes.indexOf(x.review_status)] }))
       this.bookPage = page
-      this.setData({ loaded: true, wrongs, more: !!rows.length && wrongs.length < total })
+      appendPage(this, 'wrongs', rows, append, total, { loaded: true })
     } catch (err) { if (serial === this.serial) this.setData({ error: err.message }) }
     finally { if (serial === this.serial) this.setData({ listing: false }) }
   },
@@ -215,21 +252,26 @@ Page({
     this.setData({ busy: true, error: '' })
     try {
       if (action === 'remove') {
-        const yes = await new Promise(resolve => wx.showModal({ title: '从错题本移除？', content: item.question_text.slice(0, 80), success: r => resolve(r.confirm), fail: () => resolve(false) }))
-        if (!yes) return
+        const yes = await new Promise(resolve => wx.showModal({ title: '从错题本移除？',
+          content: '关联的宫殿物品会保留并解除绑定。\n' + (item.preview || item.question_text).slice(0, 80),
+          success: r => resolve(r.confirm), fail: () => resolve(false) }))
+        if (!yes || this.closed) return
         await api.remove(item.id)
+        if (this.closed) return
+        if (item.session_id && item.session_id === this.data.sessionId) this.setData({ saved: false })
       } else {
         const patch = { wrong_reason: item.wrong_reason || '' }
         if (action === 'mastered' || action === 'reviewed') patch.review_status = action
         const { wrong } = await api.update(item.id, patch)
+        if (this.closed) return
         if (action === 'reason') {
           this.setData({ ['wrongs[' + index + ']']: { ...item, ...wrong } })
           return
         }
       }
       await this.list()
-    } catch (e) { this.setData({ error: e.message }) }
-    finally { this.setData({ busy: false }) }
+    } catch (e) { if (!this.closed) this.setData({ error: e.message }) }
+    finally { if (!this.closed) this.setData({ busy: false }) }
   },
   link(e) {
     const item = this.data.wrongs[e.currentTarget.dataset.index]

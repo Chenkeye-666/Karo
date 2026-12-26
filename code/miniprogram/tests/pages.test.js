@@ -140,6 +140,10 @@ test('验证码备用入口可切换，仅开发版展示测试码', async t => 
     p.toggleLogin()
     assert.equal(p.data.phoneMode, true)
     p.setData({ phone: '13900000001' })
+    const before = api.sendOtp.mock.callCount()
+    p.sendCode()
+    assert.equal(api.sendOtp.mock.callCount(), before)
+    p.setData({ agreed: true })
     p.sendCode()
     await Promise.resolve()
     p.onUnload()
@@ -147,6 +151,24 @@ test('验证码备用入口可切换，仅开发版展示测试码', async t => 
     p.toggleLogin()
     assert.equal(p.data.phoneMode, false)
   }
+})
+
+test('短信发送时禁止换号，换号清除旧验证码，退出页面不启动倒计时', async t => {
+  const api = require('../services/api'), p = page('login')
+  global.wx = { showToast() {}, getAccountInfoSync: () => ({ miniProgram: { envVersion: 'develop' } }) }
+  p.setData({ agreed: true, phone: '13900000001', devCode: '123456', code: '123456' })
+  p.onPhoneInput({ detail: { value: '13900000002' } })
+  assert.deepEqual([p.data.devCode, p.data.code], ['', ''])
+  let finish
+  t.mock.method(api, 'sendOtp', () => new Promise(resolve => { finish = resolve }))
+  const pending = p.sendCode()
+  p.onPhoneInput({ detail: { value: '13900000003' } })
+  assert.equal(p.data.phone, '13900000002')
+  p.onUnload()
+  finish({ dev_code: '654321' })
+  await pending
+  assert.equal(p.data.countdown, 0)
+  assert.equal(p.data.devCode, '')
 })
 
 test('学伴成功后采用持久化消息，断流保留待发内容', async t => {
@@ -844,10 +866,63 @@ test('OCR 保留公式字面量与照片来源，改题后清空提示', () => {
   assert.deepEqual(p.data.hints, [])
 })
 
+test('识图超额的 200 占位不提交模型，手动输入仍保留照片', async t => {
+  const api = require('../services/solve'), p = page('solve')
+  global.wx = { chooseMedia: opts => opts.success({ tempFiles: [{ tempFilePath: 'photo.jpg', size: 2000 }] }) }
+  t.mock.method(api, 'ocr', async () => ({
+    image_url: 'photo-url', question_text: '【拍照识题占位】请核对或补充题干后点击求解（今日识图额度已用完，已保留原图归档）',
+    uncertain_segments: []
+  }))
+  t.mock.method(api, 'hint', async () => ({}))
+  t.mock.method(api, 'solve', () => ({}))
+  await p.photo()
+  await p.hint()
+  await p.solve()
+  assert.equal(p.data.question, '')
+  assert.match(p.data.error, /额度/)
+  assert.equal(api.solve.mock.callCount() + api.hint.mock.callCount(), 0)
+  p.input({ detail: { value: '求极限' } })
+  assert.equal(p.data.imageUrl, 'photo-url')
+  assert.equal(p.data.error, '')
+})
+
+test('简单公式转写上下标，复杂公式无损保留，不改变原题', () => {
+  const { readableMath } = require('../utils/mathText')
+  assert.equal(readableMath('$x^2 - 7x + 12 = 0$'), 'x² - 7x + 12 = 0')
+  assert.equal(readableMath('$x_1=3$，$x_{2}=4$'), 'x₁=3，x₂=4')
+  assert.equal(readableMath('$12$，$\\Delta=b^2-4ac$'), '12，Δ=b²-4ac')
+  const complex = '$x=\\frac{a}{b}$'
+  assert.equal(readableMath(complex), complex)
+  assert.equal(readableMath('从 $5 到 $6'), '从 $5 到 $6')
+})
+
+test('错题更新后翻页去重，跨页重叠不会丢失当前草稿', async t => {
+  const api = require('../services/solve'), p = page('solve')
+  t.mock.method(api, 'list', async q => ({ items: q.page === 1 ? [{ id: 1 }] : [{ id: 1 }, { id: 2 }], total: 2 }))
+  await p.list()
+  p.reason({ ...event({ index: 0 }), detail: { value: '草稿' } })
+  await p.list(event({ more: true }))
+  assert.deepEqual(p.data.wrongs.map(w => w.id), [1, 2])
+  assert.equal(p.data.wrongs[0].wrong_reason, '草稿')
+})
+
+test('提示总层数错误不得推进，已完成的会话不重复调用求解', async t => {
+  const api = require('../services/solve'), p = page('solve')
+  t.mock.method(api, 'hint', async () => ({ session_id: 10, level: 1, total_levels: 2, hint: '错误层数' }))
+  t.mock.method(api, 'solve', () => ({}))
+  p.setData({ question: '测试' })
+  await p.hint()
+  assert.match(p.data.error, /不完整/)
+  assert.deepEqual(p.data.hints, [])
+  p.setData({ sessionId: 4 })
+  await p.solve()
+  assert.equal(api.solve.mock.callCount(), 0)
+})
+
 test('分层提示只取当前层，不提前展示答案，最多三次', async t => {
   const api = require('../services/solve'), p = page('solve')
   p.setData({ question: '方程' })
-  t.mock.method(api, 'hint', async ({ level }) => ({ level, session_id: 1, hint: String(level), final_answer: '不可展示' }))
+  t.mock.method(api, 'hint', async ({ level }) => ({ level, session_id: 1, total_levels: 3, hint: String(level), final_answer: '不可展示' }))
   for (let n = 0; n < 4; n++) await p.hint()
   assert.equal(api.hint.mock.callCount(), 3)
   assert.deepEqual(api.hint.mock.calls[1].arguments[0], { level: 2, session_id: 1 })
