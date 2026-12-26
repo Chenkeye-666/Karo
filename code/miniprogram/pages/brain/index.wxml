@@ -2,14 +2,16 @@
   <view class="header between"><view><view class="title">我的学习库</view><view class="muted">资料、笔记和每天的收获</view></view><image class="orbit" src="/assets/orbit.png"/></view>
   <view class="chips tabs"><view wx:for="{{sections}}" wx:key="key" class="chip {{tab === item.key ? 'selected' : ''}}" data-tab="{{item.key}}" bindtap="tab">{{item.label}}</view></view>
   <view class="notice" wx:if="{{error}}">{{error}}</view>
+  <view class="hint" wx:if="{{listing}}">正在读取…</view>
   <block wx:if="{{tab === 'files'}}">
-    <view wx:if="{{file}}" class="card spaced"><view class="section-title">{{file.title}}</view><view class="muted">{{file.statusLabel}}</view>
+    <view wx:if="{{file}}" class="card spaced"><view class="section-title" id="file-title">{{file.title}}</view><view class="muted">{{file.statusLabel}}</view>
+      <text wx:if="{{fromChat}}" class="link" bindtap="closeFile">‹ 返回问答</text>
       <button wx:if="{{file.parse_status === 'parsing'}}" class="btn-ghost spaced" disabled="{{busy}}" data-id="{{file.id}}" bindtap="fileDetail">刷新解析进度</button>
       <button wx:if="{{file.parse_status === 'failed'}}" class="btn-ghost spaced" disabled="{{busy}}" bindtap="upload">重选原文件并重试</button>
       <view>{{file.summary}}</view>
-      <view wx:for="{{parts}}" wx:key="seq" class="hint {{fromChat && item.seq === citedSeq ? 'cited' : ''}}"><text user-select>{{item.content}}</text></view>
-      <view class="between"><text wx:if="{{offset}}" class="link" data-step="-10" bindtap="chunkPage">上一页</text>
-        <text wx:if="{{hasNext}}" class="link" data-step="10" bindtap="chunkPage">下一页</text></view>
+      <view wx:for="{{parts}}" wx:key="seq" id="chunk-{{item.seq}}" class="hint {{fromChat && item.seq === citedSeq ? 'cited' : ''}}"><text user-select>{{item.content}}</text></view>
+      <view class="between"><text wx:if="{{offset}}" class="link" data-step="-1" bindtap="chunkPage">上一页</text>
+        <text wx:if="{{hasNext}}" class="link" data-step="1" bindtap="chunkPage">下一页</text></view>
       <button wx:if="{{file.parse_status === 'ok'}}" class="btn-primary spaced" data-type="file" bindtap="link">绑定到记忆宫殿</button><button class="btn-ghost spaced" disabled="{{busy}}" bindtap="closeFile">{{fromChat ? '返回问答' : '返回资料'}}</button>
       <view wx:if="{{!fromChat}}" class="link delete" bindtap="removeResource">删除资料</view></view>
     <block wx:else><view class="card spaced"><input disabled="{{busy}}" class="field-input" maxlength="64" value="{{keyword}}" data-key="keyword" bindinput="input" bindconfirm="list" placeholder="搜索资料名称"/>
@@ -26,7 +28,9 @@
   <block wx:elif="{{tab === 'notes'}}">
     <block wx:if="{{!note}}">
     <view class="card spaced"><view class="section-title">{{editing ? '编辑笔记' : '写笔记'}}</view><input disabled="{{busy}}" class="field-input" maxlength="128" value="{{title}}" data-key="title" bindinput="input" placeholder="笔记标题"/><input disabled="{{busy}}" class="field-input spaced" maxlength="659" value="{{tags}}" data-key="tags" bindinput="input" placeholder="标签，用逗号分隔（可选）"/>
-      <textarea disabled="{{busy}}" class="spaced" maxlength="20000" value="{{markdown}}" data-key="markdown" bindinput="input" placeholder="用 Markdown 记录思路…"/><button class="btn-primary spaced" data-copy="{{conflict}}" disabled="{{busy || !title || !markdown}}" bindtap="saveNote">{{conflict ? '另存为新笔记' : '保存笔记'}}</button>
+      <textarea disabled="{{busy}}" class="spaced" maxlength="20000" value="{{markdown}}" data-key="markdown" bindinput="input" placeholder="用 Markdown 记录思路…"/>
+      <view wx:if="{{conflict}}" class="hint">原笔记已变更，可另存当前草稿，或放弃修改后重新打开。</view>
+      <button class="btn-primary spaced" data-copy="{{conflict}}" disabled="{{busy || !title || !markdown}}" bindtap="saveNote">{{conflict ? '另存为新笔记' : '保存笔记'}}</button>
       <view wx:if="{{editing}}" class="link" bindtap="cancelEdit">放弃修改</view>
     </view>
     <view class="card" wx:if="{{!editing}}">
@@ -41,7 +45,8 @@
     </view>
     </block>
     <view wx:else class="card spaced">
-      <view class="between"><view class="section-title">{{note.title}}</view><text wx:if="{{!fromChat}}" class="link" bindtap="editNote">编辑</text></view>
+      <view class="between" id="note-title"><view class="section-title">{{note.title}}</view><text wx:if="{{!fromChat}}" class="link" bindtap="editNote">编辑</text></view>
+      <text wx:if="{{fromChat}}" class="link" bindtap="closeNote">‹ 返回问答</text>
       <view class="chips"><text class="chip" wx:for="{{note.tags}}" wx:key="*this">{{item}}</text></view>
       <view class="spaced"><text user-select>{{note.content_md}}</text></view>
       <button class="btn-primary spaced" data-type="note" bindtap="link">绑定到记忆宫殿</button>
@@ -60,7 +65,7 @@
     <view class="card" wx:if="{{asking || answer}}">
       <view class="accent">{{asked}}</view>
       <view class="cited spaced"><text user-select>{{answer || partial || '正在查找相关内容…'}}</text></view>
-      <view wx:if="{{citations.length}}" class="section-title spaced">引用来源</view>
+      <view wx:if="{{citations.length}}" id="sources" class="section-title spaced">引用来源</view>
       <view wx:elif="{{answer}}" class="hint">本次没有可引用的资料。</view>
       <view wx:for="{{citations}}" wx:key="index" class="source" data-index="{{index}}" bindtap="citation">
         <view class="accent">{{index + 1}} · {{item.title}} ›</view>
