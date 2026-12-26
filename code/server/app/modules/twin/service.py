@@ -1,4 +1,4 @@
-"""twin 服务层：全部 8 个端点（TWN-01~08）已实现，覆盖长期记忆与情绪感知主动消息。"""
+"""twin 服务层：全部 10 个端点（TWN-01~08，含 V0.3 长期记忆检索/管理与主动关怀）已实现。"""
 
 from datetime import datetime, timedelta, timezone
 import re
@@ -6,6 +6,7 @@ import re
 from sqlalchemy.exc import IntegrityError
 
 from app.common import ai_client
+from app.common.errors import ApiError
 from app.common.response import iso_utc
 from app.common.streaming import ndjson_delta, ndjson_done
 from app.extensions import db
@@ -15,6 +16,7 @@ from app.modules.twin import repository
 from app.modules.twin.models import utcnow_naive
 
 DEFAULT_AVATAR_ID = "a1"
+MAX_INT64 = (1 << 63) - 1
 TWIN_CHAT_MAX_TOKENS = 2048
 TWIN_MEMORY_CHAT_TOP_K = 5
 PROACTIVE_DAILY_LIMIT = 2
@@ -499,6 +501,37 @@ def search_memory(user_id: int, payload: dict) -> dict:
     }
 
 
+def list_memories(user_id: int, params: dict) -> dict:
+    """TWN-04：分页查看本人长期记忆（支持按 memory_type 筛选；关闭 personalized_rec 时仍允许用户查看与清理旧记忆）。"""
+    portrait = account_service.get_portrait_snapshot(user_id)
+    personalized_enabled = _privacy_flag(portrait, "personalized_rec", default=True)
+    items, total = repository.paginate_twin_memories(
+        user_id,
+        memory_type=params.get("memory_type"),
+        page=params["page"],
+        page_size=params["page_size"],
+    )
+    return {
+        "items": [mem.to_dict() for mem in items],
+        "total": total,
+        "page": params["page"],
+        "personalized_enabled": personalized_enabled,
+    }
+
+
+def delete_memory(user_id: int, memory_id: int) -> dict:
+    """TWN-04：手动删除本人单条长期记忆（越权或不存在返回 404 NOT_FOUND，成功固定返回 {}）。"""
+    account_service.ensure_active_user(user_id)
+    if memory_id < 1 or memory_id > MAX_INT64:
+        raise ApiError("NOT_FOUND", "记忆不存在或不属于当前用户", 404)
+    deleted = repository.delete_twin_memory(user_id, memory_id)
+    if not deleted:
+        db.session.rollback()
+        raise ApiError("NOT_FOUND", "记忆不存在或不属于当前用户", 404)
+    db.session.commit()
+    return {}
+
+
 def _evaluate_proactive_candidate(
     portrait: dict,
     profile,
@@ -656,4 +689,28 @@ def get_mood(user_id: int, client_tz=None) -> dict:
         "tone_guidance": _EMOTION_GUIDANCE[emotion],
         "reduce_push": meta["reduce_push"],
         "updated_at": iso_utc(profile.updated_at) if profile is not None else None,
+    }
+
+
+def export_user_data(user_id: int) -> dict:
+    """供 account ACC-08 只读导出本人学伴数据（纯 dict，绝不触发建档或写库）。"""
+    profile = repository.get_twin_profile(user_id)
+    messages, next_before_id = repository.list_twin_messages(user_id, limit=500)
+    memories = repository.list_twin_memories(user_id, limit=memory_engine.MAX_MEMORIES_PER_USER)
+    notifications = repository.list_proactive_messages(user_id, limit=200)
+    return {
+        "profile": (
+            {
+                "avatar_id": profile.avatar_id,
+                "emotion": profile.emotion,
+                "intimacy": int(profile.intimacy or 0),
+                "updated_at": iso_utc(profile.updated_at),
+            }
+            if profile is not None
+            else None
+        ),
+        "messages": [m.to_dict() for m in messages],
+        "memories": [m.to_dict() for m in memories],
+        "notifications": [n.to_dict() for n in notifications],
+        "truncated": next_before_id is not None or len(notifications) >= 200,
     }
