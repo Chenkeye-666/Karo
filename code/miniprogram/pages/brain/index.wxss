@@ -5,3 +5,8 @@ picker {color:#6253c6}
 textarea {height:270rpx}
 .imports {display:flex;gap:16rpx}
 .imports button {flex:1}
+.cited {background:#f2f0ff;padding:24rpx;border-radius:22rpx;white-space:pre-wrap;word-break:break-all}
+.source {border-bottom:1rpx solid #ededf7;padding-top:18rpx}
+.delete {text-align:center;color:#b93d50;margin-top:16rpx}
+.row .summary {text-align:left;max-width:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.filename {min-width:0;word-break:break-all}

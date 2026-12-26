@@ -1,21 +1,51 @@
-<view class="page">
-  <view class="between room-title"><view><view class="gold">我的房间　 /　01</view><view class="title">星夜书房</view></view><text bindtap="refreshItems">刷新布局</text></view>
+<view class="page {{room.theme === 'forest' ? 'forest' : room.theme === 'ocean' ? 'ocean' : ''}}">
+  <view class="between room-title"><view><view class="gold">我的房间　 /　01</view><view class="title">{{themeName || '星夜书房'}}</view></view><text bindtap="retry">{{busy && !panel ? '同步中…' : '刷新布局'}}</text></view>
   <image class="room-hero" src="/assets/palace.jpg" mode="aspectFit"/>
+  <view class="between room-title" wx:if="{{room}}"><text class="link" bindtap="showThemes">切换主题 ›</text><text class="link" bindtap="showRewards">我的奖励 ›</text></view>
   <view class="shelf"><view wx:for="{{icons}}" wx:key="*this" data-index="{{index}}" bindtap="pick" class="object {{type === index ? 'chosen' : ''}}"><image src="/assets/{{item}}-on.png"/>{{typeLabels[index]}}</view></view>
   <view class="card" wx:if="{{pending}}"><view class="section-title">待绑定 · {{pending.title}}</view><view class="muted">选择房间中的物品，然后确认绑定。</view><text class="link" bindtap="cancelLink">取消绑定</text></view>
-  <view wx:if="{{error}}" class="notice">{{error}} <text bindtap="load" class="link">重新读取房间</text></view>
+  <view wx:if="{{error}}" class="notice">{{error}} <text bindtap="retry" class="link">重新读取房间</text></view>
   <block wx:if="{{room}}"><view class="card"><view class="between"><view class="section-title">房间布局</view><text class="muted">{{items.length}} / 20 件</text></view><view class="hint">{{moving ? '点一个空格作为新位置' : '先选上方物品，再点空格摆放。点已有物品复习。'}}</view>
     <view class="grid" style="grid-template-columns:repeat({{room.grid_w}}, 1fr)"><view wx:for="{{cells}}" wx:key="index" class="cell {{item.item ? 'filled' : ''}} {{selected.index === item.index ? 'active' : ''}}" data-index="{{item.index}}" bindtap="choose">{{item.label}}<text class="badge" wx:if="{{item.item.link_id}}">{{linkLabels[item.item.link_type]}}</text></view></view></view>
     <view id="editor" class="card" wx:if="{{selected && !selected.item}}"><view class="section-title">摆放物品</view><picker range="{{typeLabels}}" value="{{type}}" bindchange="typeChange"><view class="row">物品类型 <text>{{typeLabels[type]}} ›</text></view></picker><button class="btn-primary spaced" disabled="{{busy || items.length >= 20}}" bindtap="place">放在这里</button></view>
-    <view id="editor" class="card" wx:if="{{selected.item}}"><view class="section-title">{{selected.item.name || '房间物品'}}</view>
-      <input class="field-input" maxlength="64" value="{{name}}" bindinput="input" placeholder="物品名称"/>
+    <view id="editor" class="card" wx:if="{{selected.item}}"><view class="section-title">{{selected.item.name || '房间物品'}}<text class="kind" wx:if="{{selected.item.is_reward}}">奖励 · 不可移除</text></view>
+      <input class="field-input" maxlength="64" value="{{name}}" disabled="{{busy}}" bindinput="input" placeholder="物品名称"/>
       <view class="row"><text class="link" bindtap="rename">保存名称</text><text class="link" bindtap="move">{{moving ? '取消移动' : '移动位置'}}</text></view>
       <button wx:if="{{pending}}" class="btn-primary spaced" disabled="{{busy}}" bindtap="bindSource">绑定「{{pending.title}}」</button>
       <button wx:if="{{selected.item.link_id}}" class="btn-ghost spaced" disabled="{{busy}}" bindtap="review">打开复习</button>
-      <view wx:else class="hint">在大脑资料、笔记或错题本中选择「绑定到记忆宫殿」。</view>
+      <view wx:elif="{{!pending}}" class="hint">在智脑资料、笔记或错题本中选择「绑定到记忆宫殿」。</view>
+      <view wx:if="{{selected.item.link_id}}" class="row"><text class="muted">已关联{{linkLabels[selected.item.link_type]}}</text><text class="link" bindtap="unbind">解除绑定</text></view>
       <view wx:if="{{review}}" class="spaced"><text class="accent">{{review.title}}</text><text user-select>{{review.content}}</text><view class="muted">已复习 {{review.review_count}} 次</view></view>
       <button wx:if="{{!selected.item.is_reward}}" class="btn-ghost spaced" disabled="{{busy}}" bindtap="remove">移除物品</button>
     </view>
-    <view class="card"><view class="between"><view class="section-title">物品清单</view><text class="link" bindtap="refreshItems">刷新</text></view><view wx:for="{{items}}" wx:key="id" class="row" data-index="{{item.grid_y * room.grid_w + item.grid_x}}" bindtap="choose"><view>{{item.name || '物品'}}<text class="kind" wx:if="{{item.link_id}}">{{linkLabels[item.link_type]}}</text></view><text class="muted">复习 {{item.review_count}} 次 ›</text></view></view>
+    <view class="card"><view class="between"><view class="section-title">物品清单</view><text class="link" bindtap="refreshItems">刷新</text></view><view wx:for="{{items}}" wx:key="id" class="row" data-index="{{item.grid_y * room.grid_w + item.grid_x}}" bindtap="choose"><view>{{item.name || '物品'}}<text class="kind" wx:if="{{item.is_reward}}">奖励</text><text class="kind" wx:if="{{item.link_id}}">{{linkLabels[item.link_type]}}</text></view><text class="muted">复习 {{item.review_count}} 次 ›</text></view></view>
   </block>
+  <view class="veil" wx:if="{{panel}}">
+    <view class="card popup">
+      <view class="between"><view class="section-title">{{panel === 'themes' ? '房间主题' : '我的奖励'}}</view><text class="link" bindtap="closePanel">关闭</text></view>
+      <view class="notice" wx:if="{{panelError}}">{{panelError}}</view>
+      <block wx:if="{{panel === 'themes'}}">
+        <view class="hint" wx:if="{{busy}}">正在同步主题…</view>
+        <view class="hint" wx:elif="{{!themes.length && !panelError}}">暂时没有可用的主题。</view>
+        <view class="row" wx:for="{{themes}}" wx:key="id">
+          <view class="swatch {{item.id}}"/>
+          <view class="theme-copy">{{item.name}}<view class="condition">{{item.unlock_condition}}</view></view>
+          <button size="mini" class="theme-state" data-index="{{index}}" bindtap="applyTheme" disabled="{{busy || !item.unlocked || item.id === room.theme}}">{{item.id === room.theme ? '当前' : item.unlocked ? '使用' : '未解锁'}}</button>
+        </view>
+        <view wx:if="{{panelError}}" class="link" bindtap="showThemes">重新读取主题</view>
+      </block>
+      <block wx:else>
+        <view class="hint" wx:if="{{busy}}">正在读取…</view>
+        <view class="hint" wx:elif="{{!rewards.length && !panelError}}">还没有获得奖励。试试完成首次专注打卡，或在房间里摆满 5 件物品。</view>
+        <view class="row" wx:for="{{rewards}}" wx:key="achievement_code" data-index="{{index}}" bindtap="openReward">
+          <image class="icon" src="/assets/{{item.icon}}-on.png"/>
+          <view class="theme-copy">{{item.name || item.achievement_code}}
+            <view class="condition" wx:if="{{item.status === 'pending_slot'}}">房间已满，腾出空位后刷新奖励即可补发</view>
+          </view>
+          <text class="muted">{{item.status === 'pending_slot' ? '待补发' : '查看物品 ›'}}</text>
+        </view>
+        <button class="btn-ghost spaced" disabled="{{busy}}" bindtap="showRewards">刷新奖励</button>
+      </block>
+    </view>
+  </view>
 </view>
