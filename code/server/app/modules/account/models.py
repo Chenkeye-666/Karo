@@ -126,3 +126,36 @@ class UserOAuth(db.Model):
     unionid = db.Column(db.String(64), nullable=False, default="")
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive, onupdate=utcnow_naive)
+
+
+class DataSubjectRequest(db.Model):
+    """ACC-08（V0.3 骨架）：个人学习数据导出与 7 天冷静期注销申请记录。"""
+
+    __tablename__ = "data_subject_request"
+    __table_args__ = (db.Index("idx_dsr_user_type_status", "user_id", "request_type", "status"),)
+
+    id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
+    user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
+    request_type = db.Column(db.String(16), nullable=False)
+    status = db.Column(db.String(16), nullable=False, default="pending")
+    reason = db.Column(db.String(200), nullable=False, default="")
+    scheduled_at = db.Column(db.DateTime, nullable=True)
+    completed_at = db.Column(db.DateTime, nullable=True)
+    cancelled_at = db.Column(db.DateTime, nullable=True)
+    result_summary = db.Column(db.JSON, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive, onupdate=utcnow_naive)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "request_type": self.request_type,
+            "status": self.status,
+            "reason": self.reason,
+            "scheduled_at": iso_utc(self.scheduled_at),
+            "completed_at": iso_utc(self.completed_at),
+            "cancelled_at": iso_utc(self.cancelled_at),
+            "result_summary": dict(self.result_summary) if isinstance(self.result_summary, dict) else {},
+            "created_at": iso_utc(self.created_at),
+            "updated_at": iso_utc(self.updated_at),
+        }

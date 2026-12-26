@@ -273,6 +273,39 @@ def search_twin_memory(user_id, payload=None):
     return list_twin_memories(user_id)
 
 
+def paginate_twin_memories(user_id, *, memory_type=None, page=1, page_size=20):
+    """按 created_at DESC, id DESC 分页查询本人长期记忆，支持 memory_type 筛选，返回 (items, total)。（TWN-04）"""
+    filters = [TwinMemory.user_id == user_id]
+    if memory_type:
+        filters.append(TwinMemory.memory_type == memory_type)
+
+    total = db.session.execute(db.select(func.count(TwinMemory.id)).where(*filters)).scalar() or 0
+    offset = (page - 1) * page_size
+    items = (
+        db.session.execute(
+            db.select(TwinMemory)
+            .where(*filters)
+            .order_by(TwinMemory.created_at.desc(), TwinMemory.id.desc())
+            .offset(offset)
+            .limit(page_size)
+        )
+        .scalars()
+        .all()
+    )
+    return items, int(total)
+
+
+def delete_twin_memory(user_id, memory_id):
+    """原子删除本人指定单条长期记忆（带 user_id 过滤，不 commit）。（TWN-04）"""
+    res = db.session.execute(
+        db.delete(TwinMemory).where(
+            TwinMemory.user_id == user_id,
+            TwinMemory.id == memory_id,
+        )
+    )
+    return res.rowcount == 1
+
+
 def count_notifications_for_day(user_id, local_date):
     """统计用户在指定客户端自然日已发主动消息数。（TWN-06）"""
     return int(

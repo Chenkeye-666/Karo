@@ -103,15 +103,16 @@ def create_app(config_object=Config):
     # 公共基础设施模型显式导入（确保本地 SQLite / TestingConfig 下 db.create_all() 建齐全部表）
     from app.common import models as _common_models  # noqa: F401
 
-    # 6 个业务模块显式注册（无自动发现）：routes 只声明接口，业务由团队按规格书实现
+    # 7 个业务模块显式注册（无自动发现）：6 个 V0.1/V0.2 模块 + V0.3 LOS 轻量骨架模块
     from app.modules.account.routes import bp as account_bp
     from app.modules.brain.routes import bp as brain_bp
+    from app.modules.los.routes import bp as los_bp
     from app.modules.palace.routes import bp as palace_bp
     from app.modules.solve.routes import bp as solve_bp
     from app.modules.timer.routes import bp as timer_bp
     from app.modules.twin.routes import bp as twin_bp
 
-    for module_bp in (account_bp, timer_bp, twin_bp, brain_bp, solve_bp, palace_bp):
+    for module_bp in (account_bp, timer_bp, twin_bp, brain_bp, solve_bp, palace_bp, los_bp):
         app.register_blueprint(module_bp)
     register_error_handlers(app)
 

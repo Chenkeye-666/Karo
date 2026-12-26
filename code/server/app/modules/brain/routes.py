@@ -1,4 +1,4 @@
-"""brain 路由层：全部 12 个端点已落地（files / notes / diaries / chat）。"""
+"""brain 路由层：全部 16 个端点已落地（files / notes / diaries / chat / flashcards）。"""
 
 from flask import Blueprint, g, request
 
@@ -13,6 +13,9 @@ from app.modules.brain.schemas import (
     DiaryListSchema,
     FileListSchema,
     FileUploadSchema,
+    FlashcardCreateSchema,
+    FlashcardListSchema,
+    FlashcardReviewSchema,
     NoteCreateSchema,
     NoteListSchema,
     NoteUpdateSchema,
@@ -100,3 +103,30 @@ def list_diaries():
 def chat():
     payload = ChatSchema().load(get_json_object())
     return stream_ndjson(service.stream_chat_events(g.user_id, payload, g.client_tz))
+
+
+@bp.post("/flashcards")
+@auth_required
+def create_flashcard():
+    payload = FlashcardCreateSchema().load(get_json_object())
+    return success(service.create_flashcard(g.user_id, payload), status=201)
+
+
+@bp.get("/flashcards")
+@auth_required
+def list_flashcards():
+    params = FlashcardListSchema().load(request.args)
+    return success(service.list_flashcards(g.user_id, params))
+
+
+@bp.post("/flashcards/<int:card_id>/review")
+@auth_required
+def review_flashcard(card_id):
+    payload = FlashcardReviewSchema().load(get_json_object())
+    return success(service.review_flashcard(g.user_id, card_id, payload))
+
+
+@bp.delete("/flashcards/<int:card_id>")
+@auth_required
+def delete_flashcard(card_id):
+    return success(service.delete_flashcard(g.user_id, card_id))
