@@ -55,12 +55,12 @@ const PATHS = {
     ocr: { method: 'POST', path: '/solve/ocr', status: '已实现' },
     sessionCreate: { method: 'POST', path: '/solve/sessions', status: '已实现' },
     sessionDetail: { method: 'GET', path: '/solve/sessions/{id}', status: '已实现' },
-    sessionList: { method: 'GET', path: '/solve/sessions', status: '待实现' },
+    sessionList: { method: 'GET', path: '/solve/sessions', status: '已实现' },
     wrongCreate: { method: 'POST', path: '/solve/wrongs', status: '已实现' },
     wrongList: { method: 'GET', path: '/solve/wrongs', status: '已实现' },
     wrongUpdate: { method: 'PATCH', path: '/solve/wrongs/{id}', status: '已实现' },
     wrongDelete: { method: 'DELETE', path: '/solve/wrongs/{id}', status: '已实现' },
-    hints: { method: 'POST', path: '/solve/hints', status: '待实现' },
+    hints: { method: 'POST', path: '/solve/hints', status: '已实现' },
     variants: { method: 'POST', path: '/solve/variants', status: '待实现' }
   },
   palace: {
@@ -71,8 +71,8 @@ const PATHS = {
     itemLink: { method: 'POST', path: '/palace/items/{id}/link', status: '已实现' },
     itemReview: { method: 'POST', path: '/palace/items/{id}/review', status: '已实现' },
     itemList: { method: 'GET', path: '/palace/items', status: '已实现' },
-    rewards: { method: 'GET', path: '/palace/rewards', status: '待实现' },
-    themeUpdate: { method: 'PATCH', path: '/palace/room', status: '待实现' }
+    rewards: { method: 'GET', path: '/palace/rewards', status: '已实现' },
+    themeUpdate: { method: 'PATCH', path: '/palace/room', status: '已实现' }
   }
 }
 
@@ -86,10 +86,10 @@ module.exports = {
   fill,
   // ===== 已实现接口封装（页面直接用这些函数，不要手写 URL）=====
   sendOtp(phone) {
-    return request(PATHS.account.otpSend.method, PATHS.account.otpSend.path, { phone })
+    return request(PATHS.account.otpSend.method, PATHS.account.otpSend.path, { phone }, { auth: false })
   },
   login(phone, code, device = {}) {
-    return request(PATHS.account.login.method, PATHS.account.login.path, { phone, code, ...device })
+    return request(PATHS.account.login.method, PATHS.account.login.path, { phone, code, ...device }, { auth: false })
   },
   wechatLogin(code, device = {}) {
     const { method, path } = PATHS.account.wechatLogin

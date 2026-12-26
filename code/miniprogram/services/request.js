@@ -11,11 +11,11 @@ function timezone() {
   return 'Asia/Shanghai'
 }
 
-function options(path, { auth = true } = {}) {
+function options(path, { auth = true, timeout = 15000 } = {}) {
   const token = auth && wx.getStorageSync('token')
   const header = { 'X-Client-Timezone': timezone() }
   if (token) header.Authorization = 'Bearer ' + token
-  return { url: getApp().globalData.baseUrl + path, header, timeout: 15000 }
+  return { url: getApp().globalData.baseUrl + path, header, timeout }
 }
 
 let serverOffsetMs = 0

@@ -19,6 +19,12 @@ function timeline(items) {
   })
 }
 
+// 资料、形象和亲密度请求可能乱序返回。计分只增不减，称号跟随对应分值。
+function scorePatch(current, result) {
+  if (!Number.isFinite(result.intimacy) || result.intimacy < current) return {}
+  return { intimacy: result.intimacy, level: result.level_title || '' }
+}
+
 Page({
   data: { avatars, mood: null, care: null, query: '', memories: null, searching: false, memoryError: '', panel: '', pictures: { a1: '/assets/companion.png', a2: '/assets/mochi.png', a3: '/assets/owl.png' }, presets: ['我卡住了', '帮我规划', '陪我学一会儿'], avatar: '', intimacy: null,
     messages: [], next: null, draft: '', partial: '', sending: false, loading: false, error: '', profileError: '', historyError: '' },
@@ -71,9 +77,11 @@ Page({
     try {
       const data = await twin.proactive()
       if (this.hidden || this.closed || stamp !== this.careStamp) return
-      const care = data.push_enabled && !data.suppressed_reason && data.items.find(item =>
-        item.id !== this.openedCare && (!this.data.mood || !this.data.mood.reduce_push || item.scene === 'care_crushed'))
-      this.setData({ care: care || null })
+      // 接口也返回历史关怀。最新一条已查看或当前不适合时，不能顺延展示往期内容。
+      const latest = data.items[0]
+      const allowed = data.push_enabled && !data.suppressed_reason && latest && latest.id !== this.openedCare &&
+        (!this.data.mood || !this.data.mood.reduce_push || latest.scene === 'care_crushed')
+      this.setData({ care: allowed ? latest : null })
     } catch (err) { /* 回退到学伴问候。 */ }
   },
   async openCare() {
@@ -83,7 +91,7 @@ Page({
     this.setData({ panel: 'chat', care: null, topic: care.content }, () => this.scrollLatest())
     try {
       const p = await twin.intimacy('proactive_click')
-      if (!this.closed) this.setData({ intimacy: p.intimacy, level: p.level_title || '' })
+      if (!this.closed) this.setData(scorePatch(this.data.intimacy, p))
     } catch (err) { /* 不重试计分，避免重复累加。 */ }
   },
   clearMemory() {
@@ -119,17 +127,19 @@ Page({
     } catch (e) { if (version === this.version && !this.closed) this.setData({ profileError: e.message }) }
   },
   showProfile(p) {
-    this.setData({ avatar: p.avatar_id, label: p.avatar_label || '', intimacy: p.intimacy,
-      level: p.level_title || '', greeting: (p.catchphrases || [])[0] || '', profileError: '' })
+    this.setData({ avatar: p.avatar_id, label: p.avatar_label || '', ...scorePatch(this.data.intimacy, p),
+      greeting: (p.catchphrases || [])[0] || '', profileError: '' })
   },
   async choose(e) {
     if (this.data.configuring || this.data.sending) return
     this.version = (this.version || 0) + 1
     const id = e.currentTarget.dataset.id
     this.setData({ configuring: true })
-    try { this.showProfile(await twin.configure(id)) }
-    catch (e) { this.setData({ profileError: e.message }) }
-    finally { this.setData({ configuring: false }) }
+    try {
+      const p = await twin.configure(id)
+      if (!this.closed) this.showProfile(p)
+    } catch (e) { if (!this.closed) this.setData({ profileError: e.message }) }
+    finally { if (!this.closed) this.setData({ configuring: false }) }
   },
   async history(e) {
     if (this.data.loading || this.data.sending) return
@@ -138,10 +148,11 @@ Page({
     this.setData({ loading: true, historyError: '' })
     try {
       const page = await twin.history(cursor)
+      if (this.closed) return
       const list = page.items.slice().reverse().concat(cursor ? this.data.messages : [])
       this.setData({ messages: timeline(list), next: page.next_before_id || null, error: '' }, () => { if (!cursor) this.scrollLatest() })
-    } catch (err) { this.setData({ historyError: err.message }) }
-    finally { this.setData({ loading: false }) }
+    } catch (err) { if (!this.closed) this.setData({ historyError: err.message }) }
+    finally { if (!this.closed) this.setData({ loading: false }) }
   },
   input(e) { this.setData({ draft: e.detail.value }) },
   preset(e) { if (!this.data.sending) this.setData({ draft: e.currentTarget.dataset.text }) },
@@ -184,7 +195,7 @@ Page({
       this.refreshMood()
       try {
         const p = await twin.intimacy('chat')
-        if (!this.closed) this.setData({ intimacy: p.intimacy, level: p.level_title || '' })
+        if (!this.closed) this.setData(scorePatch(this.data.intimacy, p))
       } catch (err) {
         if (!this.closed) this.setData({ profileError: '对话已保存，亲密度同步未确认' })
       }
