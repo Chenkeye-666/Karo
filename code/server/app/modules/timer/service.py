@@ -426,3 +426,14 @@ def get_month_stats(user_id, params, client_tz):
         "valid_session_count": valid_session_count,
         "month_checkin_days": month_checkin_days,
     }
+
+
+def get_readonly_focus_stats(user_id):
+    """只读指标（PLS-06/07 跨模块取数）：累计签到天数 + 历史最高连签。
+
+    不鉴权、不调 settle_expired、不 commit/rollback、不写库；鉴权由调用方（palace）统一做。
+    """
+    return {
+        "total_checkin_days": repo.count_checkins(user_id),
+        "max_streak": repo.max_streak(user_id),
+    }

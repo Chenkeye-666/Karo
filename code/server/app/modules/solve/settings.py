@@ -62,11 +62,11 @@ def _read_number_chain(pairs, default, cast):
 
 
 def solve_llm_model() -> str:
-    """求解模型 id（回退全局 LLM_MODEL；落库列宽 32，故截断）。"""
+    """求解模型 id（回退全局 LLM_MODEL；落库列宽 64，故截断）。"""
     return str(_read_chain(
         (("SOLVE_LLM_MODEL", "SOLVE_LLM_MODEL"), ("LLM_MODEL", "LLM_MODEL")),
         DEFAULT_SOLVE_LLM_MODEL,
-    ))[:32]
+    ))[:64]
 
 
 def solve_llm_timeout_seconds() -> float:
@@ -87,7 +87,13 @@ def solve_max_image_bytes() -> int:
 
 
 def ocr_provider() -> str:
-    return str(_read("OCR_PROVIDER", "OCR_PROVIDER", DEFAULT_OCR_PROVIDER)).strip().lower()
+    """OCR 供应商：显式 OCR_PROVIDER 优先；未配置时按 VISION_MODEL/VISION_API_KEY 自动探测 real/mock。"""
+    explicit = str(_read("OCR_PROVIDER", "OCR_PROVIDER", "") or "").strip()
+    if explicit:
+        return explicit.lower()
+    vision_model = str(_read("VISION_MODEL", "VISION_MODEL", "") or "").strip()
+    vision_key = str(_read("VISION_API_KEY", "VISION_API_KEY", "") or "").strip()
+    return "real" if (vision_model or vision_key) else "mock"
 
 
 def ocr_api_key() -> str:

@@ -1,12 +1,14 @@
 """palace 记忆宫殿测试：房间初始化、物品摆放/移动/删除、链接/复习。"""
 
 import json
+from datetime import date
 
 from app.extensions import db
 from app.modules.account.models import UserAccount
 from app.modules.brain.models import BrainFile, BrainNote
-from app.modules.palace.models import PalaceItem
+from app.modules.palace.models import PalaceItem, PalaceRewardLog
 from app.modules.solve.models import WrongQuestion
+from app.modules.timer.models import TimerCheckin
 
 TZ_NAME = "Asia/Shanghai"
 
@@ -278,7 +280,7 @@ def test_review_ok(client, token, app):
 
 
 def test_review_source_deleted(client, token, app):
-    """link 的错题被删后 review → 404。"""
+    """错题被删后关联物品被解绑，物品保留，未关联状态复习 → 409。"""
     item = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]
     item_id = item["id"]
     with app.app_context():
@@ -288,7 +290,16 @@ def test_review_source_deleted(client, token, app):
         wid = w.id
     _link_item(client, token, item_id, {"link_type": "wrong", "link_id": wid})
     assert client.delete(f"/api/v1/solve/wrongs/{wid}", headers=_headers(token)).status_code == 200
-    assert _review_item(client, token, item_id).status_code == 404
+
+    with app.app_context():
+        item = db.session.get(PalaceItem, item_id)
+        assert item is not None
+        assert item.link_type == "none"
+        assert item.link_id is None
+
+    resp = _review_item(client, token, item_id)
+    assert resp.status_code == 409
+    assert resp.get_json()["error"]["code"] == "PALACE_ITEM_UNLINKED"
 
 
 def test_oversized_item_id(client, token):
@@ -299,9 +310,8 @@ def test_oversized_item_id(client, token):
 
 
 def test_unimplemented_endpoints_501(client, token):
-    """GET /rewards、PATCH /room 仍 501。"""
-    assert client.get("/api/v1/palace/rewards", headers=_headers(token)).status_code == 501
-    assert client.patch("/api/v1/palace/room", json={"theme": "library"}, headers=_headers(token)).status_code == 501
+    """全表仅剩 SLV-08 variants 仍 501。"""
+    assert client.post("/api/v1/solve/variants", json={"wrong_id": 1}, headers=_headers(token)).status_code == 501
 
 
 def test_link_brain_note(client, token, app):
@@ -433,3 +443,461 @@ def test_review_refreshes_updated_at(client, token, app):
     with app.app_context():
         after = db.session.get(PalaceItem, item_id).updated_at
     assert after > before
+
+
+def test_link_unlink_explicit(client, token):
+    """link_type=none 显式解绑 → 200，link_type=none、link_id=None。"""
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    resp = _link_item(client, token, item_id, {"link_type": "none", "link_id": None})
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["link_type"] == "none"
+    assert data["link_id"] is None
+
+
+def test_link_unlink_skips_resource_check(client, token, monkeypatch):
+    """解绑分支不调用 get_linkable_resource。"""
+    from app.modules.palace import service as palace_service
+    called = {"n": 0}
+
+    def fake_get_resource(user_id, link_type, link_id):
+        called["n"] += 1
+        return None
+
+    monkeypatch.setattr(palace_service, "_get_resource", fake_get_resource)
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    resp = _link_item(client, token, item_id, {"link_type": "none", "link_id": None})
+    assert resp.status_code == 200
+    assert called["n"] == 0
+
+
+def test_link_unlink_validation(client, token):
+    """解绑 link_id 非 null → 422；绑定类型缺 link_id → 422。"""
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    assert _link_item(client, token, item_id, {"link_type": "none", "link_id": 3}).status_code == 422
+    assert _link_item(client, token, item_id, {"link_type": "wrong", "link_id": None}).status_code == 422
+
+
+def test_unlink_by_resource_no_commit(client, token, app, monkeypatch):
+    """unlink_by_resource 只批量 UPDATE 不 commit；越权返回 0。"""
+    from app.modules.palace import service as palace_service
+    from app.modules.palace.models import PalaceItem
+
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    with app.app_context():
+        item = db.session.get(PalaceItem, item_id)
+        item.link_type = "wrong"
+        item.link_id = 123
+        db.session.commit()
+
+    commits = {"n": 0}
+    monkeypatch.setattr(db.session, "commit", lambda: commits.__setitem__("n", commits["n"] + 1))
+    with app.app_context():
+        assert palace_service.unlink_by_resource(1, "wrong", 123) == 1
+        assert palace_service.unlink_by_resource(2, "wrong", 123) == 0
+    assert commits["n"] == 0
+
+
+def test_unlink_by_resource_idempotent(client, token, app):
+    """跨事务幂等：解绑提交后再次解绑返回 0，且不越权触碰他人物品。"""
+    from app.modules.palace import service as palace_service
+    from app.modules.palace.models import PalaceItem
+
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    with app.app_context():
+        item = db.session.get(PalaceItem, item_id)
+        item.link_type = "wrong"
+        item.link_id = 123
+        db.session.commit()
+
+    with app.app_context():
+        assert palace_service.unlink_by_resource(1, "wrong", 123) == 1
+        db.session.commit()
+    with app.app_context():
+        assert palace_service.unlink_by_resource(1, "wrong", 123) == 0
+        assert palace_service.unlink_by_resource(2, "wrong", 123) == 0
+        db.session.commit()
+
+
+def test_unlink_by_resource_guards_bool_and_illegal_link_type(client, token, app):
+    """bool link_id 与非法 link_type 被拦截，白名单内 file/note 正常解绑。"""
+    from app.modules.palace import service as palace_service
+    from app.modules.palace.models import PalaceItem
+
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    with app.app_context():
+        item = db.session.get(PalaceItem, item_id)
+        item.link_type = "wrong"
+        item.link_id = 123
+        db.session.commit()
+
+    with app.app_context():
+        assert palace_service.unlink_by_resource(1, "wrong", True) == 0
+        assert palace_service.unlink_by_resource(1, "none", 123) == 0
+        assert palace_service.unlink_by_resource(1, "bogus", 123) == 0
+        assert db.session.get(PalaceItem, item_id).link_id == 123  # 未被解绑
+        db.session.commit()
+
+    # 白名单内 file/note 正常解绑
+    with app.app_context():
+        item = db.session.get(PalaceItem, item_id)
+        item.link_type = "file"
+        item.link_id = 7
+        db.session.commit()
+    with app.app_context():
+        assert palace_service.unlink_by_resource(1, "file", 7) == 1
+        db.session.commit()
+
+    with app.app_context():
+        item = db.session.get(PalaceItem, item_id)
+        item.link_type = "note"
+        item.link_id = 8
+        db.session.commit()
+    with app.app_context():
+        assert palace_service.unlink_by_resource(1, "note", 8) == 1
+        db.session.commit()
+
+
+def test_unlink_then_review_409(client, token, app):
+    """显式解绑后该物品走 review → 409 PALACE_ITEM_UNLINKED。"""
+    from app.modules.palace.models import PalaceItem
+
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    # 先绑定一个真实存在的 wrong（避免 404），再解绑
+    with app.app_context():
+        from app.modules.solve.models import WrongQuestion
+        w = WrongQuestion(user_id=1, question_text="1+1=?", question_hash="unlink-h")
+        db.session.add(w)
+        db.session.commit()
+        wid = w.id
+    _link_item(client, token, item_id, {"link_type": "wrong", "link_id": wid})
+
+    resp = _link_item(client, token, item_id, {"link_type": "none", "link_id": None})
+    assert resp.status_code == 200
+    resp = _review_item(client, token, item_id)
+    assert resp.status_code == 409
+    assert resp.get_json()["error"]["code"] == "PALACE_ITEM_UNLINKED"
+
+
+# ===== PLS-06 奖励 =====
+
+def _fill_room_to_full(client, token):
+    """把房间摆满 20 件普通物品（默认 2 件 + 再摆 18 件）。"""
+    occupied = {(0, 0), (1, 0)}
+    for x in range(10):
+        for y in range(10):
+            if len(occupied) >= 20:
+                return
+            if (x, y) in occupied:
+                continue
+            assert _create_item(client, token, {"item_type": "box", "grid_x": x, "grid_y": y}).status_code == 201
+            occupied.add((x, y))
+
+
+def _get_rewards(client, token):
+    return client.get("/api/v1/palace/rewards", headers=_headers(token))
+
+
+def test_rewards_empty(client, token, app):
+    """无任何达成指标：items=[]，不落日志、不建奖励物品。"""
+    resp = _get_rewards(client, token)
+    assert resp.status_code == 200
+    assert resp.get_json()["data"]["items"] == []
+    with app.app_context():
+        assert db.session.query(PalaceRewardLog).filter_by(user_id=1).count() == 0
+        assert db.session.query(PalaceItem).filter_by(user_id=1, is_reward=True).count() == 0
+
+
+def test_reward_first_focus_granted(client, token, app):
+    """1 条签到 → first_focus granted，奖励物品 lamp/reward_lamp_first。"""
+    with app.app_context():
+        db.session.add(TimerCheckin(user_id=1, checkin_date=date(2026, 12, 1), streak=1, total_days=1))
+        db.session.commit()
+    items = _get_rewards(client, token).get_json()["data"]["items"]
+    assert len(items) == 1
+    it = items[0]
+    assert it["achievement_code"] == "first_focus"
+    assert it["item_type"] == "lamp"
+    assert it["skin_id"] == "reward_lamp_first"
+    assert it["status"] == "granted"
+    assert it["item_id"] is not None
+    assert it["granted_at"] is not None
+    with app.app_context():
+        rewards = db.session.query(PalaceItem).filter_by(user_id=1, is_reward=True).all()
+        assert len(rewards) == 1
+        assert rewards[0].item_type == "lamp"
+
+
+def test_reward_streak_3_granted(client, token, app):
+    """max_streak=3 → streak_3 granted（plant/reward_plant_streak3）；first_focus 亦同时达成。"""
+    with app.app_context():
+        db.session.add(TimerCheckin(user_id=1, checkin_date=date(2026, 12, 1), streak=3, total_days=1))
+        db.session.commit()
+    items = _get_rewards(client, token).get_json()["data"]["items"]
+    it = next(i for i in items if i["achievement_code"] == "streak_3")
+    assert it["item_type"] == "plant"
+    assert it["skin_id"] == "reward_plant_streak3"
+    assert it["status"] == "granted"
+    assert it["item_id"] is not None
+    assert it["granted_at"] is not None
+    with app.app_context():
+        assert db.session.query(PalaceItem).filter_by(user_id=1, is_reward=True, item_type="plant").count() == 1
+
+
+def test_reward_upload_3_files_granted(client, token, app):
+    """3 个未删 brain 文件 → upload_3_files granted（box/reward_box_upload3）。"""
+    with app.app_context():
+        db.session.add_all([
+            BrainFile(user_id=1, title="a.pdf", file_type="pdf", hash="f1", parse_status="ok"),
+            BrainFile(user_id=1, title="b.pdf", file_type="pdf", hash="f2", parse_status="ok"),
+            BrainFile(user_id=1, title="c.pdf", file_type="pdf", hash="f3", parse_status="ok"),
+        ])
+        db.session.commit()
+    items = _get_rewards(client, token).get_json()["data"]["items"]
+    assert len(items) == 1
+    it = items[0]
+    assert it["achievement_code"] == "upload_3_files"
+    assert it["item_type"] == "box"
+    assert it["skin_id"] == "reward_box_upload3"
+    assert it["status"] == "granted"
+    assert it["item_id"] is not None
+    assert it["granted_at"] is not None
+
+
+def test_reward_review_5_granted(client, token, app):
+    """review_count=5 → review_5 granted（frame/reward_frame_review5）。"""
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    with app.app_context():
+        item = db.session.get(PalaceItem, item_id)
+        item.review_count = 5
+        db.session.commit()
+    items = _get_rewards(client, token).get_json()["data"]["items"]
+    assert len(items) == 1
+    it = items[0]
+    assert it["achievement_code"] == "review_5"
+    assert it["item_type"] == "frame"
+    assert it["skin_id"] == "reward_frame_review5"
+    assert it["status"] == "granted"
+    assert it["item_id"] is not None
+    assert it["granted_at"] is not None
+
+
+def test_reward_palace_5_items_granted(client, token, app):
+    """房间 5 件物品 → palace_5_items granted（bookshelf/reward_bookshelf_5）。"""
+    for i in range(3):
+        assert _create_item(client, token, {"item_type": "box", "grid_x": 2 + i, "grid_y": 0}).status_code == 201
+    items = _get_rewards(client, token).get_json()["data"]["items"]
+    assert len(items) == 1
+    it = items[0]
+    assert it["achievement_code"] == "palace_5_items"
+    assert it["item_type"] == "bookshelf"
+    assert it["skin_id"] == "reward_bookshelf_5"
+    assert it["status"] == "granted"
+    assert it["item_id"] is not None
+    assert it["granted_at"] is not None
+
+
+def test_reward_full_room_pending_slot(client, token, app):
+    """满房（20 件）后达成 → pending_slot，不建物品、不报错。"""
+    _fill_room_to_full(client, token)
+    with app.app_context():
+        db.session.add(TimerCheckin(user_id=1, checkin_date=date(2026, 12, 1), streak=1, total_days=1))
+        db.session.commit()
+    items = _get_rewards(client, token).get_json()["data"]["items"]
+    ff = next(i for i in items if i["achievement_code"] == "first_focus")
+    assert ff["status"] == "pending_slot"
+    assert ff["item_id"] is None
+    assert ff["granted_at"] is None
+    assert all(i["status"] == "pending_slot" for i in items)
+    with app.app_context():
+        assert db.session.query(PalaceItem).filter_by(user_id=1).count() == 20
+        assert db.session.query(PalaceItem).filter_by(user_id=1, is_reward=True).count() == 0
+
+
+def test_reward_pending_slot_backfill(client, token, app):
+    """pending_slot 后删一件腾空位 → 再次 rewards 升级 granted、回填 item_id/granted_at。"""
+    _fill_room_to_full(client, token)
+    with app.app_context():
+        db.session.add(TimerCheckin(user_id=1, checkin_date=date(2026, 12, 1), streak=1, total_days=1))
+        db.session.commit()
+    r1 = _get_rewards(client, token).get_json()["data"]["items"]
+    ff1 = next(i for i in r1 if i["achievement_code"] == "first_focus")
+    assert ff1["status"] == "pending_slot"
+
+    room = _get_room(client, token).get_json()["data"]
+    normal = next(i for i in room["items"] if not i["is_reward"])
+    assert _delete_item(client, token, normal["id"]).status_code == 200
+
+    r2 = _get_rewards(client, token).get_json()["data"]["items"]
+    ff2 = next(i for i in r2 if i["achievement_code"] == "first_focus")
+    assert ff2["status"] == "granted"
+    assert ff2["item_id"] is not None
+    assert ff2["granted_at"] is not None
+
+
+def test_reward_idempotent(client, token, app):
+    """连续两次 rewards：palace_reward_log 该 code 仅一行、奖励物品不重复建。"""
+    with app.app_context():
+        db.session.add(TimerCheckin(user_id=1, checkin_date=date(2026, 12, 1), streak=1, total_days=1))
+        db.session.commit()
+    _get_rewards(client, token)
+    _get_rewards(client, token)
+    with app.app_context():
+        assert db.session.query(PalaceRewardLog).filter_by(user_id=1, achievement_code="first_focus").count() == 1
+        assert db.session.query(PalaceItem).filter_by(user_id=1, is_reward=True).count() == 1
+
+
+def test_reward_monotonic(client, token, app):
+    """granted 后指标降回未达成，再次 rewards 仍 granted（单调不倒退）。"""
+    with app.app_context():
+        db.session.add(TimerCheckin(user_id=1, checkin_date=date(2026, 12, 1), streak=1, total_days=1))
+        db.session.commit()
+    r1 = _get_rewards(client, token).get_json()["data"]["items"]
+    assert next(i for i in r1 if i["achievement_code"] == "first_focus")["status"] == "granted"
+
+    with app.app_context():
+        db.session.query(TimerCheckin).filter_by(user_id=1).delete()
+        db.session.commit()
+    r2 = _get_rewards(client, token).get_json()["data"]["items"]
+    assert next(i for i in r2 if i["achievement_code"] == "first_focus")["status"] == "granted"
+
+
+# ===== PLS-07 主题 =====
+
+def test_get_room_themes(client, token):
+    """GET /room themes 三套齐全；library 恒解锁；初始 forest/ocean 未解锁。"""
+    by_id = {t["id"]: t for t in _get_room(client, token).get_json()["data"]["themes"]}
+    assert set(by_id) == {"library", "forest", "ocean"}
+    assert by_id["library"]["unlocked"] is True
+    assert by_id["library"]["unlock_condition"] == "默认解锁"
+    assert by_id["forest"]["unlocked"] is False
+    assert by_id["forest"]["unlock_condition"] == "累计打卡 ≥3 天，或宫殿累计复习 ≥5 次"
+    assert by_id["ocean"]["unlocked"] is False
+    assert by_id["ocean"]["unlock_condition"] == "累计打卡 ≥7 天，或宫殿累计复习 ≥15 次"
+
+
+def test_theme_forest_unlock(client, token, app):
+    """累计打卡 ≥3 → forest 解锁，ocean 仍未解锁。"""
+    with app.app_context():
+        db.session.add_all([
+            TimerCheckin(user_id=1, checkin_date=date(2026, 12, 1), streak=1, total_days=1),
+            TimerCheckin(user_id=1, checkin_date=date(2026, 12, 2), streak=2, total_days=2),
+            TimerCheckin(user_id=1, checkin_date=date(2026, 12, 3), streak=3, total_days=3),
+        ])
+        db.session.commit()
+    by_id = {t["id"]: t for t in _get_room(client, token).get_json()["data"]["themes"]}
+    assert by_id["forest"]["unlocked"] is True
+    assert by_id["ocean"]["unlocked"] is False
+
+
+def test_theme_ocean_unlock(client, token, app):
+    """累计打卡 ≥7 → forest 与 ocean 均解锁。"""
+    with app.app_context():
+        for i in range(1, 8):
+            db.session.add(TimerCheckin(user_id=1, checkin_date=date(2026, 12, i), streak=i, total_days=i))
+        db.session.commit()
+    by_id = {t["id"]: t for t in _get_room(client, token).get_json()["data"]["themes"]}
+    assert by_id["forest"]["unlocked"] is True
+    assert by_id["ocean"]["unlocked"] is True
+
+
+def test_theme_update(client, token, app):
+    """PATCH /room：非法 422；未解锁 409 且 theme 不变；解锁后切换 200 且回 {room, themes}。"""
+    r = client.patch("/api/v1/palace/room", json={"theme": "desert"}, headers=_headers(token))
+    assert r.status_code == 422
+
+    r = client.patch("/api/v1/palace/room", json={"theme": "forest"}, headers=_headers(token))
+    assert r.status_code == 409
+    assert r.get_json()["error"]["code"] == "PALACE_THEME_LOCKED"
+    assert _get_room(client, token).get_json()["data"]["room"]["theme"] == "library"
+
+    with app.app_context():
+        db.session.add_all([
+            TimerCheckin(user_id=1, checkin_date=date(2026, 12, 1), streak=1, total_days=1),
+            TimerCheckin(user_id=1, checkin_date=date(2026, 12, 2), streak=2, total_days=2),
+            TimerCheckin(user_id=1, checkin_date=date(2026, 12, 3), streak=3, total_days=3),
+        ])
+        db.session.commit()
+
+    r = client.patch("/api/v1/palace/room", json={"theme": "forest"}, headers=_headers(token))
+    assert r.status_code == 200
+    data = r.get_json()["data"]
+    assert data["room"]["theme"] == "forest"
+    assert len(data["themes"]) == 3
+    assert _get_room(client, token).get_json()["data"]["room"]["theme"] == "forest"
+
+
+def test_get_readonly_focus_stats(client, token, app):
+    """timer 只读统计：无签到 {0,0}；有签到/连签后数值正确。"""
+    from app.modules.timer import service as timer_service
+    with app.app_context():
+        assert timer_service.get_readonly_focus_stats(1) == {"total_checkin_days": 0, "max_streak": 0}
+        db.session.add_all([
+            TimerCheckin(user_id=1, checkin_date=date(2026, 12, 1), streak=1, total_days=1),
+            TimerCheckin(user_id=1, checkin_date=date(2026, 12, 2), streak=2, total_days=2),
+            TimerCheckin(user_id=1, checkin_date=date(2026, 12, 3), streak=3, total_days=3),
+        ])
+        db.session.commit()
+        assert timer_service.get_readonly_focus_stats(1) == {"total_checkin_days": 3, "max_streak": 3}
+
+
+def test_theme_forest_unlock_persists_after_review_falls(client, token, app):
+    """review_5 成就兜底：复习满 5 解锁 forest，删物品使 review_total 回落后 forest 仍解锁可重切。"""
+    item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
+    with app.app_context():
+        item = db.session.get(PalaceItem, item_id)
+        item.review_count = 5
+        db.session.commit()
+    # 触发 review_5 成就 granted
+    _get_rewards(client, token)
+    # 切到 forest（review_total=5 >= 5）
+    r = client.patch("/api/v1/palace/room", json={"theme": "forest"}, headers=_headers(token))
+    assert r.status_code == 200
+    # 删除被复习的普通物品，使 review_total 回落
+    assert _delete_item(client, token, item_id).status_code == 200
+    # GET /room：theme 仍 forest，forest 仍 unlocked
+    data = _get_room(client, token).get_json()["data"]
+    assert data["room"]["theme"] == "forest"
+    by_id = {t["id"]: t for t in data["themes"]}
+    assert by_id["forest"]["unlocked"] is True
+    # 再次切 forest 不报 409
+    assert client.patch("/api/v1/palace/room", json={"theme": "forest"}, headers=_headers(token)).status_code == 200
+
+
+def test_reward_mixed_19_items_one_granted_one_pending(client, token, app):
+    """19 件普通物品 + 1 签到：first_focus granted（占唯一空位），palace_5_items pending_slot。"""
+    occupied = {(0, 0), (1, 0)}
+    for x in range(10):
+        for y in range(10):
+            if len(occupied) >= 19:
+                break
+            if (x, y) in occupied:
+                continue
+            assert _create_item(client, token, {"item_type": "box", "grid_x": x, "grid_y": y}).status_code == 201
+            occupied.add((x, y))
+        if len(occupied) >= 19:
+            break
+
+    with app.app_context():
+        db.session.add(TimerCheckin(user_id=1, checkin_date=date(2026, 12, 1), streak=1, total_days=1))
+        db.session.commit()
+
+    items = _get_rewards(client, token).get_json()["data"]["items"]
+    by_code = {i["achievement_code"]: i for i in items}
+    assert set(by_code) == {"first_focus", "palace_5_items"}
+    assert by_code["first_focus"]["status"] == "granted"
+    assert by_code["first_focus"]["item_id"] is not None
+    assert by_code["first_focus"]["granted_at"] is not None
+    assert by_code["palace_5_items"]["status"] == "pending_slot"
+    assert by_code["palace_5_items"]["item_id"] is None
+    assert by_code["palace_5_items"]["granted_at"] is None
+
+    with app.app_context():
+        assert db.session.query(PalaceItem).filter_by(user_id=1).count() == 20
+        assert db.session.query(PalaceItem).filter_by(user_id=1, is_reward=True).count() == 1
+        logs = db.session.query(PalaceRewardLog).filter_by(user_id=1).all()
+        assert len(logs) == 2
+        granted = [log for log in logs if log.status == "granted"]
+        pending = [log for log in logs if log.status == "pending_slot"]
+        assert len(granted) == 1 and granted[0].item_id is not None and granted[0].granted_at is not None
+        assert len(pending) == 1 and pending[0].item_id is None and pending[0].granted_at is None

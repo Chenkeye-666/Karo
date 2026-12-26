@@ -104,7 +104,7 @@ jobs:
           python -c "
           from scripts.migrate import run_migrations
           applied, skipped = run_migrations('mysql+pymysql://root:ci-local-only@127.0.0.1:3306/karo_test?charset=utf8mb4')
-          assert applied == 0 and skipped >= 20, (applied, skipped)
+          assert applied == 0 and skipped >= 25, (applied, skipped)
           "
           MYSQL_PWD=ci-local-only mysql -h 127.0.0.1 -uroot -e "
             CREATE DATABASE karo_mig_test DEFAULT CHARSET=utf8mb4;
@@ -116,8 +116,9 @@ jobs:
             CREATE TABLE twin_message (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, role VARCHAR(16) NOT NULL, content TEXT NOT NULL, created_at DATETIME(3) NOT NULL) ENGINE=InnoDB;
             CREATE TABLE brain_file (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, title VARCHAR(128) NOT NULL, file_type VARCHAR(16) NOT NULL, subject_tag VARCHAR(32) NOT NULL DEFAULT '') ENGINE=InnoDB;
             CREATE TABLE brain_note (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, title VARCHAR(128) NOT NULL, content_md MEDIUMTEXT NOT NULL, version INT NOT NULL DEFAULT 1, created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)) ENGINE=InnoDB;
-            CREATE TABLE solve_session (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, subject_tag VARCHAR(32) NOT NULL DEFAULT '', question_text TEXT NOT NULL, knowledge_tags JSON NULL, created_at DATETIME(3) NOT NULL) ENGINE=InnoDB;
+            CREATE TABLE solve_session (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, subject_tag VARCHAR(32) NOT NULL DEFAULT '', question_text TEXT NOT NULL, model VARCHAR(32) NOT NULL DEFAULT '', knowledge_tags JSON NULL, created_at DATETIME(3) NOT NULL) ENGINE=InnoDB;
             CREATE TABLE wrong_question (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, session_id BIGINT UNSIGNED NULL, question_text TEXT NOT NULL) ENGINE=InnoDB;
+            CREATE TABLE palace_item (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, room_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL, item_type VARCHAR(32) NOT NULL, link_type VARCHAR(16) NOT NULL DEFAULT 'none', link_id BIGINT UNSIGNED NULL, KEY idx_item_user (user_id)) ENGINE=InnoDB;
             INSERT INTO user_account (phone, nickname) VALUES ('13800000001', '存量用户');
             INSERT INTO user_device (user_id, device_id, platform) VALUES (1, 'legacy-dev-1', 'ios');
             INSERT INTO twin_profile (user_id, avatar_id, emotion, intimacy) VALUES (1, 'a2', 'calm', 5);
@@ -152,8 +153,21 @@ jobs:
               assert "idx_note_user_updated" in {i["name"] for i in inspect(conn).get_indexes("brain_note")}
               daily_dt = conn.execute(text("SELECT last_daily_login_date FROM twin_profile WHERE user_id = 1")).scalar()
               assert daily_dt == "", daily_dt
+              idx_names = {i["name"] for i in inspect(conn).get_indexes("palace_item")}
+              assert "idx_item_user_link" in idx_names, idx_names
+              link_idx = next(i for i in inspect(conn).get_indexes("palace_item") if i["name"] == "idx_item_user_link")
+              assert list(link_idx["column_names"]) == ["user_id", "link_type", "link_id"], link_idx
+              model_col = next(c for c in inspect(conn).get_columns("solve_session") if c["name"] == "model")
+              assert str(model_col["type"]).upper().startswith("VARCHAR(64)"), model_col["type"]
+              assert "hints" in {c["name"] for c in inspect(conn).get_columns("solve_session")}
               tables = set(inspect(conn).get_table_names())
-              assert {"twin_memory", "notification_log"}.issubset(tables), tables
+              assert {"twin_memory", "notification_log", "solve_ocr_record", "palace_reward_log"}.issubset(tables), tables
+              ocr_cols = {c["name"] for c in inspect(conn).get_columns("solve_ocr_record")}
+              assert {"image_hash", "image_url", "question_text", "uncertain_segments"}.issubset(ocr_cols), ocr_cols
+              assert "uk_ocr_user_hash" in {i["name"] for i in inspect(conn).get_indexes("solve_ocr_record")}
+              reward_cols = {c["name"] for c in inspect(conn).get_columns("palace_reward_log")}
+              assert {"achievement_code", "status", "item_id", "granted_at"}.issubset(reward_cols), reward_cols
+              assert "uk_reward_user_code" in {i["name"] for i in inspect(conn).get_indexes("palace_reward_log")}
           e.dispose()
           PY
 
