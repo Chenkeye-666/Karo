@@ -2,7 +2,7 @@
 
 ![CI](https://github.com/Chenkeye-666/Karo/actions/workflows/ci.yml/badge.svg)
 
-备考学生的 AI 学习 OS：微信小程序（原生）+ Flask 3.0 + MySQL 8 / SQLite。V0.1（43/43 核心端点、16/16 业务表、小程序 7 页星空设计与三分支整改）已打标 `v0.1.0` 代码封板；当前处于 **V0.2（W5–W7）**，契约已冻结扩容至 **58 端点 / 22 张建模表（21 业务表 + `ai_daily_quota`）**，截至 `main@9db3367` 后端已实现 **57/58**（`account` 10/10、`timer` 9/9、`twin` 8/8、`brain` 12/12、`solve` 9/10、`palace` 9/9；**V0.2 后端全部 57 端点已 100% 收官并上线公网测试服**，含 `backend-a` 提前交付的 V0.3 长期记忆与主动关怀，仅余 `SLV-08` 变式题留待 V0.3 保持 501），小程序前端已接入 `ACC-02` 个人主体微信一键登录与团队 AppID（PR #57，前端联调 44 端点；W5–W7 其余前端能力在 PR #60 收口中）；后端 **439 条 pytest** + 前端 **44 条 `node --test`** 双库 CI 全绿。
+备考学生的 AI 学习 OS：微信小程序（原生）+ Flask 3.0 + MySQL 8 / SQLite。V0.1（43/43 核心端点、16/16 业务表、小程序 7 页星空设计与三分支整改）已打标 `v0.1.0` 代码封板；**V0.2（W5–W7）三分支开发与联调已全部合入 `main`（`cd31b7b`）**：契约 **58 端点 / 22 张建模表（21 业务表 + `ai_daily_quota`）**，后端已实现 **57/58**（`account` 10/10、`timer` 9/9、`twin` 8/8、`brain` 12/12、`solve` 9/10、`palace` 9/9，含 `backend-a` 提前交付的 V0.3 长期记忆与主动关怀，仅余 `SLV-08` 变式题留待 V0.3 保持 501）并部署上线公网测试服；小程序前端 7 页 W5–W7 全能力已合入（PR #57/#60，团队 AppID `wxe2358c9e1261e164`，估算上传主包 0.61 MB），后端 **439 条 pytest** + 前端 **83 条 `node --test`**（直连逐项核对全部 **57/57** 已开放端点）双库 CI 全绿。
 
 ## 项目结构
 
@@ -37,7 +37,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 2. 目录选 `code/miniprogram`（已配置团队小程序 AppID `wxe2358c9e1261e164`，AppSecret 仅由后端管理；无开发者权限时可临时选测试号但切勿提交）；
 3. 详情 → 本地设置 → 勾选「不校验合法域名、web-view（业务域名）、TLS 版本以及 HTTPS 证书」；
 4. 配置开发版后端地址：默认 `http://127.0.0.1:5000/api/v1`；如需直连局域网或测试服，可在 `code/miniprogram/` 新建已被 `.gitignore` 忽略的 `local.config.js`（写入 `module.exports = { baseUrl: 'http://<你的地址>/api/v1' }`），无需修改 `app.js`；
-5. 点「编译」，7 个页面均可交互联调；前端本地回归可运行 `node --test code/miniprogram/tests/*.test.js`（44 条用例，自动探测 `code/server/.venv` 并直连 44 个端点：V0.1 全量 43 端点 + `ACC-02` 微信登录）。
+5. 点「编译」，7 个页面均可交互联调；前端本地回归可运行 `node --test code/miniprogram/tests/*.test.js`（83 条用例，自动探测 `code/server/.venv` 并直连逐项核对全部 57/57 已开放端点）。
 
 ### 3. 开发文档
 

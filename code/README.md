@@ -14,7 +14,7 @@ code/
 │   ├── app/common/         信封 / 错误 / JWT / 流式 / 轻量 AI 与视觉识图客户端 / 持久化日配额 / 存储 / 9 科字典
 │   ├── app/modules/<m>/    routes(接口) schemas(入参) service(签名) repository(查询) models(模型)
 │   └── tests/              pytest 用例 439 条（契约/公共底座/6 模块业务/迁移/22 表结构一致性）
-└── miniprogram/            小程序 7 页
+└── miniprogram/            小程序 7 页（W5–W7 全收官，83 条前端单测覆盖 57/57 已开放端点）
 ```
 
 ## 请求链路
