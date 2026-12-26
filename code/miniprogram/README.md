@@ -11,9 +11,10 @@
 | W4 / W6–W7 智脑 | 资料上传（透传原名 + 9 科）、筛选、解析状态、切片定位、云端笔记分页/乐观锁编辑/另存、文件与笔记删除、带引用流式资料问答（`BRN-04`）、学习日记 | 12 个通过 |
 | W4 / W5 / W7 宫殿 | 房间网格、摆放避让、移动改名、三类资源绑定与显式解绑、来源删除清除旧复习、点击复习计数、成就奖励发放/补发（`PLS-06`）、三套房间主题切换（`PLS-07`） | 9 个通过 |
 
-> **V0.2 / V0.3 全量联调收官（`main@cd31b7b`，PR #57/#59/#60/#62/#63 均已合入 `main`）**：
-> - 全站 **57/58** 已开放端点（仅 `SLV-08` 变式题留 V0.3 保持 501）前后端均已实现并完成 57/57 本地 Flask 逐项覆盖与公网测试服 7 页重点流程实测；详细联调字段、示例与真机验收清单见[前端联调-W5-W7.md](./前端联调-W5-W7.md)；
-> - 体验版与正式版固定走 `https://karo.chenkeye.ltd/api/v1`（当前待域名个人 ICP 备案与微信后台合法域名配置完成后即可开启真机体验版验收，绝不把体验版降级为 HTTP）。
+> **V0.2 收官与 V0.3 进展（`v0.2.0` 已封板，`main@fd99aa4` 后端已达 70/71 并上线公网测试服）**：
+> - **V0.2 已全量收官（57/57）**：V0.2 全部 57 个已开放端点前后端均已实现并完成本地 57/57 逐项覆盖与公网测试服 7 页重点流程实测；详细联调字段、示例与真机验收清单见[前端联调-W5-W7.md](./前端联调-W5-W7.md)；
+> - **V0.3 前端待接项（后端 13 个新端点已合入上线，契约均已冻结见 [api.md](../contracts/api.md)）**：`pages/twin` 接 `GET /twin/memories` 与 `DELETE /twin/memories/{id}`（长期记忆管理）；`pages/brain` 接 `POST/GET/DELETE /brain/flashcards` 与 `POST /brain/flashcards/{id}/review`（SM-2 复习闪卡）；`pages/me` 接 `POST /account/data-export`、`GET /account/data-requests`、`POST /account/delete-request` 与 `POST /account/delete-request/cancel`（数据导出与 7 天冷静期注销）；`LOS-01/02` 学情事件与画像（`/los/events`、`/los/profile`、`/los/profile/rebuild`）；以及待后端 C 落地后的 `SLV-08 POST /solve/variants`（变式题推荐）；
+> - 体验版与正式版固定走 `https://karo.chenkeye.ltd/api/v1`（待域名个人 ICP 备案与微信后台合法域名配置完成后即可开启真机体验版验收，绝不把体验版降级为 HTTP）。
 
 ## 本地启动
 
