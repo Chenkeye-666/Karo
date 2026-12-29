@@ -180,11 +180,11 @@
   - `POST /los/events`：入参 `{event_name, event_id, source_module: "account"|"timer"|"twin"|"brain"|"solve"|"palace", schema_version?: "v1", payload?: dict(不含 NaN/Infinity 且 <=8KB), occurred_at?: ISO8601}`（`event_name` 前缀须匹配 `source_module`），按 `(user_id, event_name, event_id)` 幂等落库，新事件回 `201 {recorded: true, duplicate: false, event}`，重复事件回 `200 {recorded: false, duplicate: true, event}`；
   - `GET /los/profile`：只读回 4 维统一学情画像 `{focus_summary, weakness_summary, emotion_summary, review_summary, last_event_id, rebuilt_at, updated_at}`（未建档或缺失维度显式 `{"status": "unknown"}`）；
   - `POST /los/profile/rebuild`：按本人最近 5,000 条事件流重放重建并返回最新画像投影，严禁反向写 6 个业务模块表。
-- **AI 解题室变式题推荐（`SLV-08` · C · 已实装）**：
+- **AI 解题室变式题推荐（`SLV-08` · C · 已实装，PR #67）**：
   - `POST /solve/variants`：
-    - 入参：`{wrong_id: int(1..MAX_INT64, 必填), count?: int(1..5, 默认 3), difficulty?: "same"|"easier"|"harder"(默认 "same")}`（与既有 `solve/schemas.py:VariantSchema` 兼容，实现时须为 `wrong_id` 补齐 `max=MAX_INT64` 防整数溢出）；
-    - 鉴权与校验顺序：`ensure_active_user` → 查本人 `wrong_question(id=wrong_id, user_id=user_id)`（越权/不存在返回 `404 NOT_FOUND` 且**不扣 AI 配额**）→ 释放 DB 连接后复用 `ai_client.complete_chat(..., scope="llm")`（超额返回 `429 AI_QUOTA_EXCEEDED`）→ 严格解析 JSON 数组（兼容 Markdown 围栏与首尾 `[...]` 兜底；空/格式错误/零有效题返回 `502 STREAM_INTERRUPTED` 且**不落脏数据**）；
-    - 回包：`200 {"data": {"wrong_id": int, "subject_tag": str, "knowledge_tags": string[], "items": [{"question_text": str, "answer": str, "solution_steps": string[], "knowledge_tags": string[], "difficulty": "same"|"easier"|"harder"}]}, "meta": {...}}`（每道变式题 `question_text` 与 `answer` 必为非空字符串，`solution_steps`/`knowledge_tags` 必为纯 `string[]` 而非 `null`；若实现持久化缓存，删除原错题时须同事务清理或由外键级联清理，不得产生孤儿缓存）。
+    - 入参：`{wrong_id: int(1..MAX_INT64, 必填), count?: int(1..5, 默认 3), difficulty?: "same"|"easier"|"harder"(默认 "same")}`；
+    - 鉴权与校验顺序：`ensure_active_user` → 查本人 `wrong_question(id=wrong_id, user_id=user_id)`（越权/不存在返回 `404 NOT_FOUND` 且**不扣 AI 配额**）→ 释放 DB 连接后复用 `ai_client.complete_chat(..., scope="llm")`（超额返回 `429 AI_QUOTA_EXCEEDED`）→ 严格解析 JSON 数组（正则提取 Markdown 围栏优先，失败再按首尾 `[...]` 兜底；空/格式错误/零有效题返回 `502 STREAM_INTERRUPTED` 且**不落脏数据**）；
+    - 回包：`200 {"data": {"wrong_id": int, "subject_tag": str, "knowledge_tags": string[], "items": [{"question_text": str, "answer": str, "solution_steps": string[], "knowledge_tags": string[], "difficulty": "same"|"easier"|"harder"}]}, "meta": {...}}`（每道变式题 `question_text` 与 `answer` 必为非空字符串，`solution_steps`/`knowledge_tags` 必为去空白纯 `string[]` 而非 `null`，`subject_tag` 对齐全站 9 科字典保留 `"未分类"`；实时生成不落库）。
 
 ## 错误码
 
