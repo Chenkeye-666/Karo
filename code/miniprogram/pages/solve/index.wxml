@@ -3,15 +3,19 @@
     <image class="wall" src="/assets/library.jpg" mode="aspectFill"/>
     <view class="scan-copy"><image class="camera" src="/assets/ScanLine-on.png"/><view class="title">哪一步卡住了？</view><view class="pick">拍照或从相册选题</view></view>
   </view>
-  <view class="chips tabs"><view class="chip {{tab === 'solve' ? 'selected' : ''}}" data-tab="solve" bindtap="tab">解题</view><view class="chip {{tab === 'book' ? 'selected' : ''}}" data-tab="book" bindtap="tab">错题本</view></view>
+  <view class="chips tabs"><view class="chip {{tab === 'solve' ? 'selected' : ''}}" data-tab="solve" bindtap="tab">解题</view><view class="chip {{tab === 'book' ? 'selected' : ''}}" data-tab="book" bindtap="tab">错题本</view><text wx:if="{{tab === 'solve'}}" class="link" bindtap="openHistory">解题历史 ›</text></view>
   <view wx:if="{{error}}" class="notice">{{error}}</view>
   <block wx:if="{{tab === 'solve'}}">
     <view class="card"><view class="between"><view class="section-title">题目</view><text wx:if="{{question && !busy}}" class="link" bindtap="resetQuestion">换一道题</text><picker disabled="{{busy}}" range="{{subjects}}" value="{{subjectIndex}}" bindchange="subjectChange"><text class="accent">{{subject}} ›</text></picker></view>
-      <textarea disabled="{{busy}}" value="{{question}}" maxlength="2000" bindinput="input" placeholder="输入题干，或拍照识别后校对"/>
-      <view class="notice" wx:for="{{uncertain}}" wx:key="*this">请核对：{{item}}</view>
-      <view class="hint">图片识别为测试占位，请手动填写或校对题干。</view>
+      <textarea disabled="{{busy || drawer}}" value="{{question}}" maxlength="2000" bindinput="input" placeholder="输入题干，或拍照识别后校对"/>
+      <view wx:if="{{proof.length}}" class="proof"><text wx:for="{{proof}}" wx:key="index" class="{{item.uncertain ? 'uncertain' : ''}}">{{item.text}}</text></view>
+      <view wx:if="{{recognizing}}" class="hint">正在识别图片中的题目…</view>
+      <view wx:elif="{{source === 'photo' && question && !sessionId}}" class="hint">请在上方校对题干。<text class="uncertain" wx:for="{{uncertain}}" wx:key="index">{{item}}　</text></view>
+      <view wx:for="{{hints}}" wx:key="index" class="proof"><view class="accent">{{hintTitles[index]}}</view>{{item}}</view>
+      <button wx:if="{{question && !sessionId && !generating && hints.length < 3}}" class="btn-ghost spaced" loading="{{hinting}}" disabled="{{busy}}" bindtap="hint">{{hinting ? '正在获取提示' : '提示 ' + (hints.length + 1) + ' / 3 · ' + hintTitles[hints.length]}}</button>
       <button wx:if="{{generating}}" class="btn-primary spaced" bindtap="stop">停止生成</button>
-      <button wx:else class="btn-primary spaced" loading="{{busy && !result}}" disabled="{{busy || !question}}" bindtap="solve">分步解题</button>
+      <button wx:elif="{{!sessionId}}" class="btn-primary spaced" disabled="{{busy || !question}}" bindtap="solve">{{hints.length ? '查看完整解答' : '分步解题'}}</button>
+      <view wx:elif="{{!result && busy}}" class="hint">正在读取解答…</view>
     </view>
     <view wx:if="{{partial || result || sessionId}}" class="card"><view class="section-title">解题思路</view>
       <text class="prose" wx:if="{{partial}}">{{partial}}</text><view wx:for="{{result.solution_steps}}" wx:key="*this" class="step"><text class="accent">{{index + 1}}</text><text user-select>{{item}}</text></view>
@@ -23,14 +27,32 @@
     </view>
   </block>
   <block wx:else><view class="card"><view class="between"><picker disabled="{{busy}}" range="{{filterSubjects}}" value="{{filterSubject}}" bindchange="filter" data-key="filterSubject"><text>{{filterSubjects[filterSubject]}} ›</text></picker><picker disabled="{{busy}}" range="{{statuses}}" value="{{filterStatus}}" bindchange="filter" data-key="filterStatus"><text>{{statuses[filterStatus]}} ›</text></picker></view></view>
-    <view wx:if="{{error}}" class="link" bindtap="list">重新加载</view>
+    <view wx:if="{{error && !more}}" class="link" bindtap="list">重新加载</view>
     <view wx:if="{{loaded && !wrongs.length}}" class="card muted">当前筛选下没有错题。</view>
-    <view wx:for="{{wrongs}}" wx:key="id" class="card"><view class="between muted">{{item.subject_tag}}<text>{{item.label}}</text></view><view class="prose spaced">{{item.question_text}}</view>
+    <view wx:for="{{wrongs}}" wx:key="id" class="card"><view class="between muted">{{item.subject_tag}}<text>{{item.label}}</text></view><view class="prose spaced">{{item.preview}}</view>
       <view wx:if="{{item.knowledge_tags.length}}" class="chips spaced"><text class="chip" wx:for="{{item.knowledge_tags}}" wx:for-item="tag" wx:key="*this">{{tag}}</text></view>
       <view wx:if="{{item.answer}}" class="link spaced" data-index="{{index}}" bindtap="toggleAnswer">{{item.expanded ? '收起答案' : '查看答案'}}</view>
-      <text wx:if="{{item.expanded}}" class="prose answer" user-select>{{item.answer}}</text>
+      <text wx:if="{{item.expanded}}" class="prose answer" user-select>{{item.answerText}}</text>
       <input class="field-input spaced" disabled="{{busy}}" value="{{item.wrong_reason}}" maxlength="500" placeholder="记录错因" data-index="{{index}}" bindinput="reason"/>
       <view class="chips spaced"><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="reason" bindtap="change">保存错因</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" bindtap="redo">重新做题</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" bindtap="link">绑定到记忆宫殿</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="reviewed" bindtap="change">标记已重做</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="mastered" bindtap="change">标记掌握</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="remove" bindtap="change">移除</button></view>
+    </view>
+    <button wx:if="{{more}}" class="btn-ghost" disabled="{{listing || busy}}" data-more="{{true}}" bindtap="list">加载更多错题</button>
+  </block>
+  <block wx:if="{{drawer}}">
+    <view class="overlay" bindtap="closeHistory"/>
+    <view class="drawer">
+      <view class="between"><view class="section-title">解题历史</view><text class="link" bindtap="closeHistory">关闭</text></view>
+      <picker range="{{filterSubjects}}" value="{{historySubject}}" bindchange="historyFilter"><view class="link">{{filterSubjects[historySubject]}} ›</view></picker>
+      <scroll-view scroll-y class="records">
+        <view class="record" wx:for="{{history}}" wx:key="id" data-index="{{index}}" bindtap="selectHistory">
+          <view class="muted">{{item.date}} · {{item.subject_tag}} · {{item.source === 'photo' ? '拍照' : '手输'}} {{item.needs_review ? '· 需核对' : ''}}</view>
+          <view class="excerpt">{{item.preview}}</view>
+        </view>
+        <view class="hint" wx:if="{{historyLoading}}">正在读取…</view>
+        <view class="notice" wx:elif="{{historyError}}" data-more="{{historyMore}}" bindtap="historyPage">{{historyError}} · 重试</view>
+        <view class="hint" wx:elif="{{!history.length}}">还没有解题记录</view>
+        <view class="link" wx:elif="{{historyMore}}" data-more="{{true}}" bindtap="historyPage">加载更多</view>
+      </scroll-view>
     </view>
   </block>
 </view>

@@ -140,6 +140,10 @@ test('验证码备用入口可切换，仅开发版展示测试码', async t => 
     p.toggleLogin()
     assert.equal(p.data.phoneMode, true)
     p.setData({ phone: '13900000001' })
+    const before = api.sendOtp.mock.callCount()
+    p.sendCode()
+    assert.equal(api.sendOtp.mock.callCount(), before)
+    p.setData({ agreed: true })
     p.sendCode()
     await Promise.resolve()
     p.onUnload()
@@ -147,6 +151,24 @@ test('验证码备用入口可切换，仅开发版展示测试码', async t => 
     p.toggleLogin()
     assert.equal(p.data.phoneMode, false)
   }
+})
+
+test('短信发送时禁止换号，换号清除旧验证码，退出页面不启动倒计时', async t => {
+  const api = require('../services/api'), p = page('login')
+  global.wx = { showToast() {}, getAccountInfoSync: () => ({ miniProgram: { envVersion: 'develop' } }) }
+  p.setData({ agreed: true, phone: '13900000001', devCode: '123456', code: '123456' })
+  p.onPhoneInput({ detail: { value: '13900000002' } })
+  assert.deepEqual([p.data.devCode, p.data.code], ['', ''])
+  let finish
+  t.mock.method(api, 'sendOtp', () => new Promise(resolve => { finish = resolve }))
+  const pending = p.sendCode()
+  p.onPhoneInput({ detail: { value: '13900000003' } })
+  assert.equal(p.data.phone, '13900000002')
+  p.onUnload()
+  finish({ dev_code: '654321' })
+  await pending
+  assert.equal(p.data.countdown, 0)
+  assert.equal(p.data.devCode, '')
 })
 
 test('学伴成功后采用持久化消息，断流保留待发内容', async t => {
@@ -321,7 +343,7 @@ test('解题契约样例覆盖照片校对、断流重试、错题筛选和操�
   t.mock.method(api, 'remove', async () => ({}))
   p.setData({ filterSubject: 2, filterStatus: 1 })
   await p.list()
-  assert.deepEqual(api.list.mock.calls[0].arguments[0], { subject_tag: '数学', review_status: 'new' })
+  assert.deepEqual(api.list.mock.calls[0].arguments[0], { page: 1, page_size: 20, subject_tag: '数学', review_status: 'new' })
   await p.change(event({ index: 0, action: 'mastered' }))
   assert.deepEqual(api.update.mock.calls[0].arguments, [8, { wrong_reason: '符号', review_status: 'mastered' }])
   await p.change(event({ index: 0, action: 'remove' }))
@@ -332,23 +354,21 @@ test('解题契约样例覆盖照片校对、断流重试、错题筛选和操�
   assert.equal(p.data.imageUrl, '')
 })
 
-test('智脑按日期筛选，笔记去重标签并按账号隔离本机索引', async t => {
-  const api = require('../services/api')
+test('智脑按日期筛选，笔记去重标签且只展示当前用户服务端记录', async t => {
   const brain = require('../services/brain')
-  const cache = new Map()
-  global.wx = { getStorageSync: key => cache.get(key), setStorageSync: (key, val) => cache.set(key, val), showToast() {} }
-  t.mock.method(api, 'getMe', async () => ({ id: 3 }))
+  global.wx = { showToast() {} }
+  t.mock.method(brain, 'notes', async () => ({ items: [{ id: 5 }], total: 1 }))
   const p = page('brain')
   await p.tab(event({ tab: 'notes' }))
   t.mock.method(brain, 'saveNote', async data => ({ ...data, id: 11 }))
   p.setData({ title: '例题', markdown: '正文', tags: '代数，方程, 代数' })
   await p.saveNote()
   assert.deepEqual(p.data.note.tags, ['代数', '方程'])
-  assert.deepEqual(cache.get('brain:recent:3'), [{ id: 11, title: '例题' }])
-  api.getMe.mock.mockImplementation(async () => ({ id: 5 }))
+  assert.deepEqual(p.data.notes, [{ id: 5 }])
+  brain.notes.mock.mockImplementation(async () => ({ items: [], total: 0 }))
   const other = page('brain')
   await other.tab(event({ tab: 'notes' }))
-  assert.deepEqual(other.data.recent, [])
+  assert.deepEqual(other.data.notes, [])
   t.mock.method(brain, 'diaries', async () => ({ items: [], total: 0 }))
   p.setData({ tab: 'diaries', start_date: '2026-12-11', end_date: '2026-12-10' })
   await p.list()
@@ -390,7 +410,7 @@ test('智脑校验真实后缀并透传原名，翻页失败可重试', async t 
   assert.equal(api.upload.mock.callCount(), 0)
   name = '中文原名.PDF'
   await p.upload()
-  assert.deepEqual(api.upload.mock.calls[0].arguments, ['wxfile://tmp', '', name])
+  assert.deepEqual(api.upload.mock.calls[0].arguments, ['wxfile://tmp', '未分类', name])
   await p.list(event({ more: true }))
   assert.equal(p.data.more, true)
   assert.equal(p.data.files.length, 1)
@@ -445,7 +465,7 @@ test('错因局部保存保留答案展开和其他草稿，状态变更重新�
   assert.equal(p.data.wrongs[0].expanded, true)
   assert.equal(p.data.wrongs[1].wrong_reason, '草稿')
   await p.change(event({ index: 0, action: 'reviewed' }))
-  assert.deepEqual(api.list.mock.calls[0].arguments, [{ review_status: 'new' }])
+  assert.deepEqual(api.list.mock.calls[0].arguments, [{ page: 1, page_size: 20, review_status: 'new' }])
   assert.deepEqual(p.data.wrongs.map(w => w.id), [2])
 })
 
@@ -520,7 +540,7 @@ test('选图独立入口用 chooseMedia，解题和智脑均在上传前拒绝�
   assert.equal(brain.upload.mock.callCount(), 0)
   path = 'wxfile://tmp/相册.JPG'
   await b.uploadImage()
-  assert.deepEqual(brain.upload.mock.calls[0].arguments, [path, '', '相册.JPG'])
+  assert.deepEqual(brain.upload.mock.calls[0].arguments, [path, '未分类', '相册.JPG'])
 })
 
 test('智脑解析退避最多六轮，详情完成更新切片，隐藏和卸载取消轮询', async t => {
@@ -561,20 +581,22 @@ test('智脑解析退避最多六轮，详情完成更新切片，隐藏和卸�
   assert.equal(timers.size, 0)
 })
 
-test('首次获取账号失败，保存笔记前补读索引并保留旧条目', async t => {
-  const api = require('../services/api'), brain = require('../services/brain')
-  let cache
-  global.wx = { getStorageSync: () => [{ id: 5 }], setStorageSync: (key, val) => { cache = [key, val] }, showToast() {} }
-  t.mock.method(api, 'getMe', async () => { throw Error('offline') })
-  t.mock.method(brain, 'saveNote', async () => ({ id: 6, title: '新' }))
+test('首次读取笔记失败可重试，翻页沿用已提交筛选且保留前 20 条', async t => {
+  const brain = require('../services/brain')
+  t.mock.method(brain, 'notes', async () => { throw Error('offline') })
   const p = page('brain')
   await p.tab(event({ tab: 'notes' }))
-  p.setData({ title: '新', markdown: '正文' })
-  await p.saveNote()
-  assert.equal(brain.saveNote.mock.callCount(), 0)
-  api.getMe.mock.mockImplementation(async () => ({ id: 22 }))
-  await p.saveNote()
-  assert.deepEqual(cache, ['brain:recent:22', [{ id: 6, title: '新' }, { id: 5 }]])
+  assert.equal(p.data.error, 'offline')
+  brain.notes.mock.mockImplementation(async q => ({ items: q.page === 1 ?
+    Array.from({ length: 20 }, (_, id) => ({ id })) : [{ id: 20 }], total: 21 }))
+  p.setData({ noteKeyword: '数学', tag: '考研' })
+  await p.list()
+  assert.equal(p.data.more, true)
+  p.setData({ noteKeyword: '英语' })
+  await p.list(event({ more: true }))
+  assert.deepEqual(brain.notes.mock.calls.at(-1).arguments[0], { page: 2, page_size: 20, keyword: '数学', tag: '考研' })
+  assert.equal(p.data.notes.length, 21)
+  assert.equal(p.data.more, false)
 })
 
 test('宫殿按实际落点连续编辑和绑定，覆盖需确认，切回保留复习', async t => {
@@ -618,7 +640,7 @@ test('计时按结束日统计，服务端筛选忽略晚到响应，自由专�
   t.mock.method(api, 'getStats', async () => ({}))
   let finish
   const row = { id: 1, status: 'completed', start_at: '2000-01-01T00:00:00Z', end_at: new Date().toISOString(), duration_sec: 120 }
-  t.mock.method(api, 'listSessions', ({ subject_tag }) => subject_tag === '高数'
+  t.mock.method(api, 'listSessions', ({ subject_tag }) => subject_tag === '数学'
     ? new Promise(resolve => { finish = resolve }) : Promise.resolve({ items: [{ ...row, subject_tag }] }))
   await p.loadStats()
   assert.equal(p.data.bars.at(-1).minutes, 2)
@@ -670,4 +692,321 @@ test('问卷 Q9 量表下一题不误跳过，主动跳过清空答案', () => {
   q.skipTap(event({}))
   assert.equal(q.data.index, 9)
   assert.equal(q.answers.Q9, undefined)
+})
+
+test('三个入口共用九科，高数恢复为数学，未知写入回退未分类', () => {
+  const { subjects, subjectOf } = require('../utils/subjects')
+  assert.equal(subjects.length, 9)
+  assert.deepEqual(page('brain').data.subjectLabels, page('timer').data.filterSubjects)
+  const p = page('solve')
+  assert.deepEqual(p.data.subjects, subjects)
+  p.setData({ wrongs: [{ subject_tag: ' 高数 ', question_text: '求导' }] })
+  p.redo(event({ index: 0 }))
+  assert.equal(p.data.subject, '数学')
+  assert.equal(subjectOf('未定义科目'), '未分类')
+})
+
+test('设备下线先确认，其他设备刷新，当前设备清理会话', async t => {
+  const account = require('../services/account')
+  const p = page('me'), app = { globalData: { token: 'token' } }
+  let confirm, route, removed
+  global.getApp = () => app
+  global.wx = { getStorageSync: k => k === 'token' ? 'token' : 'self', showModal: o => { confirm = o.success },
+    removeStorageSync: k => { removed = k }, reLaunch: o => { route = o.url } }
+  const items = [{ id: 5, device_id: 'self' }, { id: 8, device_id: 'other' }]
+  t.mock.method(account, 'devices', async () => ({ items }))
+  t.mock.method(account, 'revoke', async id => items.splice(items.findIndex(i => i.id === id), 1))
+  await p.loadDevices()
+  assert.equal(p.data.devices[0].current, true)
+  p.revoke(event({ id: 8 }))
+  await confirm({ confirm: false })
+  assert.equal(account.revoke.mock.callCount(), 0)
+  p.revoke(event({ id: 8 }))
+  await confirm({ confirm: true })
+  assert.equal(p.data.devices.length, 1)
+  assert.equal(removed, undefined)
+  p.revoke(event({ id: 5 }))
+  await confirm({ confirm: true })
+  assert.equal(removed, 'token')
+  assert.equal(app.globalData.token, '')
+  assert.equal(route, '/pages/login/index')
+})
+
+test('笔记冲突保留正文和版本，另存不会覆盖原件', async t => {
+  const api = require('../services/brain'), p = page('brain')
+  global.wx = { showToast() {} }
+  p.setData({ note: { id: 2, title: '标题', content_md: '旧', tags: ['标签'], version: 3 } })
+  await p.editNote()
+  p.setData({ markdown: '草稿' })
+  t.mock.method(api, 'updateNote', async () => { throw Object.assign(Error(), { code: 'NOTE_VERSION_CONFLICT' }) })
+  t.mock.method(api, 'saveNote', async payload => ({ ...payload, id: 3 }))
+  await p.saveNote()
+  assert.equal(api.updateNote.mock.calls[0].arguments[1].version, 3)
+  assert.equal(p.data.conflict, true)
+  assert.equal(p.data.markdown, '草稿')
+  await p.saveNote(event({ copy: true }))
+  assert.equal(api.updateNote.mock.callCount(), 1)
+  assert.equal(p.data.note.id, 3)
+  assert.equal(p.data.note.content_md, '草稿')
+})
+
+test('删除笔记、文件需二次确认，成功后清空引用及详情', async t => {
+  const api = require('../services/brain')
+  for (const [key, remove] of [['file', 'removeFile'], ['note', 'removeNote']]) {
+    const p = page('brain')
+    let yes = false
+    global.wx = { showModal: o => o.success({ confirm: yes }), showToast() {} }
+    t.mock.method(api, remove, async () => ({}))
+    t.mock.method(api, key + 's', async () => ({ items: [], total: 0 }))
+    p.setData({ tab: key + 's', [key]: { id: 1, title: '资料' }, citations: [{ source_id: 1 }] })
+    await p.removeResource()
+    assert.equal(api[remove].mock.callCount(), 0)
+    yes = true
+    await p.removeResource()
+    assert.equal(p.data[key], null)
+    assert.equal(api[remove].mock.calls[0].arguments[0], 1)
+    assert.deepEqual(p.data.citations, [])
+  }
+})
+
+test('问答可定位到文件第 12 段、笔记及返回原答案', async t => {
+  const api = require('../services/brain'), p = page('brain')
+  const citations = [{ source_type: 'file', source_id: 8, seq: 12 }, { source_type: 'note', source_id: 9 }]
+  t.mock.method(api, 'chat', (payload, delta) => {
+    delta('回答')
+    return { promise: Promise.resolve({ answer: '回答', citations }) }
+  })
+  t.mock.method(api, 'file', async id => ({ id, chunks: Array.from({ length: 15 }, (_, seq) => ({ seq })) }))
+  t.mock.method(api, 'note', async id => ({ id }))
+  p.setData({ tab: 'chat', question: ' 导数 ' })
+  await p.ask()
+  assert.deepEqual(api.chat.mock.calls[0].arguments[0], { question: '导数', scope: 'all' })
+  await p.citation(event({ index: 0 }))
+  assert.equal(p.data.offset, 10)
+  assert.equal(p.data.parts[2].seq, 12)
+  p.closeFile()
+  assert.equal(p.data.tab, 'chat')
+  await p.citation(event({ index: 1 }))
+  assert.equal(p.data.note.id, 9)
+  p.closeNote()
+  assert.equal(p.data.answer, '回答')
+})
+
+test('问答切走停止，晚到结果不会覆盖新问题', async t => {
+  const api = require('../services/brain'), p = page('brain')
+  let resolveOld, aborted
+  t.mock.method(api, 'chat', () => ({ promise: new Promise(resolve => { resolveOld = resolve }), abort() { aborted = true } }))
+  p.setData({ tab: 'chat', question: '旧' })
+  const pending = p.ask()
+  p.onHide()
+  assert.equal(aborted, true)
+  p.onShow()
+  api.chat.mock.mockImplementation(() => ({ promise: Promise.resolve({ answer: '未找到', citations: [] }) }))
+  p.setData({ question: '新' })
+  await p.ask()
+  resolveOld({ answer: '旧的回答', citations: [{}] })
+  await pending
+  assert.equal(p.data.answer, '未找到')
+  assert.deepEqual(p.data.citations, [])
+})
+
+test('学伴隐藏时清空检索，关闭个性化不显示内容', async t => {
+  const api = require('../services/twin'), p = page('twin')
+  let finish
+  t.mock.method(api, 'memory', () => new Promise(resolve => { finish = resolve }))
+  p.setData({ query: '复习' })
+  const pending = p.searchMemory()
+  p.onHide()
+  finish({ personalized_enabled: true, items: [{ content: '旧' }] })
+  await pending
+  assert.equal(p.data.memories, null)
+  assert.equal(p.data.query, '')
+  api.memory.mock.mockImplementation(async () => ({ personalized_enabled: false, items: [{}] }))
+  p.setData({ query: '复习' })
+  await p.searchMemory()
+  assert.equal(p.data.memories, null)
+  assert.match(p.data.memoryError, /已关闭/)
+})
+
+test('静默期不展示关怀，点击一次只上报一次', async t => {
+  const api = require('../services/twin'), p = page('twin')
+  const result = { push_enabled: true, suppressed_reason: 'quiet_hours', items: [{ id: 9, content: '休息' }] }
+  t.mock.method(api, 'proactive', async () => result)
+  t.mock.method(api, 'intimacy', async () => ({ intimacy: 5 }))
+  await p.loadCare()
+  assert.equal(p.data.care, null)
+  result.suppressed_reason = null
+  await p.loadCare()
+  await Promise.all([p.openCare(), p.openCare()])
+  assert.equal(p.data.topic, '休息')
+  assert.equal(api.intimacy.mock.callCount(), 1)
+  assert.deepEqual(api.intimacy.mock.calls[0].arguments, ['proactive_click'])
+})
+
+test('解题历史按科目分页，回看只读详情，无需重新求解', async t => {
+  const api = require('../services/solve'), p = page('solve')
+  t.mock.method(api, 'history', async q => ({ items: [{ id: q.page, question_text: '方程', subject_tag: '数学' }], total: 2 }))
+  t.mock.method(api, 'detail', async id => ({ id, solution_steps: [], knowledge_tags: [], needs_review: false, final_answer: '2' }))
+  await p.openHistory()
+  await p.historyFilter({ detail: { value: 2 } })
+  await p.historyPage(event({ more: true }))
+  assert.deepEqual(api.history.mock.calls[2].arguments[0], { page: 2, page_size: 20, subject_tag: '数学' })
+  await p.selectHistory(event({ index: 1 }))
+  assert.equal(p.data.drawer, false)
+  assert.equal(p.data.result.id, 2)
+  assert.equal(p.data.subject, '数学')
+})
+
+test('OCR 保留公式字面量与照片来源，改题后清空提示', () => {
+  const p = page('solve')
+  p.setData({ uncertain: ['x^2'], source: 'photo', imageUrl: 'img', hints: ['旧题'] })
+  p.input({ detail: { value: 'x^2 + x^2' } })
+  assert.deepEqual(p.data.proof.map(x => x.uncertain), [true, false, true])
+  assert.equal(p.data.imageUrl, 'img')
+  assert.deepEqual(p.data.hints, [])
+})
+
+test('识图超额的 200 占位不提交模型，手动输入仍保留照片', async t => {
+  const api = require('../services/solve'), p = page('solve')
+  global.wx = { chooseMedia: opts => opts.success({ tempFiles: [{ tempFilePath: 'photo.jpg', size: 2000 }] }) }
+  t.mock.method(api, 'ocr', async () => ({
+    image_url: 'photo-url', question_text: '【拍照识题占位】请核对或补充题干后点击求解（今日识图额度已用完，已保留原图归档）',
+    uncertain_segments: []
+  }))
+  t.mock.method(api, 'hint', async () => ({}))
+  t.mock.method(api, 'solve', () => ({}))
+  await p.photo()
+  await p.hint()
+  await p.solve()
+  assert.equal(p.data.question, '')
+  assert.match(p.data.error, /额度/)
+  assert.equal(api.solve.mock.callCount() + api.hint.mock.callCount(), 0)
+  p.input({ detail: { value: '求极限' } })
+  assert.equal(p.data.imageUrl, 'photo-url')
+  assert.equal(p.data.error, '')
+})
+
+test('简单公式转写上下标，复杂公式无损保留，不改变原题', () => {
+  const { readableMath } = require('../utils/mathText')
+  assert.equal(readableMath('$x^2 - 7x + 12 = 0$'), 'x² - 7x + 12 = 0')
+  assert.equal(readableMath('$x_1=3$，$x_{2}=4$'), 'x₁=3，x₂=4')
+  assert.equal(readableMath('$12$，$\\Delta=b^2-4ac$'), '12，Δ=b²-4ac')
+  const complex = '$x=\\frac{a}{b}$'
+  assert.equal(readableMath(complex), complex)
+  assert.equal(readableMath('从 $5 到 $6'), '从 $5 到 $6')
+})
+
+test('错题更新后翻页去重，跨页重叠不会丢失当前草稿', async t => {
+  const api = require('../services/solve'), p = page('solve')
+  t.mock.method(api, 'list', async q => ({ items: q.page === 1 ? [{ id: 1 }] : [{ id: 1 }, { id: 2 }], total: 2 }))
+  await p.list()
+  p.reason({ ...event({ index: 0 }), detail: { value: '草稿' } })
+  await p.list(event({ more: true }))
+  assert.deepEqual(p.data.wrongs.map(w => w.id), [1, 2])
+  assert.equal(p.data.wrongs[0].wrong_reason, '草稿')
+})
+
+test('提示总层数错误不得推进，已完成的会话不重复调用求解', async t => {
+  const api = require('../services/solve'), p = page('solve')
+  t.mock.method(api, 'hint', async () => ({ session_id: 10, level: 1, total_levels: 2, hint: '错误层数' }))
+  t.mock.method(api, 'solve', () => ({}))
+  p.setData({ question: '测试' })
+  await p.hint()
+  assert.match(p.data.error, /不完整/)
+  assert.deepEqual(p.data.hints, [])
+  p.setData({ sessionId: 4 })
+  await p.solve()
+  assert.equal(api.solve.mock.callCount(), 0)
+})
+
+test('分层提示只取当前层，不提前展示答案，最多三次', async t => {
+  const api = require('../services/solve'), p = page('solve')
+  p.setData({ question: '方程' })
+  t.mock.method(api, 'hint', async ({ level }) => ({ level, session_id: 1, total_levels: 3, hint: String(level), final_answer: '不可展示' }))
+  for (let n = 0; n < 4; n++) await p.hint()
+  assert.equal(api.hint.mock.callCount(), 3)
+  assert.deepEqual(api.hint.mock.calls[1].arguments[0], { level: 2, session_id: 1 })
+  assert.deepEqual(p.data.hints, ['1', '2', '3'])
+  assert.equal(p.data.result, null)
+})
+
+test('错题追加分页保留草稿，旧版无 total 则不再翻页', async t => {
+  const api = require('../services/solve'), p = page('solve')
+  t.mock.method(api, 'list', async q => ({ items: [{ id: q.page }], total: q.page === 1 ? 2 : undefined }))
+  await p.list()
+  assert.equal(p.data.more, true)
+  p.reason({ ...event({ index: 0 }), detail: { value: '符号' } })
+  await p.list(event({ more: true }))
+  assert.equal(p.data.wrongs[0].wrong_reason, '符号')
+  assert.equal(p.data.wrongs[1].id, 2)
+  assert.equal(p.data.more, false)
+})
+
+test('解绑奖励物品仅解除关联，保留物品', async t => {
+  const api = require('../services/palace'), p = page('palace')
+  global.wx = { showModal: o => o.success({ confirm: true }) }
+  const item = { id: 1, grid_x: 0, grid_y: 0, is_reward: true, link_id: 2 }
+  t.mock.method(api, 'link', async (id, data) => Object.assign(item, data))
+  t.mock.method(api, 'room', async () => ({ room: { grid_w: 1, grid_h: 1 }, items: [item] }))
+  await p.load(item)
+  await p.unbind()
+  assert.deepEqual(api.link.mock.calls[0].arguments, [1, { link_type: 'none', link_id: null }])
+  assert.equal(p.data.selected.item.is_reward, true)
+  assert.equal(p.data.selected.item.link_id, null)
+})
+
+test('主题锁定不切换，服务拒绝保留原主题，奖励待补发', async t => {
+  const api = require('../services/palace'), p = page('palace')
+  p.setData({ room: { theme: 'library' }, themes: [{ id: 'forest', unlocked: false }, { id: 'ocean', unlocked: true }] })
+  t.mock.method(api, 'theme', async () => { throw Object.assign(Error(), { code: 'PALACE_THEME_LOCKED' }) })
+  await p.applyTheme(event({ index: 0 }))
+  assert.equal(api.theme.mock.callCount(), 0)
+  await p.applyTheme(event({ index: 1 }))
+  assert.equal(p.data.room.theme, 'library')
+  assert.match(p.data.panelError, /未解锁/)
+  api.theme.mock.mockImplementation(async theme => ({ room: { theme } }))
+  await p.applyTheme(event({ index: 1 }))
+  assert.equal(p.data.room.theme, 'ocean')
+  t.mock.method(api, 'rewards', async () => ({ items: [{ status: 'pending_slot' }] }))
+  await p.showRewards()
+  assert.equal(p.data.rewards[0].status, 'pending_slot')
+})
+
+test('当日只上报一次登录，疲惫时过滤催学消息', async t => {
+  const api = require('../services/twin'), p = page('twin')
+  t.mock.method(api, 'intimacy', async () => ({}))
+  t.mock.method(api, 'profile', async () => ({}))
+  t.mock.method(api, 'mood', async () => ({ reduce_push: true }))
+  t.mock.method(api, 'proactive', async () => ({ push_enabled: true, items: [{ id: 8, scene: 'study' }] }))
+  await p.dailyProfile('2026-12-22')
+  await p.dailyProfile('2026-12-22')
+  assert.equal(api.intimacy.mock.callCount(), 1)
+  await p.refreshMood()
+  await p.loadCare()
+  assert.equal(p.data.care, null)
+})
+
+test('未上线端点失败保留原题、原关联和主题', async t => {
+  const solve = require('../services/solve'), palace = require('../services/palace')
+  const p = page('solve'), room = page('palace')
+  const offline = async () => { throw Object.assign(Error('正在接入'), { status: 501 }) }
+  t.mock.method(solve, 'history', offline)
+  t.mock.method(solve, 'hint', offline)
+  t.mock.method(palace, 'rewards', offline)
+  t.mock.method(palace, 'link', async () => { throw Object.assign(Error(), { status: 422 }) })
+  p.setData({ question: '原题' })
+  await p.openHistory()
+  assert.equal(p.data.historyError, '正在接入')
+  p.closeHistory()
+  await p.hint()
+  assert.equal(p.data.question, '原题')
+  assert.deepEqual(p.data.hints, [])
+  global.wx = { showModal: o => o.success({ confirm: true }) }
+  room.setData({ selected: { item: { id: 12, link_id: 4 } }, room: { theme: 'library' } })
+  await room.unbind()
+  assert.equal(room.data.selected.item.link_id, 4)
+  assert.match(room.data.error, /尚不支持/)
+  await room.showRewards()
+  assert.equal(room.data.panelError, '正在接入')
+  assert.equal(room.data.room.theme, 'library')
 })

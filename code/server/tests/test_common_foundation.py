@@ -556,3 +556,15 @@ def test_vision_extract_validation_mock_openai_and_zero_secret_leak(app, client,
         assert exc_err.value.status == 502
         assert "sk-vision-super-secret" not in caplog.text
         assert "base64," not in caplog.text
+
+
+def test_testing_config_isolates_vision_model(app, monkeypatch):
+    """TestingConfig 必须显式置空 VISION_MODEL，防止宿主机环境变量污染 mock OCR 回归用例。"""
+    from app.modules.solve import settings as solve_settings
+
+    monkeypatch.setenv("VISION_MODEL", "deepseek-flash")
+    monkeypatch.delenv("OCR_PROVIDER", raising=False)
+    with app.app_context():
+        assert app.config.get("VISION_MODEL") == ""
+        assert app.config.get("VISION_API_KEY") == ""
+        assert solve_settings.ocr_provider() == "mock"

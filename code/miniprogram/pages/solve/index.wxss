@@ -9,3 +9,11 @@
 .chips button {margin:0;font-size:25rpx}
 .chips button:last-child {color:#ae495b;background:#ffedef}
 textarea {height:180rpx}
+.proof {margin-top:20rpx;background:#f6f5ff;padding:24rpx;border-radius:22rpx;white-space:pre-wrap;word-break:break-all}
+.uncertain {color:#b92440;background:#ffe6ed}
+.tabs .link {margin-left:auto}
+.overlay {position:fixed;top:0;left:0;right:0;bottom:0;z-index:5;background:#15143588}
+.drawer {position:fixed;bottom:0;left:0;right:0;z-index:6;background:white;border-radius:40rpx 40rpx 0 0;padding:36rpx 36rpx calc(32rpx + env(safe-area-inset-bottom))}
+.records {height:54vh}
+.record {padding:20rpx 0;border-top:1rpx solid #eeeeff}
+.excerpt {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all}

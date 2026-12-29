@@ -1,4 +1,4 @@
-"""twin 路由层：全部 8 个端点已落地（config / profile / messages / memory / proactive / intimacy / mood）。"""
+"""twin 路由层：全部 10 个端点已落地（含 V0.3 长期记忆检索/管理与情绪感知主动关怀）。"""
 
 from flask import Blueprint, g, request
 
@@ -9,6 +9,7 @@ from app.common.streaming import stream_ndjson
 from app.modules.twin import service
 from app.modules.twin.schemas import (
     IntimacySchema,
+    MemoryListQuerySchema,
     MemorySearchSchema,
     MessageListQuerySchema,
     TwinConfigSchema,
@@ -70,3 +71,16 @@ def add_intimacy():
 @auth_required
 def get_mood():
     return success(service.get_mood(g.user_id, client_tz=g.client_tz))
+
+
+@bp.get("/memories")
+@auth_required
+def list_memories():
+    params = MemoryListQuerySchema().load(request.args)
+    return success(service.list_memories(g.user_id, params))
+
+
+@bp.delete("/memories/<int:memory_id>")
+@auth_required
+def delete_memory(memory_id):
+    return success(service.delete_memory(g.user_id, memory_id))

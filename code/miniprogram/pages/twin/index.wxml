@@ -3,7 +3,7 @@
   <view class="scene-copy">
     <view class="date">☾　{{date}}</view>
     <view class="title">{{welcome}}，同学</view>
-    <view class="muted">{{level || '星空图书馆'}} · 今天也一起加油吧。</view>
+    <view class="muted">{{level || '星空图书馆'}} · {{mood.label || '今天过得怎么样？'}}</view>
   </view>
   <image class="companion" src="{{pictures[avatar] || pictures.a1}}" mode="aspectFit"/>
   <view class="side">
@@ -15,16 +15,28 @@
   <view class="speech">
     <view class="name">{{label || '学习伙伴'}}　✦</view>
     <view wx:if="{{profileError}}" bindtap="profile">{{profileError}} · 点击重试</view>
+    <view wx:elif="{{care}}" class="care" bindtap="openCare">{{care.title}} · {{care.content}} ›</view>
+    <view wx:elif="{{mood.reduce_push}}">今天可以慢一点。我在这里，想说什么都可以。</view>
     <view wx:else>{{greeting || '准备好了吗？从一个小目标开始，我们一起专注 25 分钟吧。'}}</view>
     <view class="between"><button class="btn-primary sun" bindtap="timer">▷　开始专注</button>
       <button class="btn-ghost glass" bindtap="panel" data-panel="chat">{{sending ? '正在回复…' : '和我聊聊'}}</button></view>
   </view>
 </view>
 <view class="sheet" wx:else>
-  <view class="between header"><text class="link" bindtap="panel">‹ 返回书房</text><text class="link" data-panel="{{panel === 'looks' ? 'chat' : 'looks'}}" bindtap="panel">{{panel === 'looks' ? '去聊天' : '学伴形象'}} ›</text></view>
+  <view class="between header"><text class="link" bindtap="panel">‹ 返回书房</text><text class="link" data-panel="memory" bindtap="panel">学伴记忆</text><text class="link" data-panel="{{panel === 'looks' ? 'chat' : 'looks'}}" bindtap="panel">{{panel === 'looks' ? '去聊天' : '学伴形象'}} ›</text></view>
   <view wx:if="{{panel === 'looks'}}" class="card"><view class="between"><view class="section-title">学伴形象</view><text class="muted" wx:if="{{intimacy !== null}}">亲密度 {{intimacy}}</text></view>
     <view class="chips avatar-row"><view wx:for="{{avatars}}" wx:key="id" class="chip {{avatar === item.id ? 'selected' : ''}}" data-id="{{item.id}}" bindtap="choose"><image src="{{pictures[item.id]}}" mode="aspectFit"/>{{item.label}}</view></view>
     <view wx:if="{{profileError}}" class="notice" bindtap="profile">{{profileError}} · 刷新资料</view>
+  </view>
+  <view wx:elif="{{panel === 'memory'}}" class="card">
+    <view class="section-title">学伴记忆</view>
+    <view class="hint">从对话里找回学习目标和习惯。关闭个性化学习建议后将暂停检索。</view>
+    <input class="field-input" maxlength="100" placeholder="例如，期末复习计划" value="{{query}}" bindinput="memoryInput" bindconfirm="searchMemory"/>
+    <button class="btn-primary spaced" loading="{{searching}}" disabled="{{!query || searching}}" bindtap="searchMemory">查找记忆</button>
+    <view class="notice" wx:if="{{memoryError}}">{{memoryError}}</view>
+    <view class="hint" wx:if="{{memories && !memories.length}}">没有找到相关记忆，试试其他关键词。</view>
+    <view class="bubble" wx:for="{{memories}}" wx:key="id"><text user-select>{{item.content}}</text></view>
+    <view class="link" data-panel="chat" bindtap="panel">回到对话 ›</view>
   </view>
   <view wx:else class="card"><view class="between"><view class="section-title">和学伴聊聊</view><text class="link" bindtap="history">{{loading ? '读取中…' : '刷新对话'}}</text></view>
     <view wx:if="{{!messages.length && !loading && !historyError && greeting}}" class="bubble">{{greeting}}</view>
@@ -32,6 +44,7 @@
     <view wx:if="{{next}}" class="link" data-older="{{true}}" bindtap="history">查看更早的对话</view>
     <view wx:for="{{messages}}" wx:key="id"><view wx:if="{{item.dateLabel}}" class="day">{{item.dateLabel}}</view><view class="bubble {{item.role}}"><text user-select>{{item.content}}</text></view></view>
     <view wx:if="{{outgoing}}" class="bubble user">{{outgoing}}</view><view wx:if="{{outgoing}}" class="bubble">{{partial || '正在回复…'}}</view>
+    <view class="bubble" wx:if="{{topic}}">{{topic}}</view>
     <view class="chips spaced"><view class="chip" wx:for="{{presets}}" wx:key="*this" data-text="{{item}}" bindtap="preset">{{item}}</view></view>
     <textarea class="spaced" disabled="{{sending}}" maxlength="500" value="{{draft}}" bindinput="input" placeholder="输入消息，最多 500 字…"/>
     <view class="notice" wx:if="{{error}}">{{error}}<view class="hint">如果网络中断，可先刷新对话，确认未发送成功后再重试。</view></view>

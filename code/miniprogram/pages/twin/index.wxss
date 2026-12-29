@@ -21,3 +21,4 @@ page {background:#171b39}
 .bubble.user {margin-left:auto;margin-right:0;background:#685ae1;color:white;border-radius:31rpx 8rpx 31rpx 31rpx}
 .avatar-row .chip {flex:1;text-align:center;padding:16rpx 0}
 .avatar-row image {height:166rpx;width:100%;display:block;margin-bottom:12rpx}
+.care {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;color:#ffe5b3}

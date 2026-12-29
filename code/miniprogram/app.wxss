@@ -18,6 +18,7 @@ button.btn-primary { background:#695ae3; color:#fff }
 button.btn-ghost,button[size=mini] { background:#efedff; color:#594eb2 }
 button::after { border:0 }
 button[disabled] { opacity:.6 }
+button.btn-primary[disabled],button.btn-ghost[disabled] { background:#eeedf6; color:#686680; opacity:1 }
 .field-input,textarea { box-sizing:border-box; background:#f5f5fc; color:#242541; border:1rpx solid #ececf6; border-radius:22rpx; padding:18rpx 22rpx; width:100% }
 .field-input { height:88rpx }
 textarea { min-height:158rpx }

@@ -2,7 +2,7 @@ const { serverNow } = require('../../services/request')
 const api = require('../../services/api')
 const { formatDuration, formatClock, localDate } = require('../../utils/format')
 const modes = [{ key: 'pomodoro', label: '番茄钟' }, { key: 'countdown', label: '倒计时' }, { key: 'focus', label: '自由专注' }]
-const subjects = ['未分类', '高数', '英语', '编程', '其他']
+const { subjects, subjectOf } = require('../../utils/subjects')
 
 function localMonth() {
   const now = new Date()
@@ -70,11 +70,15 @@ Page({
   },
   onUnload() { this.visible = false; this.closed = true; clearInterval(this.ticker) },
   async resume() {
-    if (this.resuming) {
+    // 切回时若写操作未结束，等它落定再读，避免旧 active 覆盖刚开始或暂停的会话。
+    if (this.data.busy || this.resuming) {
       if (this.away) this.away.back = Date.now()
+      this.resumePending = true
       return
     }
+    this.resumePending = false
     this.resuming = true
+    this.expiryStamp = null
     // 以实际回到前台的时刻计算，网络延迟不算离开时长。
     const away = this.away
     const interrupted = away && (away.back || Date.now()) - away.at > 30000
@@ -101,8 +105,13 @@ Page({
     } finally {
       this.resuming = false
     }
-    if (this.visible && this.away) return this.resume()
+    if (this.visible && this.resumePending) return this.resume()
     if (!this.closed) this.loadStats()
+  },
+  finishAction() {
+    if (this.closed) return
+    this.setData({ busy: false })
+    if (this.visible && this.resumePending) return this.resume()
   },
   async loadStats() {
     this.loadMonth()
@@ -118,12 +127,13 @@ Page({
     } catch (err) { if (!this.closed && serial === this.statsSerial) this.setData({ error: err.message }) }
   },
   async loadMonth() {
+    const stamp = this.monthStamp = {}
     const month = this.data.month
     this.setData({ monthly: null, monthError: '' })
     try {
       const monthly = await api.getMonthStats(month)
-      if (this.data.month === month) this.setData({ monthly, monthDuration: formatDuration(monthly.month_duration_sec) })
-    } catch (err) { if (this.data.month === month) this.setData({ monthError: err.message }) }
+      if (!this.closed && stamp === this.monthStamp) this.setData({ monthly, monthDuration: formatDuration(monthly.month_duration_sec) })
+    } catch (err) { if (!this.closed && stamp === this.monthStamp) this.setData({ monthError: err.message }) }
   },
   monthChange(e) { this.setData({ month: e.detail.value }); this.loadMonth() },
   adopt(session) {
@@ -137,7 +147,7 @@ Page({
     }
     this.syncedAt = Date.now()
     const values = { session }
-    if (session) Object.assign(values, { mode: session.mode, subjectIndex: Math.max(0, subjects.indexOf(session.subject_tag)), subject: session.subject_tag || '未分类' })
+    if (session) Object.assign(values, { mode: session.mode, subjectIndex: subjects.indexOf(subjectOf(session.subject_tag)), subject: subjectOf(session.subject_tag) })
     this.setData(values)
     this.tick()
     if (session && session.status === 'ongoing' && this.visible) this.ticker = setInterval(() => this.tick(), 1000)
@@ -173,23 +183,24 @@ Page({
       if (!this.closed) this.setData({ error: '自动结算未确认，请刷新或手动完成' })
     } finally {
       this.expiring = false
-      if (!this.closed) this.setData({ busy: false })
+      await this.finishAction()
     }
   },
   async refreshActive() {
     if (this.checking) return
+    const stamp = this.expiryStamp = {}
     this.checking = true
     const id = this.data.session && this.data.session.id
     try {
       const { session } = await api.getActiveSession()
-      if (!this.closed && this.visible && !this.data.busy && this.data.session && this.data.session.id === id) {
+      if (stamp === this.expiryStamp && !this.closed && this.visible && !this.data.busy && this.data.session && this.data.session.id === id) {
         this.adopt(session)
         if (!session) {
           this.loadStats()
           wx.showToast({ title: '倒计时已完成', icon: 'none' })
         }
       }
-    } catch (err) { this.setData({ error: err.message }) }
+    } catch (err) { if (!this.closed && stamp === this.expiryStamp) this.setData({ error: err.message }) }
     finally { this.checking = false }
   },
   modeTap(e) {
@@ -202,6 +213,7 @@ Page({
   subjectChange(e) { this.setData({ subjectIndex: Number(e.detail.value), subject: subjects[e.detail.value] }) },
   async act(e) {
     if (this.data.busy || !this.data.ready) return
+    this.expiryStamp = null
     const action = e.currentTarget.dataset.action
     const { session, mode, subject, minutes } = this.data
     this.setData({ busy: true, error: '' })
@@ -210,22 +222,26 @@ Page({
         const payload = { mode, subject_tag: subject }
         if (mode === 'pomodoro') payload.planned_sec = minutes * 60
         if (mode === 'countdown') payload.target_end_at = new Date(serverNow() + minutes * 60000 - (minutes === 720 ? 10000 : 0)).toISOString()
-        this.adopt((await api.startSession(payload)).session)
+        const result = await api.startSession(payload)
+        if (!this.closed) this.adopt(result.session)
       } else if (session && action === 'pause') {
-        this.adopt((await api.updateSession(session.id, session.status === 'paused' ? 'resume' : 'pause')).session)
+        const result = await api.updateSession(session.id, session.status === 'paused' ? 'resume' : 'pause')
+        if (!this.closed) this.adopt(result.session)
       } else if (session && (action === 'complete' || action === 'abort')) {
         const confirm = await new Promise(resolve => wx.showModal({ title: action === 'abort' ? '放弃本次专注？' : '结束本次专注？',
           content: action === 'abort' ? '本次时长不计入签到。' : '将按实际专注时长结算。', success: r => resolve(r.confirm), fail: () => resolve(false) }))
-        if (!confirm) return
+        if (!confirm || this.closed) return
         const result = action === 'abort' ? await api.abortSession(session.id) : await api.completeSession(session.id)
+        if (this.closed) return
         this.adopt(null)
         this.loadStats()
         if (action === 'complete') wx.showModal({ title: '专注完成', content: formatDuration(result.session.duration_sec) + (result.checkin ? ' · 连签 ' + result.checkin.streak + ' 天' : ''), showCancel: false })
       }
     } catch (err) {
+      if (this.closed) return
       this.setData({ error: err.message })
-      if (err.status === 409) await this.resume()
-    } finally { this.setData({ busy: false }) }
+      if (err.status === 409) this.resumePending = true
+    } finally { await this.finishAction() }
   },
   companion() { wx.switchTab({ url: '/pages/twin/index' }) }
 })

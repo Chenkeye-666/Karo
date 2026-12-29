@@ -124,3 +124,46 @@ class BrainChunk(db.Model):
             "seq": self.seq,
             "content": self.content,
         }
+
+
+class BrainFlashcard(db.Model):
+    """BRN-08（V0.3 骨架）：智脑 SM-2 间隔重复复习闪卡。"""
+
+    __tablename__ = "brain_flashcard"
+    __table_args__ = (
+        db.Index("idx_flashcard_user_due", "user_id", "due_at"),
+        db.Index("idx_flashcard_user_source", "user_id", "source_type", "source_id"),
+    )
+
+    id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
+    user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
+    source_type = db.Column(db.String(16), nullable=False, default="manual")
+    source_id = db.Column(BIGINT_ID, nullable=True)
+    subject_tag = db.Column(db.String(32), nullable=False, default=DEFAULT_SUBJECT_TAG)
+    front = db.Column(db.String(500), nullable=False)
+    back = db.Column(db.Text, nullable=False)
+    ease_factor = db.Column(db.Integer, nullable=False, default=250)
+    interval_days = db.Column(db.Integer, nullable=False, default=0)
+    repetitions = db.Column(db.Integer, nullable=False, default=0)
+    due_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
+    last_review_at = db.Column(db.DateTime, nullable=True)
+    deleted_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive, onupdate=utcnow_naive)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "source_type": self.source_type,
+            "source_id": self.source_id,
+            "subject_tag": self.subject_tag,
+            "front": self.front,
+            "back": self.back,
+            "ease_factor": round(int(self.ease_factor or 250) / 100.0, 2),
+            "interval_days": int(self.interval_days or 0),
+            "repetitions": int(self.repetitions or 0),
+            "due_at": iso_utc(self.due_at),
+            "last_review_at": iso_utc(self.last_review_at),
+            "created_at": iso_utc(self.created_at),
+            "updated_at": iso_utc(self.updated_at),
+        }

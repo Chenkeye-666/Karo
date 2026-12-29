@@ -6,7 +6,7 @@ from sqlalchemy import and_, func, or_
 
 from app.common.subjects import DEFAULT_SUBJECT_TAG
 from app.extensions import db
-from app.modules.brain.models import BrainChunk, BrainDiary, BrainFile, BrainNote, utcnow_naive
+from app.modules.brain.models import BrainChunk, BrainDiary, BrainFile, BrainFlashcard, BrainNote, utcnow_naive
 
 
 def _escape_like(value: str) -> str:
@@ -409,3 +409,99 @@ def search_brain_chunks(user_id, query, scope="all"):
     """兼容旧签名入口：按 user_id + scope 检索本人资料切片。（BRN-04）"""
     del query
     return list_rag_candidate_chunks(user_id, scope=scope)
+
+
+def create_brain_flashcard(
+    user_id,
+    *,
+    front,
+    back,
+    source_type="manual",
+    source_id=None,
+    subject_tag=DEFAULT_SUBJECT_TAG,
+    now=None,
+):
+    """创建 SM-2 复习闪卡并 flush（不 commit）。（BRN-08）"""
+    ts = now or utcnow_naive()
+    # due_at 向下截断微秒，避免 MySQL DATETIME(3) 四舍五入进位导致新建闪卡在同毫秒内漏出 due_only 队列
+    due_ts = ts.replace(microsecond=0)
+    card = BrainFlashcard(
+        user_id=user_id,
+        source_type=source_type,
+        source_id=source_id,
+        subject_tag=subject_tag or DEFAULT_SUBJECT_TAG,
+        front=front,
+        back=back,
+        ease_factor=250,
+        interval_days=0,
+        repetitions=0,
+        due_at=due_ts,
+        last_review_at=None,
+        created_at=ts,
+        updated_at=ts,
+    )
+    db.session.add(card)
+    db.session.flush()
+    return card
+
+
+def get_flashcard_by_id(user_id, card_id, *, for_update=False):
+    """按 user_id + id 查未软删闪卡。（BRN-08）"""
+    stmt = db.select(BrainFlashcard).where(
+        BrainFlashcard.user_id == user_id,
+        BrainFlashcard.id == card_id,
+        BrainFlashcard.deleted_at.is_(None),
+    )
+    if for_update:
+        stmt = stmt.with_for_update()
+    return db.session.execute(stmt).scalar_one_or_none()
+
+
+def list_brain_flashcards(user_id, *, due_only=False, subject_tag=None, now=None, page=1, page_size=20):
+    """分页查询本人未软删闪卡，返回 (items, total, due_count)。（BRN-08）"""
+    ts = now or utcnow_naive()
+    base_filters = [BrainFlashcard.user_id == user_id, BrainFlashcard.deleted_at.is_(None)]
+    if subject_tag:
+        base_filters.append(BrainFlashcard.subject_tag == subject_tag)
+
+    due_filters = [*base_filters, BrainFlashcard.due_at <= ts]
+    due_count = db.session.execute(db.select(func.count(BrainFlashcard.id)).where(*due_filters)).scalar() or 0
+
+    filters = due_filters if due_only else base_filters
+    total = due_count if due_only else (
+        db.session.execute(db.select(func.count(BrainFlashcard.id)).where(*filters)).scalar() or 0
+    )
+
+    offset = (page - 1) * page_size
+    order_clause = (
+        (BrainFlashcard.due_at.asc(), BrainFlashcard.id.asc())
+        if due_only
+        else (BrainFlashcard.due_at.asc(), BrainFlashcard.id.desc())
+    )
+    items = (
+        db.session.execute(
+            db.select(BrainFlashcard)
+            .where(*filters)
+            .order_by(*order_clause)
+            .offset(offset)
+            .limit(page_size)
+        )
+        .scalars()
+        .all()
+    )
+    return items, int(total), int(due_count)
+
+
+def soft_delete_brain_flashcard(user_id, card_id, *, now=None):
+    """原子软删本人未删闪卡（带 user_id 过滤，不 commit）。（BRN-08）"""
+    ts = now or utcnow_naive()
+    res = db.session.execute(
+        db.update(BrainFlashcard)
+        .where(
+            BrainFlashcard.user_id == user_id,
+            BrainFlashcard.id == card_id,
+            BrainFlashcard.deleted_at.is_(None),
+        )
+        .values(deleted_at=ts, updated_at=ts)
+    )
+    return res.rowcount == 1

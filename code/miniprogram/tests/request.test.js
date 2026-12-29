@@ -3,6 +3,22 @@ const assert = require('node:assert/strict')
 const { stream, upload } = require('../services/request')
 
 global.getApp = () => ({ globalData: { baseUrl: 'http://localhost/api/v1' } })
+
+test('验证码和手机登录不带旧凭证，三层提示单独等待模型且不重放', async () => {
+  const api = require('../services/api')
+  const solve = require('../services/solve')
+  const sent = []
+  global.wx = { getStorageSync: () => 'old', request(opts) {
+    sent.push(opts)
+    if (opts.url.endsWith('/hints')) return opts.fail()
+    opts.success({ statusCode: 200, data: { data: {} } })
+  } }
+  await api.sendOtp('13900000001')
+  await api.login('13900000001', '123456')
+  await assert.rejects(solve.hint({ question_text: '题目', level: 1 }), /连接失败/)
+  assert.deepEqual(sent.map(o => o.header.Authorization), [undefined, undefined, 'Bearer old'])
+  assert.deepEqual(sent.map(o => o.timeout), [15000, 15000, 60000])
+})
 function transport(status, body, chunkSize = 1) {
   let receiver
   global.wx = { getStorageSync: () => 'test', removeStorageSync() {}, reLaunch() {},

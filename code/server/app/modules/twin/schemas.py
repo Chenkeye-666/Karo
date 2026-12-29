@@ -66,3 +66,29 @@ class IntimacySchema(BaseSchema):
 
 class MoodQuerySchema(BaseSchema):
     """GET /twin/mood（TWN-05）：无入参。"""
+
+
+class MemoryListQuerySchema(BaseSchema):
+    """GET /twin/memories（TWN-04，V0.3 骨架）：本人长期记忆管理列表分页与类型筛选。"""
+
+    memory_type = fields.String(
+        load_default=None,
+        allow_none=True,
+        validate=validate.OneOf(["weakness", "goal", "habit", "emotion", "fact"]),
+    )
+    page = fields.Integer(load_default=1, validate=validate.Range(min=1, max=10_000))
+    page_size = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
+
+    @pre_load
+    def clean_filters(self, data, **kwargs):
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        elif isinstance(data, dict):
+            data = dict(data)
+        else:
+            return data
+        raw = data.get("memory_type")
+        if isinstance(raw, str):
+            val = raw.strip().lower()
+            data["memory_type"] = val or None
+        return data

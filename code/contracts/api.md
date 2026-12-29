@@ -1,11 +1,11 @@
-# Karo API 契约（/api/v1 · 唯一真源 · 58 端点）
+# Karo API 契约（/api/v1 · 唯一真源 · 71 端点 · V0.3 基线冻结）
 
-> `account`（10 端点）、`timer`（9 端点）、`twin`（8 端点）、`brain`（12 端点）、`solve`（9 已实现，1 后续）与 `palace`（9 已实现，0 后续）共 57 个端点已实现，其余 1 个 V0.2 / 后续版本端点按契约返回 501；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（14 已实现）、`timer`（9 已实现）、`twin`（10 已实现）、`brain`（16 已实现）、`solve`（9 已实现，1 后续）、`palace`（9 已实现）与 `los`（3 已实现）共 **71** 个契约端点（**70 已实现 / 1 后续 501 占位**）；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login、wechat/login 外均需 `Authorization: Bearer`。
 - userId 只从 JWT 取；资源越权或不存在 404；标「后续」的接口在未切换实现前按契约返回 501。
-- **通用探针**：`GET /healthz` 位于 `/api/v1/` 之外，不要求 `X-Client-Timezone` 与 JWT，返回 `200 {"data": {"status": "ok"}, "meta": {...}}`（仅运维探活，不计入 58 个业务契约端点）。
+- **通用探针**：`GET /healthz` 位于 `/api/v1/` 之外，不要求 `X-Client-Timezone` 与 JWT，返回 `200 {"data": {"status": "ok"}, "meta": {...}}`（仅运维探活，不计入 71 个业务契约端点）。
 - **微信 PATCH 转发适配**：小程序端对 `PATCH` 接口发同路径 `POST` + `X-HTTP-Method-Override: PATCH`，后端 Flask WSGI 白名单中间件自动改写为 `PATCH`（覆盖 `/account/me`、`/timer/sessions/{id}`、`/solve/wrongs/{id}`、`/palace/items/{id}` 等）；原生 `PATCH` 照常可用。
 - **统一 NDJSON 流式约定**（`POST /twin/messages`、`POST /solve/sessions` 共用 `app/common/streaming.py`）：
   - 请求头带 `Content-Type: application/json`、`Accept: application/x-ndjson`；
@@ -13,7 +13,7 @@
   - UTF-8 每行一条完整 JSON（`\n` 结尾）：增量发 `{"type":"delta","text":"新增文字"}`；服务端落库成功后发且仅发一次 `{"type":"done","data":{...}}`；
   - 失败约定：首行发出前报错返回标准 HTTP 4xx/5xx + 普通错误 JSON `{error,meta}`；流开始后报错发一行 `{"error":{"code":"STREAM_INTERRUPTED","message":"生成中断，请重试"}}` 后关闭；缺少 `done` 按失败处理，服务端不落库、前端保留输入可手动重试。
 
-## account 账号与画像（10 · B · W1-W2 / V0.2）
+## account 账号与画像（14 · B · W1-W2 / V0.2 / V0.3）
 - ★ ACC-01 POST /account/otp/send — 发送验证码（Sprint W1 / 规格书 §1 ACC-01）
 - ★ ACC-01 POST /account/login — 登录 / 自动建档（Sprint W1 / 规格书 §1 ACC-01）
 - ★ ACC-02 POST /account/wechat/login — 微信快捷登录（Sprint W5 / 规格书 §1 ACC-02）
@@ -24,6 +24,10 @@
 - ACC-04 POST /account/questionnaire — 提交 / 重测 25 题问卷（Sprint W2 / 规格书 §1 ACC-04）
 - ACC-07 GET /account/devices — 登录设备列表（Sprint W2 / 规格书 §1 ACC-07）
 - ACC-07 DELETE /account/devices/{id} — 下线指定登录设备（Sprint W5 / 规格书 §1 ACC-07）
+- ACC-08 POST /account/data-export — 发起个人学习数据导出申请（Sprint V0.3 / 规格书 §1 ACC-08）
+- ACC-08 GET /account/data-requests — 查看数据导出与注销申请状态（Sprint V0.3 / 规格书 §1 ACC-08）
+- ACC-08 POST /account/delete-request — 发起 7 天冷静期账号注销申请（Sprint V0.3 / 规格书 §1 ACC-08）
+- ACC-08 POST /account/delete-request/cancel — 冷静期内撤回账号注销申请（Sprint V0.3 / 规格书 §1 ACC-08）
 
 ## timer 专注时钟（9 · C · W1-W2）
 - ★ TMR-01 POST /timer/sessions — 开始专注（Sprint W1 / 规格书 §2 TMR-01）
@@ -36,17 +40,19 @@
 - TMR-05 POST /timer/sessions/{id}/interrupt — 中断上报（Sprint W2 / 规格书 §2 TMR-05）
 - TMR-08 GET /timer/stats/month — 月度统计（Sprint W2 / 规格书 §2 TMR-08）
 
-## twin 数字孪生（学伴）（8 · B · W3-W4）
+## twin 数字孪生（学伴）（10 · B · W3-W4 / V0.3）
 - ★ TWN-02 POST /twin/config — 形象选择（Sprint W3 / 规格书 §3 TWN-02）
 - ★ TWN-07 GET /twin/profile — 亲密度 / 学伴资料（Sprint W3 / 规格书 §3 TWN-07）
 - ★ TWN-08 GET /twin/messages — 历史会话（Sprint W3 / 规格书 §3 TWN-08）
 - ★ TWN-03 POST /twin/messages — 流式对话（Sprint W3 / 规格书 §3 TWN-03）
 - TWN-04 POST /twin/memory/search — 长期记忆检索（Sprint V0.3 / 规格书 §3 TWN-04）
+- TWN-04 GET /twin/memories — 长期记忆分页列表（Sprint V0.3 / 规格书 §3 TWN-04）
+- TWN-04 DELETE /twin/memories/{id} — 手动删除单条长期记忆（Sprint V0.3 / 规格书 §3 TWN-04）
 - TWN-06 GET /twin/proactive — 主动消息列表（Sprint V0.3 / 规格书 §3 TWN-06）
 - TWN-07 POST /twin/intimacy — 亲密度事件上报（Sprint W3 / 规格书 §3 TWN-07）
 - TWN-05 GET /twin/mood — 当前情绪状态（Sprint W7 / 规格书 §3 TWN-05）
 
-## brain 智脑（学习大脑）（12 · B · W4 / V0.2）
+## brain 智脑（学习大脑）（16 · B · W4 / V0.2 / V0.3）
 - ★ BRN-01 POST /brain/files — 上传并解析文件（Sprint W4 / 规格书 §4 BRN-01）
 - ★ BRN-05 GET /brain/files — 文件列表 / 搜索筛选（Sprint W4 / 规格书 §4 BRN-05）
 - ★ BRN-01 GET /brain/files/{id} — 文件详情与切片（Sprint W4 / 规格书 §4 BRN-01）
@@ -59,6 +65,10 @@
 - BRN-03 POST /brain/diaries — 写学习日记（Sprint W4 / 规格书 §4 BRN-03）
 - BRN-03 GET /brain/diaries — 日记时间线（Sprint W4 / 规格书 §4 BRN-03）
 - BRN-04 POST /brain/chat — 带引用的资料问答（Sprint W6 / 规格书 §4 BRN-04）
+- BRN-08 POST /brain/flashcards — 创建 SM-2 复习闪卡（Sprint V0.3 / 规格书 §4 BRN-08）
+- BRN-08 GET /brain/flashcards — 闪卡列表与今日待复习队列（Sprint V0.3 / 规格书 §4 BRN-08）
+- BRN-08 POST /brain/flashcards/{id}/review — 提交 SM-2 闪卡复习评分（Sprint V0.3 / 规格书 §4 BRN-08）
+- BRN-08 DELETE /brain/flashcards/{id} — 删除复习闪卡（Sprint V0.3 / 规格书 §4 BRN-08）
 
 ## solve AI解题室（10 · C · W3-W4）
 - SLV-01 POST /solve/ocr — 拍照 OCR 识题（Sprint W3 / 规格书 §5 SLV-01）
@@ -82,6 +92,11 @@
 - PLS-05 GET /palace/items — 物品管理列表（Sprint W4 / 规格书 §6 PLS-05）
 - PLS-06 GET /palace/rewards — 奖励物品列表（Sprint W7 / 规格书 §6 PLS-06）
 - PLS-07 PATCH /palace/room — 主题切换（Sprint W7 / 规格书 §6 PLS-07）
+
+## los 总智能体 Learning OS（3 · B · V0.3 轻量同库）
+- LOS-01 POST /los/events — 幂等接入学习领域事件（Sprint V0.3 / 规格书 §7 LOS-01）
+- LOS-02 GET /los/profile — 读取统一学情画像投影（Sprint V0.3 / 规格书 §7 LOS-02）
+- LOS-02 POST /los/profile/rebuild — 基于事件流重放重建学情画像（Sprint V0.3 / 规格书 §7 LOS-02）
 
 ## W3 联调协议补充（2026-12-10 三方确认）
 - **计时中断（`TMR-05`）**：`POST /timer/sessions/{id}/interrupt` 入参 `{"count": 1}`（范围 1–99，默认 1，本期固定传 1），前端节流、后端直接累加 `interrupt_count`，返回标准成功信封。
@@ -143,6 +158,34 @@
   - `GET /palace/room`（`PLS-07`）同级补 `themes: [{id, name, unlocked, unlock_condition}]`（`library/forest/ocean`，`unlocked` 实时按指标算）；`PATCH /palace/room` 入参 `{theme}`，非法主题 422、未解锁 409 `PALACE_THEME_LOCKED`、成功回 `{room, themes}`；
   - `DELETE /solve/wrongs/{id}`（`SLV-05`）：删除事务内联动解绑关联宫殿物品（物品保留，`link_type=none、link_id=null`）。
 
+## V0.3 全员契约冻结（2026-12-26 基线，覆盖 `backend-a` + `backend-b` + `frontend`）
+- **学伴长期记忆管理（`TWN-04` · B）**：
+  - `GET /twin/memories`（可选 `memory_type?: "weakness"|"goal"|"habit"|"emotion"`、`page?: 1..10000`、`page_size?: 1..50`）：按 `created_at DESC, id DESC` 分页回 `{items: [{id, memory_type, content, source_message_id, created_at, updated_at}], total, page, personalized_enabled}`（关闭 `personalized_rec` 后仍允许查看与清理旧记忆）；
+  - `DELETE /twin/memories/{id}`：删除本人单条记忆，越权/不存在 404，成功固定回 `200 {"data": {}, "meta": {...}}`。
+- **智脑 SM-2 复习闪卡（`BRN-08` · B）**：
+  - `POST /brain/flashcards`（`201`）：入参 `{front: 1..500, back: 1..2000, source_type?: "manual"|"file"|"note"(默认 "manual"), source_id?: int|null, subject_tag?}`（`source_type="manual"` 时 `source_id` 必为 `null`，关联 `file`/`note` 时强校验本人归属与未软删状态，科目复用 9 科字典），回 `BrainFlashcard`；
+  - `GET /brain/flashcards`（可选 `due_only?: bool`、`subject_tag?`、`page?`、`page_size?`）：回 `{items: [BrainFlashcard], total, due_count, page}`；`BrainFlashcard` 形状：`{id, source_type, source_id, subject_tag, front, back, ease_factor, interval_days, repetitions, due_at, last_review_at, created_at, updated_at}`；
+  - `POST /brain/flashcards/{id}/review`：入参 `{quality: int(0..5)}`（拒绝布尔与小数），更新 SM-2 `ease_factor`（1.30–3.00）、`interval_days`（封顶 365 天）、`repetitions` 与 `due_at`，回更新后的 `BrainFlashcard`；
+  - `DELETE /brain/flashcards/{id}`：软删本人闪卡，越权/不存在 404，成功固定回 `200 {}`。
+- **个人数据导出与 7 天冷静期注销（`ACC-08` · B）**：
+  - `POST /account/data-export`（`201`）：入参 `{format?: "json", include_modules?: ("account"|"timer"|"twin"|"brain"|"solve"|"palace")[]}`；生成只读可携带 JSON 导出快照 `{request, export_data: {format, generated_at, modules}}`（脱敏不暴露第三方 `openid`/`unionid`，DB `result_summary` 仅存聚合统计元信息，严禁触发跨模块写副作用）；
+  - `GET /account/data-requests`（可选 `request_type?: "export"|"delete"`、`page?`、`page_size?`）：分页回 `{items: [{id, request_type, status, reason, scheduled_at, completed_at, cancelled_at, result_summary, created_at, updated_at}], total, page}`；
+  - `POST /account/delete-request`（`201`）：入参 `{confirm_text: "确认注销", reason?: <=200}`，进入 7 天冷静期（`status="cooling_off"`，重复申请返回 `409 ACCOUNT_REQUEST_CONFLICT`，冷静期内仍允许导出与撤回）；
+  - `POST /account/delete-request/cancel`（`200`）：入参 `{reason?: <=200}`，撤回生效中注销申请（无生效申请或冷静期已满返回 `409 ACCOUNT_REQUEST_CONFLICT`）；
+  - **跨模块只读导出钩子契约（供后端 C 在 V0.3 补齐，均返回纯 dict 且严禁写库）**：
+    - `timer/service.py:export_user_data(user_id)` → `{sessions: [...], checkins: [...], truncated: bool}`（不调 `settle_expired`）；
+    - `palace/service.py:export_user_data(user_id)` → `{room: dict|None, items: [...], rewards: [...], truncated: bool}`（绝不调 `_ensure_room` 建房）；
+    - `solve/service.py:export_user_data(user_id)` → `{sessions: [...], wrongs: [...], ocr_records: [...], truncated: bool}`（`sessions` 仅导 `status='solved'`，不含 `hinting` 草稿；未实现该钩子前 `account` 降级只读分页调用 `list_sessions` + `list_wrongs`）。
+- **LOS 总智能体轻量同库（`LOS-01`/`LOS-02` · B）**：
+  - `POST /los/events`：入参 `{event_name, event_id, source_module: "account"|"timer"|"twin"|"brain"|"solve"|"palace", schema_version?: "v1", payload?: dict(不含 NaN/Infinity 且 <=8KB), occurred_at?: ISO8601}`（`event_name` 前缀须匹配 `source_module`），按 `(user_id, event_name, event_id)` 幂等落库，新事件回 `201 {recorded: true, duplicate: false, event}`，重复事件回 `200 {recorded: false, duplicate: true, event}`；
+  - `GET /los/profile`：只读回 4 维统一学情画像 `{focus_summary, weakness_summary, emotion_summary, review_summary, last_event_id, rebuilt_at, updated_at}`（未建档或缺失维度显式 `{"status": "unknown"}`）；
+  - `POST /los/profile/rebuild`：按本人最近 5,000 条事件流重放重建并返回最新画像投影，严禁反向写 6 个业务模块表。
+- **AI 解题室变式题推荐（`SLV-08` · C · 契约冻结，当前 501 待后端 C 实装）**：
+  - `POST /solve/variants`：
+    - 入参：`{wrong_id: int(1..MAX_INT64, 必填), count?: int(1..5, 默认 3), difficulty?: "same"|"easier"|"harder"(默认 "same")}`（与既有 `solve/schemas.py:VariantSchema` 兼容，实现时须为 `wrong_id` 补齐 `max=MAX_INT64` 防整数溢出）；
+    - 鉴权与校验顺序：`ensure_active_user` → 查本人 `wrong_question(id=wrong_id, user_id=user_id)`（越权/不存在返回 `404 NOT_FOUND` 且**不扣 AI 配额**）→ 释放 DB 连接后复用 `ai_client.complete_chat(..., scope="llm")`（超额返回 `429 AI_QUOTA_EXCEEDED`）→ 严格解析 JSON 数组（兼容 Markdown 围栏与首尾 `[...]` 兜底；空/格式错误/零有效题返回 `502 STREAM_INTERRUPTED` 且**不落脏数据**）；
+    - 回包：`200 {"data": {"wrong_id": int, "subject_tag": str, "knowledge_tags": string[], "items": [{"question_text": str, "answer": str, "solution_steps": string[], "knowledge_tags": string[], "difficulty": "same"|"easier"|"harder"}]}, "meta": {...}}`（每道变式题 `question_text` 与 `answer` 必为非空字符串，`solution_steps`/`knowledge_tags` 必为纯 `string[]` 而非 `null`；若实现持久化缓存，删除原错题时须同事务清理或由外键级联清理，不得产生孤儿缓存）。
+
 ## 错误码
 
 | HTTP | code | 产生层 | 说明 |
@@ -161,6 +204,7 @@
 | 409 | PALACE_ITEM_UNLINKED | 业务 | 记忆宫殿物品尚未关联资料，无法复习 |
 | 409 | PALACE_LINK_UNAVAILABLE | 业务 | 关联源文件解析失败或暂不可用于复习 |
 | 409 | PALACE_THEME_LOCKED | 业务 | 记忆宫殿目标房间主题尚未解锁 |
+| 409 | ACCOUNT_REQUEST_CONFLICT | 业务 | 账号数据导出/冷静期注销申请状态冲突（重复发起或无可撤回申请） |
 | 413 | FILE_TOO_LARGE | 业务 / 框架 | 上传文件或请求体超过大小上限 |
 | 422 | VALIDATION_ERROR | 框架 | 入参校验失败 |
 | 429 | OTP_TOO_FREQUENT | 业务 | 60 秒内重复发送验证码 |

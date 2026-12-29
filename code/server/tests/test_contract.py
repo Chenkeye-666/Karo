@@ -8,7 +8,7 @@ from conftest import ENDPOINTS, TZ_HEADER, url_of
 
 CONTRACT_PATH = Path(__file__).resolve().parents[2] / "contracts" / "api.md"
 _CONTRACT_LINE_RE = re.compile(
-    r"^- (?:★ )?(?:ACC|TMR|TWN|BRN|SLV|PLS)-\d{2}\s+(GET|POST|PATCH|PUT|DELETE)\s+(/\S+)"
+    r"^- (?:★ )?(?:ACC|TMR|TWN|BRN|SLV|PLS|LOS)-\d{2}\s+(GET|POST|PATCH|PUT|DELETE)\s+(/\S+)"
 )
 
 
@@ -30,12 +30,12 @@ def test_contract_endpoints_registered(app):
                 continue
             registered.add((rule.rule, method))
     expected = {(e[2], e[1]) for e in ENDPOINTS}
-    assert len(expected) == 58
+    assert len(expected) == 71
     assert registered == expected
 
 
 def test_contract_markdown_matches_flask_routes_exactly(app):
-    """直接解析 code/contracts/api.md，校验 58 个 (method, path) 与 Flask 路由完全一致。"""
+    """直接解析 code/contracts/api.md，校验 71 个 (method, path) 与 Flask 路由完全一致。"""
     md_endpoints = set()
     for line in CONTRACT_PATH.read_text(encoding="utf-8").splitlines():
         m = _CONTRACT_LINE_RE.match(line.strip())
@@ -51,7 +51,7 @@ def test_contract_markdown_matches_flask_routes_exactly(app):
                 continue
             flask_endpoints.add((method, _normalize_flask_rule(rule.rule)))
 
-    assert len(md_endpoints) == 58
+    assert len(md_endpoints) == 71
     assert md_endpoints == flask_endpoints
 
 
@@ -65,7 +65,7 @@ def test_contract_done_and_todo_statuses_match_api_md():
             key = (m.group(1), _normalize_contract_path(m.group(2)))
             md_is_future[key] = "Sprint 后续" in stripped
 
-    assert len(md_is_future) == 58
+    assert len(md_is_future) == 71
     for _, method, rule, _, _, sprint, _, _, status in ENDPOINTS:
         key = (method, _normalize_flask_rule(rule))
         expected_status = "todo" if md_is_future[key] else "done"
@@ -87,15 +87,15 @@ def test_all_patch_routes_covered_by_wechat_override(app):
         assert _WECHAT_PATCH_PATHS.fullmatch(sample), f"PATCH 路由未纳入 _WECHAT_PATCH_PATHS 白名单：{rule}"
 
 
-def test_route_count_and_six_blueprints(app):
+def test_route_count_and_seven_blueprints(app):
     rules = [r for r in app.url_map.iter_rules() if r.rule.startswith("/api/v1/")]
-    assert len(rules) == 58
-    assert set(app.blueprints) == {"account", "timer", "twin", "brain", "solve", "palace"}
+    assert len(rules) == 71
+    assert set(app.blueprints) == {"account", "timer", "twin", "brain", "solve", "palace", "los"}
 
 
 @pytest.mark.parametrize("endpoint", [e for e in ENDPOINTS if not e[7]], ids=lambda e: f"{e[1]} {e[2]}")
 def test_all_protected_endpoints_require_auth_401(client, endpoint):
-    """全部 55 个非公开端点无 Authorization 头必须返回 401 UNAUTHORIZED。"""
+    """全部 68 个非公开端点无 Authorization 头必须返回 401 UNAUTHORIZED。"""
     _, method, rule, *_ = endpoint
     resp = client.open(url_of(rule), method=method, headers=TZ_HEADER)
     assert resp.status_code == 401

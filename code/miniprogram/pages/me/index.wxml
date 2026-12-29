@@ -14,7 +14,7 @@
     </view>
     <view wx:elif="{{panel === 'devices'}}" class="card">
       <view class="section-title">登录设备</view>
-      <view class="row" wx:for="{{devices}}" wx:key="id"><text>{{item.platform || '未知平台'}}</text><text class="muted">{{item.activeTime}}</text></view>
+      <view class="row" wx:for="{{devices}}" wx:key="id"><view>{{item.platform || '未知平台'}} {{item.current ? '· 当前设备' : ''}}<view class="hint">{{item.activeTime}}</view></view><text class="link" data-id="{{item.id}}" bindtap="revoke">下线</text></view>
       <view class="hint" wx:if="{{devices && !devices.length}}">暂无设备记录</view>
       <text class="link" wx:if="{{error}}" bindtap="loadDevices">重试</text><button class="btn-ghost spaced" bindtap="close">返回</button>
     </view>
