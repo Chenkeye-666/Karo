@@ -610,7 +610,7 @@ def test_acc08_data_export_and_cooling_off_delete_lifecycle_and_isolation(client
     assert len(providers) == 1 and providers[0]["provider"] == "wechat"
     assert "openid" not in providers[0] and "unionid" not in providers[0]
     assert wx_data["export_data"]["modules"]["twin"]["profile"] is None  # 未访问过 twin 不应触发建档
-    assert set(wx_data["request"]["result_summary"]["pending_modules"]) == {"timer", "palace"}
+    assert set(wx_data["request"]["result_summary"]["pending_modules"]) == set()
 
     # 指定子集模块导出（仅 account + brain）
     exp_a = client.post(
@@ -851,5 +851,5 @@ def test_acc08_export_solve_paginates_and_excludes_hinting_drafts(client):
     assert solve_mod["truncated"] is False
     assert len(solve_mod["sessions"]) == 1 and solve_mod["sessions"][0]["id"] == sid
     assert len(solve_mod["wrongs"]) == 1 and solve_mod["wrongs"][0]["question_text"] == "求导 f(x)=x^2"
-    assert body["request"]["result_summary"]["counts"]["solve"] == {"sessions": 1, "wrongs": 1}
+    assert body["request"]["result_summary"]["counts"]["solve"] == {"sessions": 1, "wrongs": 1, "ocr_records": 0}
     assert "仅引导草稿题" not in _json.dumps(solve_mod, ensure_ascii=False)

@@ -437,3 +437,31 @@ def get_readonly_focus_stats(user_id):
         "total_checkin_days": repo.count_checkins(user_id),
         "max_streak": repo.max_streak(user_id),
     }
+
+
+def _dump_checkin(c):
+    """签到记录导出序列化（id/checkin_date/streak/total_days/created_at/updated_at）。"""
+    from app.common.response import iso_utc
+
+    return {
+        "id": c.id,
+        "checkin_date": c.checkin_date.isoformat() if c.checkin_date else None,
+        "streak": c.streak,
+        "total_days": c.total_days,
+        "created_at": iso_utc(c.created_at),
+        "updated_at": iso_utc(c.updated_at),
+    }
+
+
+def export_user_data(user_id):
+    """ACC-08 只读导出钩子：sessions + checkins + truncated；零写副作用（不调 settle_expired / 不鉴权 / 不写库）。"""
+    from app.modules.timer.schemas import SessionOutSchema
+
+    sessions, session_total = repo.list_timer_sessions(user_id, limit=500, subject_tag=None)
+    checkins, checkin_total = repo.list_checkins(user_id, limit=500)
+    truncated = session_total > len(sessions) or checkin_total > len(checkins)
+    return {
+        "sessions": [SessionOutSchema().dump(s) for s in sessions],
+        "checkins": [_dump_checkin(c) for c in checkins],
+        "truncated": bool(truncated),
+    }

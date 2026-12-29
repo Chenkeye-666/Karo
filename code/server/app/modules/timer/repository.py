@@ -121,6 +121,14 @@ def count_checkins(user_id):
     return TimerCheckin.query.filter_by(user_id=user_id).count()
 
 
+def list_checkins(user_id, limit=500):
+    """查 user_id 全部签到，按 id desc 限 limit；返回 (items, total)。（ACC-08 导出只读）"""
+    query = TimerCheckin.query.filter_by(user_id=user_id)
+    total = query.count()
+    items = query.order_by(TimerCheckin.id.desc()).limit(limit).all()
+    return items, total
+
+
 def max_streak(user_id):
     """统计 user_id 历史最高连签 streak，无签到返回 0。（PLS-06 只读指标）"""
     return int(

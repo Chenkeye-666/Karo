@@ -14,7 +14,7 @@ from sqlalchemy import text  # noqa: E402
 
 TZ_HEADER = {"X-Client-Timezone": "Asia/Shanghai"}
 
-# 71 端点契约（唯一清单，70 done / 1 todo）：module / method / rule / 功能编号 / 负责人 / Sprint / 规格书章节 / 是否公开 / 状态（todo=未实现，done=已实现）
+# 71 端点契约（唯一清单，71 done / 0 todo）：module / method / rule / 功能编号 / 负责人 / Sprint / 规格书章节 / 是否公开 / 状态（todo=未实现，done=已实现）
 ENDPOINTS = [
     ("account", "POST", "/api/v1/account/otp/send", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
     ("account", "POST", "/api/v1/account/login", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
@@ -74,7 +74,7 @@ ENDPOINTS = [
     ("solve", "PATCH", "/api/v1/solve/wrongs/<int:wrong_id>", "SLV-05", "C", "W3", "§5 SLV-05", False, "done"),
     ("solve", "DELETE", "/api/v1/solve/wrongs/<int:wrong_id>", "SLV-05", "C", "W3", "§5 SLV-05", False, "done"),
     ("solve", "POST", "/api/v1/solve/hints", "SLV-07", "C", "W6", "§5 SLV-07", False, "done"),
-    ("solve", "POST", "/api/v1/solve/variants", "SLV-08", "C", "后续", "后续版本", False, "todo"),
+    ("solve", "POST", "/api/v1/solve/variants", "SLV-08", "C", "V0.3", "§5 SLV-08", False, "done"),
     ("palace", "GET", "/api/v1/palace/room", "PLS-01", "C", "W4", "§6 PLS-01", False, "done"),
     ("palace", "POST", "/api/v1/palace/items", "PLS-02", "C", "W4", "§6 PLS-02", False, "done"),
     ("palace", "PATCH", "/api/v1/palace/items/<int:item_id>", "PLS-05", "C", "W4", "§6 PLS-05", False, "done"),

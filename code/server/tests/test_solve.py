@@ -1173,3 +1173,157 @@ def test_ocr_other_error_cleans_orphan(client, token, app, seeded, monkeypatch):
             solve_service.ocr(1, FakeFile(), {})
     assert len(deleted) == 1
     assert upload_files() == []
+
+
+def _seed_wrong(app, user_id=1, question_text="求导 f(x)=x^2", subject_tag="数学", knowledge_tags=None):
+    with app.app_context():
+        w = WrongQuestion(user_id=user_id, question_text=question_text, subject_tag=subject_tag, knowledge_tags=knowledge_tags)
+        db.session.add(w)
+        db.session.commit()
+        return w.id
+
+
+def test_variants_validation_422(client, token, app, seeded):
+    for payload in ({"count": 3}, {"wrong_id": 0}, {"wrong_id": -1}, {"wrong_id": 2 ** 63}):
+        assert client.post("/api/v1/solve/variants", json=payload, headers=auth(token)).status_code == 422
+    assert client.post("/api/v1/solve/variants", json={"wrong_id": 1, "count": 0}, headers=auth(token)).status_code == 422
+    assert client.post("/api/v1/solve/variants", json={"wrong_id": 1, "count": 6}, headers=auth(token)).status_code == 422
+    assert client.post("/api/v1/solve/variants", json={"wrong_id": 1, "difficulty": "hard"}, headers=auth(token)).status_code == 422
+
+
+def test_variants_404_no_llm(client, token, app, seeded, monkeypatch):
+    calls = {"n": 0}
+    monkeypatch.setattr(ai_client, "complete_chat", lambda *a, **k: calls.__setitem__("n", calls["n"] + 1) or "[]")
+    # 不存在
+    assert client.post("/api/v1/solve/variants", json={"wrong_id": 999999}, headers=auth(token)).status_code == 404
+    # 他人错题（隔离）
+    wid = _seed_wrong(app, user_id=2, question_text="别人的题")
+    assert client.post("/api/v1/solve/variants", json={"wrong_id": wid}, headers=auth(token)).status_code == 404
+    assert calls["n"] == 0  # 归属校验 404 未调 LLM，不扣额度
+
+
+def test_variants_locked_401(client, token, app, seeded):
+    with app.app_context():
+        db.session.execute(text("UPDATE user_account SET status='locked' WHERE id=1"))
+        db.session.commit()
+    assert client.post("/api/v1/solve/variants", json={"wrong_id": 1}, headers=auth(token)).status_code == 401
+
+
+def test_variants_200_mock(client, token, app, seeded):
+    wid = _seed_wrong(app, user_id=1, knowledge_tags=["导数"])
+    resp = client.post("/api/v1/solve/variants", json={"wrong_id": wid}, headers=auth(token))
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["wrong_id"] == wid
+    assert data["subject_tag"] == "数学"
+    assert data["knowledge_tags"] == ["导数"]
+    assert isinstance(data["items"], list) and len(data["items"]) >= 1
+    it = data["items"][0]
+    assert set(it.keys()) == {"question_text", "answer", "solution_steps", "knowledge_tags", "difficulty"}
+    assert it["question_text"] and it["answer"]
+    assert isinstance(it["solution_steps"], list)
+    assert isinstance(it["knowledge_tags"], list)
+    assert it["difficulty"] in ("same", "easier", "harder")
+
+
+def test_variants_parse_fallback_and_difficulty(client, token, app, seeded, monkeypatch):
+    wid = _seed_wrong(app, user_id=1, question_text="1+1=?")
+    # 带 ```json 围栏 + 末尾夹带文字 + 某项 difficulty 非法 → 回落为入参
+    payload = (
+        '```json\n[{"question_text":"变式1","answer":"2","solution_steps":["算"],'
+        '"knowledge_tags":["加法"],"difficulty":"hard"}]\n```\n供参考。'
+    )
+    monkeypatch.setattr(ai_client, "complete_chat", lambda *a, **k: payload)
+    resp = client.post("/api/v1/solve/variants", json={"wrong_id": wid, "difficulty": "easier"}, headers=auth(token))
+    assert resp.status_code == 200
+    it = resp.get_json()["data"]["items"][0]
+    assert it["question_text"] == "变式1"
+    assert it["difficulty"] == "easier"  # "hard" 非法 → 回落为入参 difficulty
+
+
+def test_variants_uncategorized_subject_tag(client, token, app, seeded):
+    wid = _seed_wrong(app, user_id=1, subject_tag="未分类")
+    resp = client.post("/api/v1/solve/variants", json={"wrong_id": wid}, headers=auth(token))
+    assert resp.status_code == 200
+    assert resp.get_json()["data"]["subject_tag"] == "未分类"
+
+
+def test_variants_clean_steps_and_tags(client, token, app, seeded, monkeypatch):
+    wid = _seed_wrong(app, user_id=1, question_text="1+1=?")
+    payload = json.dumps([{
+        "question_text": "变式1",
+        "answer": "2",
+        "solution_steps": ["  ", "第一步 ", "", 2, None],
+        "knowledge_tags": ["", " 标签 ", None],
+        "difficulty": "same",
+    }], ensure_ascii=False)
+    monkeypatch.setattr(ai_client, "complete_chat", lambda *a, **k: payload)
+    resp = client.post("/api/v1/solve/variants", json={"wrong_id": wid}, headers=auth(token))
+    assert resp.status_code == 200
+    it = resp.get_json()["data"]["items"][0]
+    assert it["solution_steps"] == ["第一步"]
+    assert it["knowledge_tags"] == ["标签"]
+
+
+def test_variants_fence_with_stray_brackets(client, token, app, seeded, monkeypatch):
+    wid = _seed_wrong(app, user_id=1, question_text="1+1=?")
+    payload = (
+        '[same]\n```json\n[{"question_text":"变式1","answer":"2","solution_steps":["算"],'
+        '"knowledge_tags":["加法"],"difficulty":"same"}]\n```\n[注：仅供参考]'
+    )
+    monkeypatch.setattr(ai_client, "complete_chat", lambda *a, **k: payload)
+    resp = client.post("/api/v1/solve/variants", json={"wrong_id": wid}, headers=auth(token))
+    assert resp.status_code == 200
+    it = resp.get_json()["data"]["items"][0]
+    assert it["question_text"] == "变式1"
+    assert it["answer"] == "2"
+    assert it["difficulty"] == "same"
+
+
+def test_variants_parse_fail_502(client, token, app, seeded, monkeypatch):
+    wid = _seed_wrong(app, user_id=1, question_text="1+1=?")
+    for bad in ("这不是 JSON", "[]", '[{"foo": "bar"}]'):
+        monkeypatch.setattr(ai_client, "complete_chat", lambda *a, bad=bad, **k: bad)
+        resp = client.post("/api/v1/solve/variants", json={"wrong_id": wid}, headers=auth(token))
+        assert resp.status_code == 502
+
+
+def test_variants_no_persist(client, token, app, seeded):
+    wid = _seed_wrong(app, user_id=1, question_text="1+1=?")
+    with app.app_context():
+        before_sessions = db.session.query(func.count()).select_from(SolveSession).scalar()
+        before_wrongs = db.session.query(func.count()).select_from(WrongQuestion).scalar()
+    assert client.post("/api/v1/solve/variants", json={"wrong_id": wid}, headers=auth(token)).status_code == 200
+    with app.app_context():
+        after_sessions = db.session.query(func.count()).select_from(SolveSession).scalar()
+        after_wrongs = db.session.query(func.count()).select_from(WrongQuestion).scalar()
+    assert before_sessions == after_sessions
+    assert before_wrongs == after_wrongs
+
+
+def test_solve_export_user_data(client, token, app, seeded):
+    sid = _seed_session(app, user_id=1, question_text="1+1=?")
+    with app.app_context():
+        w = WrongQuestion(user_id=1, question_text="错题", question_hash="eh1")
+        db.session.add(w)
+        db.session.commit()
+        wid = w.id
+        r = SolveOcrRecord(user_id=1, image_hash="h1", image_url="/uploads/solve/1/a.png", question_text="题干")
+        db.session.add(r)
+        db.session.commit()
+        ocr_id = r.id
+        draft = SolveSession(user_id=1, subject_tag="数学", source="manual", question_text="草稿", status="hinting", hints=["a", "b", "c"])
+        db.session.add(draft)
+        db.session.commit()
+
+    with app.app_context():
+        data = solve_service.export_user_data(1)
+        assert set(data.keys()) == {"sessions", "wrongs", "ocr_records", "truncated"}
+        assert data["truncated"] is False
+        assert [s["id"] for s in data["sessions"]] == [sid]  # 仅 solved，不含 hinting 草稿
+        assert len(data["wrongs"]) == 1 and data["wrongs"][0]["id"] == wid
+        assert len(data["ocr_records"]) == 1 and data["ocr_records"][0]["id"] == ocr_id
+        assert "草稿" not in json.dumps(data["sessions"], ensure_ascii=False)
+
+        data2 = solve_service.export_user_data(2)
+        assert data2["sessions"] == [] and data2["wrongs"] == [] and data2["ocr_records"] == []
