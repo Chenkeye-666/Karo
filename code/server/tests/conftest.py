@@ -14,7 +14,7 @@ from sqlalchemy import text  # noqa: E402
 
 TZ_HEADER = {"X-Client-Timezone": "Asia/Shanghai"}
 
-# 71 端点契约（唯一清单，70 done / 1 todo）：module / method / rule / 功能编号 / 负责人 / Sprint / 规格书章节 / 是否公开 / 状态（todo=未实现，done=已实现）
+# 71 端点契约（唯一清单，71 done / 0 todo）：module / method / rule / 功能编号 / 负责人 / Sprint / 规格书章节 / 是否公开 / 状态（todo=未实现，done=已实现）
 ENDPOINTS = [
     ("account", "POST", "/api/v1/account/otp/send", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
     ("account", "POST", "/api/v1/account/login", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),

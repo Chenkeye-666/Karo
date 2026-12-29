@@ -1241,6 +1241,45 @@ def test_variants_parse_fallback_and_difficulty(client, token, app, seeded, monk
     assert it["difficulty"] == "easier"  # "hard" 非法 → 回落为入参 difficulty
 
 
+def test_variants_uncategorized_subject_tag(client, token, app, seeded):
+    wid = _seed_wrong(app, user_id=1, subject_tag="未分类")
+    resp = client.post("/api/v1/solve/variants", json={"wrong_id": wid}, headers=auth(token))
+    assert resp.status_code == 200
+    assert resp.get_json()["data"]["subject_tag"] == "未分类"
+
+
+def test_variants_clean_steps_and_tags(client, token, app, seeded, monkeypatch):
+    wid = _seed_wrong(app, user_id=1, question_text="1+1=?")
+    payload = json.dumps([{
+        "question_text": "变式1",
+        "answer": "2",
+        "solution_steps": ["  ", "第一步 ", "", 2, None],
+        "knowledge_tags": ["", " 标签 ", None],
+        "difficulty": "same",
+    }], ensure_ascii=False)
+    monkeypatch.setattr(ai_client, "complete_chat", lambda *a, **k: payload)
+    resp = client.post("/api/v1/solve/variants", json={"wrong_id": wid}, headers=auth(token))
+    assert resp.status_code == 200
+    it = resp.get_json()["data"]["items"][0]
+    assert it["solution_steps"] == ["第一步"]
+    assert it["knowledge_tags"] == ["标签"]
+
+
+def test_variants_fence_with_stray_brackets(client, token, app, seeded, monkeypatch):
+    wid = _seed_wrong(app, user_id=1, question_text="1+1=?")
+    payload = (
+        '[same]\n```json\n[{"question_text":"变式1","answer":"2","solution_steps":["算"],'
+        '"knowledge_tags":["加法"],"difficulty":"same"}]\n```\n[注：仅供参考]'
+    )
+    monkeypatch.setattr(ai_client, "complete_chat", lambda *a, **k: payload)
+    resp = client.post("/api/v1/solve/variants", json={"wrong_id": wid}, headers=auth(token))
+    assert resp.status_code == 200
+    it = resp.get_json()["data"]["items"][0]
+    assert it["question_text"] == "变式1"
+    assert it["answer"] == "2"
+    assert it["difficulty"] == "same"
+
+
 def test_variants_parse_fail_502(client, token, app, seeded, monkeypatch):
     wid = _seed_wrong(app, user_id=1, question_text="1+1=?")
     for bad in ("这不是 JSON", "[]", '[{"foo": "bar"}]'):

@@ -1,6 +1,5 @@
-"""solve 服务层：已实现 OCR 占位（SLV-01）、提交求解（SLV-03 POST）、详情读（SLV-03 GET）、
-错题本（SLV-04/05）与跨模块归属校验；解题历史（SLV-06）、引导式求解（SLV-07）、变式题（SLV-08）
-仍抛 NotImplementedError，由全局 handler 转 501。
+"""solve 服务层：OCR 识题（SLV-01）、提交求解与详情读（SLV-03）、错题本（SLV-04/05）、
+解题历史（SLV-06）、引导式求解（SLV-07）、变式题推荐（SLV-08）与跨模块只读导出钩子（ACC-08）均已实现。
 """
 
 import hashlib
@@ -336,6 +335,19 @@ def _build_variants_messages(question_text, subject_tag, knowledge_tags, difficu
     ]
 
 
+def _clean_string_list(value):
+    """逐项 strip 并过滤空串、剔非字符串；不去重。"""
+    if not isinstance(value, list):
+        return []
+    cleaned = []
+    for x in value:
+        if isinstance(x, str):
+            s = x.strip()
+            if s:
+                cleaned.append(s)
+    return cleaned
+
+
 def _try_parse_variants_json(raw):
     """尝试 json.loads 并按变式题对象强校验清洗；返回清洗后的 list（可能为空）。"""
     try:
@@ -354,10 +366,8 @@ def _try_parse_variants_json(raw):
             continue
         if not isinstance(answer, str) or not answer.strip():
             continue
-        solution_steps = item.get("solution_steps")
-        solution_steps = [x for x in solution_steps if isinstance(x, str)] if isinstance(solution_steps, list) else []
-        knowledge_tags = item.get("knowledge_tags")
-        knowledge_tags = [x for x in knowledge_tags if isinstance(x, str)] if isinstance(knowledge_tags, list) else []
+        solution_steps = _clean_string_list(item.get("solution_steps"))
+        knowledge_tags = _clean_string_list(item.get("knowledge_tags"))
         cleaned.append({
             "question_text": question_text.strip(),
             "answer": answer.strip(),
@@ -369,25 +379,25 @@ def _try_parse_variants_json(raw):
 
 
 def _parse_variants(text):
-    """解析变式题 JSON 数组：先剥 Markdown 围栏，再按首尾 [] 截取兜底；空/非法 → AIClientError（502）。"""
+    """解析变式题 JSON 数组：先正则提取成对围栏块，再按首尾 [] 截取兜底；空/非法 → AIClientError（502）。"""
     raw = (text or "").strip()
-    if raw.startswith("```"):
-        lines = raw.splitlines()
-        if len(lines) >= 2:
-            lines = lines[1:]
-            if lines and lines[-1].strip() == "```":
-                lines = lines[:-1]
-        raw = "\n".join(lines).strip()
 
-    parsed = _try_parse_variants_json(raw)
-    if not parsed:
-        start = raw.find("[")
-        end = raw.rfind("]")
-        if start != -1 and end != -1 and end >= start:
-            parsed = _try_parse_variants_json(raw[start : end + 1])
-    if not parsed:
-        raise ai_client.AIClientError()
-    return parsed
+    # 1. 正则提取全文内成对 ``` 围栏块（语言标记兼容 json/JSON/空）
+    fence = re.search(r"```(?:json|JSON)?[ \t]*\n?(.*?)\n?```", raw, re.S)
+    if fence:
+        parsed = _try_parse_variants_json(fence.group(1).strip())
+        if parsed:
+            return parsed
+
+    # 2. 首尾 [] 截取兜底
+    start = raw.find("[")
+    end = raw.rfind("]")
+    if start != -1 and end != -1 and end >= start:
+        parsed = _try_parse_variants_json(raw[start : end + 1])
+        if parsed:
+            return parsed
+
+    raise ai_client.AIClientError()
 
 
 def _format_size_limit(max_bytes: int) -> str:
@@ -868,7 +878,7 @@ def variants(user_id, payload, client_tz=None):
 
     return {
         "wrong_id": wrong_id,
-        "subject_tag": subject_tag if subject_tag != SUBJECT_UNCATEGORIZED else "",
+        "subject_tag": subject_tag or "",
         "knowledge_tags": knowledge_tags,
         "items": items,
     }
