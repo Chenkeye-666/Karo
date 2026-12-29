@@ -410,3 +410,29 @@ def update_theme(user_id, payload):
         "room": {"id": room.id, "theme": room.theme, "grid_w": room.grid_w, "grid_h": room.grid_h},
         "themes": _dump_themes(metrics, achieved_codes, theme),
     }
+
+
+def _dump_export_reward(log):
+    """奖励日志导出序列化（ACC-08，原始只读字段，不拼 REWARD_CATALOG）。"""
+    return {
+        "achievement_code": log.achievement_code,
+        "status": log.status,
+        "item_id": log.item_id,
+        "granted_at": iso_utc(log.granted_at),
+        "created_at": iso_utc(log.created_at),
+    }
+
+
+def export_user_data(user_id):
+    """ACC-08 只读导出钩子：room + items + rewards + truncated；零写副作用（不建房、不发奖）。"""
+    room = repository.get_room_by_user(user_id)
+    if room is None:
+        return {"room": None, "items": [], "rewards": [], "truncated": False}
+    items = repository.list_items(user_id)
+    rewards = [_dump_export_reward(log) for log in repository.list_reward_logs(user_id)]
+    return {
+        "room": {"id": room.id, "theme": room.theme, "grid_w": room.grid_w, "grid_h": room.grid_h},
+        "items": [item.to_dict() for item in items],
+        "rewards": rewards,
+        "truncated": False,
+    }

@@ -81,6 +81,20 @@ SOLVE_HINTS_MOCK = [
     "本题用对应公式连接已知与所求",
     "梳理关键步骤，先不代入最终结果",
 ]
+SOLVE_VARIANTS_SYSTEM_PROMPT = (
+    "你是一名全科出题老师。基于错题题干与知识点，按 difficulty（same 同难度 / easier 降阶 / harder 抬阶）"
+    "出 count 道同类变式题。只输出一个严格 JSON 数组，每项含 question_text / answer / solution_steps（字符串数组）"
+    "/ knowledge_tags（字符串数组）/ difficulty；不要输出 JSON 以外的任何解释、代码块或 Markdown。"
+)
+SOLVE_VARIANTS_MOCK = [
+    {
+        "question_text": "请先尝试独立求解原题，梳理已知条件与所求。",
+        "answer": "（占位）当前为本地降级模式，未接入真实模型。",
+        "solution_steps": ["先明确已知量与待求量", "再选择对应公式或定理"],
+        "knowledge_tags": ["题干理解"],
+        "difficulty": "same",
+    }
+]
 
 
 def normalize_question(text: str) -> str:
@@ -304,6 +318,76 @@ def _parse_hints(text: str) -> list[str]:
             return parsed
 
     raise ai_client.AIClientError()
+
+
+def _build_variants_messages(question_text, subject_tag, knowledge_tags, difficulty, count):
+    """组装 variants 的 messages：科目 + 错题题干 + 知识点 + 难度 + 数量。"""
+    parts = []
+    if subject_tag and subject_tag != SUBJECT_UNCATEGORIZED:
+        parts.append(f"科目：{subject_tag}")
+    parts.append(f"错题题干：{question_text}")
+    if knowledge_tags:
+        parts.append(f"知识点：{'、'.join(knowledge_tags)}")
+    parts.append(f"难度：{difficulty}")
+    parts.append(f"数量：{count}")
+    return [
+        {"role": "system", "content": SOLVE_VARIANTS_SYSTEM_PROMPT},
+        {"role": "user", "content": "\n".join(parts)},
+    ]
+
+
+def _try_parse_variants_json(raw):
+    """尝试 json.loads 并按变式题对象强校验清洗；返回清洗后的 list（可能为空）。"""
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    cleaned = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        question_text = item.get("question_text")
+        answer = item.get("answer")
+        if not isinstance(question_text, str) or not question_text.strip():
+            continue
+        if not isinstance(answer, str) or not answer.strip():
+            continue
+        solution_steps = item.get("solution_steps")
+        solution_steps = [x for x in solution_steps if isinstance(x, str)] if isinstance(solution_steps, list) else []
+        knowledge_tags = item.get("knowledge_tags")
+        knowledge_tags = [x for x in knowledge_tags if isinstance(x, str)] if isinstance(knowledge_tags, list) else []
+        cleaned.append({
+            "question_text": question_text.strip(),
+            "answer": answer.strip(),
+            "solution_steps": solution_steps,
+            "knowledge_tags": knowledge_tags,
+            "difficulty": item.get("difficulty"),
+        })
+    return cleaned
+
+
+def _parse_variants(text):
+    """解析变式题 JSON 数组：先剥 Markdown 围栏，再按首尾 [] 截取兜底；空/非法 → AIClientError（502）。"""
+    raw = (text or "").strip()
+    if raw.startswith("```"):
+        lines = raw.splitlines()
+        if len(lines) >= 2:
+            lines = lines[1:]
+            if lines and lines[-1].strip() == "```":
+                lines = lines[:-1]
+        raw = "\n".join(lines).strip()
+
+    parsed = _try_parse_variants_json(raw)
+    if not parsed:
+        start = raw.find("[")
+        end = raw.rfind("]")
+        if start != -1 and end != -1 and end >= start:
+            parsed = _try_parse_variants_json(raw[start : end + 1])
+    if not parsed:
+        raise ai_client.AIClientError()
+    return parsed
 
 
 def _format_size_limit(max_bytes: int) -> str:
@@ -744,11 +828,73 @@ def hints(user_id, payload, client_tz=None):
     return {"session_id": rec.id, "level": level, "hint": parsed[level - 1], "total_levels": 3}
 
 
-def variants(user_id, payload):
-    """SLV-08：变式题推荐。
+def variants(user_id, payload, client_tz=None):
+    """SLV-08：变式题推荐。实时生成、即用即弃，不落库；归属校验 404 先于 LLM 且不扣额度。"""
+    account_service.ensure_active_user(user_id)
+    wrong_id = payload["wrong_id"]
+    rec = repository.get_wrong_question(user_id, wrong_id)
+    if rec is None:
+        raise ApiError("NOT_FOUND", "错题不存在", 404)
 
-    实现步骤：
-    1. 按错题知识点匹配同类变式题（V0.5 实现）。
-    2. 按复习曲线安排推送；本期返回空数组占位。
-    """
-    raise NotImplementedError("solve.variants 待实现（SLV-08）")
+    question_text = rec.question_text or ""
+    subject_tag = rec.subject_tag or ""
+    knowledge_tags = [x for x in (rec.knowledge_tags or []) if isinstance(x, str)]
+    difficulty = payload["difficulty"]
+    count = payload["count"]
+    chosen_model = solve_settings.solve_llm_model()
+
+    db.session.remove()
+    full_text = ai_client.complete_chat(
+        _build_variants_messages(question_text, subject_tag, knowledge_tags, difficulty, count),
+        user_id=user_id,
+        client_tz=client_tz,
+        model=chosen_model,
+        max_tokens=solve_settings.solve_llm_max_tokens(),
+        timeout=solve_settings.solve_llm_timeout_seconds(),
+        mock_reply=json.dumps(SOLVE_VARIANTS_MOCK, ensure_ascii=False),
+    )
+    parsed = _parse_variants(full_text)
+
+    items = []
+    for item in parsed[:count]:
+        item_difficulty = item["difficulty"] if item["difficulty"] in ("same", "easier", "harder") else difficulty
+        items.append({
+            "question_text": item["question_text"],
+            "answer": item["answer"],
+            "solution_steps": item["solution_steps"],
+            "knowledge_tags": item["knowledge_tags"],
+            "difficulty": item_difficulty,
+        })
+
+    return {
+        "wrong_id": wrong_id,
+        "subject_tag": subject_tag if subject_tag != SUBJECT_UNCATEGORIZED else "",
+        "knowledge_tags": knowledge_tags,
+        "items": items,
+    }
+
+
+def _dump_export_ocr(r):
+    """OCR 缓存记录导出序列化（ACC-08）。"""
+    return {
+        "id": r.id,
+        "image_hash": r.image_hash,
+        "image_url": r.image_url or "",
+        "question_text": r.question_text or "",
+        "uncertain_segments": [x for x in (r.uncertain_segments or []) if isinstance(x, str)],
+        "created_at": iso_utc(r.created_at),
+    }
+
+
+def export_user_data(user_id):
+    """ACC-08 只读导出钩子：sessions + wrongs + ocr_records + truncated；零写副作用（不鉴权、不落库、不调 LLM）。"""
+    sessions, session_total = repository.list_solve_sessions(user_id, {"subject_tag": None, "page": 1, "page_size": 500})
+    wrongs, wrong_total = repository.list_wrong_questions(user_id, {"subject_tag": None, "review_status": None, "page": 1, "page_size": 500})
+    ocr_records, ocr_total = repository.list_ocr_records(user_id, {"page": 1, "page_size": 500})
+    truncated = session_total > len(sessions) or wrong_total > len(wrongs) or ocr_total > len(ocr_records)
+    return {
+        "sessions": [_dump_session_summary(s) for s in sessions],
+        "wrongs": [_dump_wrong(w) for w in wrongs],
+        "ocr_records": [_dump_export_ocr(r) for r in ocr_records],
+        "truncated": bool(truncated),
+    }

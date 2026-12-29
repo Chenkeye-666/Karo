@@ -262,3 +262,24 @@ def test_abort_paused_countdown_truncates(client, token, app):
     assert data["session"]["duration_sec"] == 480
     with app.app_context():
         assert db.session.query(TimerCheckin).filter_by(user_id=1).count() == 0
+
+
+def test_timer_export_user_data(client, token, app):
+    from app.modules.timer import service as timer_service
+    with app.app_context():
+        s = TimerSession(user_id=1, start_at=_utcnow() - timedelta(minutes=30), status=TimerStatus.COMPLETED, end_at=_utcnow())
+        c = TimerCheckin(user_id=1, checkin_date=datetime.now(timezone.utc).date())
+        db.session.add_all([s, c])
+        db.session.commit()
+        sid = s.id
+
+        data = timer_service.export_user_data(1)
+        assert set(data.keys()) == {"sessions", "checkins", "truncated"}
+        assert data["truncated"] is False
+        assert [x["id"] for x in data["sessions"]] == [sid]
+        assert "elapsed_sec" not in data["sessions"][0]
+        assert len(data["checkins"]) == 1
+        assert set(data["checkins"][0].keys()) == {"id", "checkin_date", "streak", "total_days", "created_at", "updated_at"}
+
+        data2 = timer_service.export_user_data(2)
+        assert data2["sessions"] == [] and data2["checkins"] == []

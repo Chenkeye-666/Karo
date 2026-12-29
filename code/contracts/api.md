@@ -1,6 +1,6 @@
 # Karo API 契约（/api/v1 · 唯一真源 · 71 端点 · V0.3 基线冻结）
 
-> `account`（14 已实现）、`timer`（9 已实现）、`twin`（10 已实现）、`brain`（16 已实现）、`solve`（9 已实现，1 后续）、`palace`（9 已实现）与 `los`（3 已实现）共 **71** 个契约端点（**70 已实现 / 1 后续 501 占位**）；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（14 已实现）、`timer`（9 已实现）、`twin`（10 已实现）、`brain`（16 已实现）、`solve`（10 已实现）、`palace`（9 已实现）与 `los`（3 已实现）共 **71** 个契约端点（**71 全实现**）；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login、wechat/login 外均需 `Authorization: Bearer`。
@@ -80,7 +80,7 @@
 - SLV-05 PATCH /solve/wrongs/{id} — 补错因 / 标记掌握（Sprint W3 / 规格书 §5 SLV-05）
 - SLV-05 DELETE /solve/wrongs/{id} — 删除错题（Sprint W3 / 规格书 §5 SLV-05）
 - SLV-07 POST /solve/hints — 引导式分步求解（Sprint W6 / 规格书 §5 SLV-07）
-- SLV-08 POST /solve/variants — 变式题推荐（Sprint 后续 / 规格书 后续版本）
+- SLV-08 POST /solve/variants — 变式题推荐（Sprint V0.3 / 规格书 §5 SLV-08）
 
 ## palace 记忆宫殿（9 · C · W4）
 - ★ PLS-01 GET /palace/room — 房间初始化 / 读取（Sprint W4 / 规格书 §6 PLS-01）
@@ -172,15 +172,15 @@
   - `GET /account/data-requests`（可选 `request_type?: "export"|"delete"`、`page?`、`page_size?`）：分页回 `{items: [{id, request_type, status, reason, scheduled_at, completed_at, cancelled_at, result_summary, created_at, updated_at}], total, page}`；
   - `POST /account/delete-request`（`201`）：入参 `{confirm_text: "确认注销", reason?: <=200}`，进入 7 天冷静期（`status="cooling_off"`，重复申请返回 `409 ACCOUNT_REQUEST_CONFLICT`，冷静期内仍允许导出与撤回）；
   - `POST /account/delete-request/cancel`（`200`）：入参 `{reason?: <=200}`，撤回生效中注销申请（无生效申请或冷静期已满返回 `409 ACCOUNT_REQUEST_CONFLICT`）；
-  - **跨模块只读导出钩子契约（供后端 C 在 V0.3 补齐，均返回纯 dict 且严禁写库）**：
+  - **跨模块只读导出钩子契约（V0.3 已落地，均返回纯 dict 且严禁写库）**：
     - `timer/service.py:export_user_data(user_id)` → `{sessions: [...], checkins: [...], truncated: bool}`（不调 `settle_expired`）；
     - `palace/service.py:export_user_data(user_id)` → `{room: dict|None, items: [...], rewards: [...], truncated: bool}`（绝不调 `_ensure_room` 建房）；
-    - `solve/service.py:export_user_data(user_id)` → `{sessions: [...], wrongs: [...], ocr_records: [...], truncated: bool}`（`sessions` 仅导 `status='solved'`，不含 `hinting` 草稿；未实现该钩子前 `account` 降级只读分页调用 `list_sessions` + `list_wrongs`）。
+    - `solve/service.py:export_user_data(user_id)` → `{sessions: [...], wrongs: [...], ocr_records: [...], truncated: bool}`（`sessions` 仅导 `status='solved'`，不含 `hinting` 草稿）。
 - **LOS 总智能体轻量同库（`LOS-01`/`LOS-02` · B）**：
   - `POST /los/events`：入参 `{event_name, event_id, source_module: "account"|"timer"|"twin"|"brain"|"solve"|"palace", schema_version?: "v1", payload?: dict(不含 NaN/Infinity 且 <=8KB), occurred_at?: ISO8601}`（`event_name` 前缀须匹配 `source_module`），按 `(user_id, event_name, event_id)` 幂等落库，新事件回 `201 {recorded: true, duplicate: false, event}`，重复事件回 `200 {recorded: false, duplicate: true, event}`；
   - `GET /los/profile`：只读回 4 维统一学情画像 `{focus_summary, weakness_summary, emotion_summary, review_summary, last_event_id, rebuilt_at, updated_at}`（未建档或缺失维度显式 `{"status": "unknown"}`）；
   - `POST /los/profile/rebuild`：按本人最近 5,000 条事件流重放重建并返回最新画像投影，严禁反向写 6 个业务模块表。
-- **AI 解题室变式题推荐（`SLV-08` · C · 契约冻结，当前 501 待后端 C 实装）**：
+- **AI 解题室变式题推荐（`SLV-08` · C · 已实装）**：
   - `POST /solve/variants`：
     - 入参：`{wrong_id: int(1..MAX_INT64, 必填), count?: int(1..5, 默认 3), difficulty?: "same"|"easier"|"harder"(默认 "same")}`（与既有 `solve/schemas.py:VariantSchema` 兼容，实现时须为 `wrong_id` 补齐 `max=MAX_INT64` 防整数溢出）；
     - 鉴权与校验顺序：`ensure_active_user` → 查本人 `wrong_question(id=wrong_id, user_id=user_id)`（越权/不存在返回 `404 NOT_FOUND` 且**不扣 AI 配额**）→ 释放 DB 连接后复用 `ai_client.complete_chat(..., scope="llm")`（超额返回 `429 AI_QUOTA_EXCEEDED`）→ 严格解析 JSON 数组（兼容 Markdown 围栏与首尾 `[...]` 兜底；空/格式错误/零有效题返回 `502 STREAM_INTERRUPTED` 且**不落脏数据**）；

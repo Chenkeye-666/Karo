@@ -115,6 +115,16 @@ def create_ocr_record(user_id, fields):
     return rec
 
 
-def list_variant_questions(user_id, payload):
-    """按知识点查变式题池（user_id 归属校验）。（SLV-08）"""
-    raise NotImplementedError("solve.list_variant_questions 待实现（SLV-08）")
+def list_ocr_records(user_id, params):
+    """查 user_id 全部 OCR 缓存记录，created_at DESC, id DESC 分页；返回 (items, total)。（ACC-08 导出只读）"""
+    conditions = [SolveOcrRecord.user_id == user_id]
+    total = db.session.execute(
+        db.select(func.count()).select_from(SolveOcrRecord).where(*conditions)
+    ).scalar_one()
+    items = db.session.execute(
+        db.select(SolveOcrRecord).where(*conditions)
+        .order_by(SolveOcrRecord.created_at.desc(), SolveOcrRecord.id.desc())
+        .offset((params["page"] - 1) * params["page_size"])
+        .limit(params["page_size"])
+    ).scalars().all()
+    return items, total
