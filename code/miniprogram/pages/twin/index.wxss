@@ -22,3 +22,18 @@ page {background:#171b39}
 .avatar-row .chip {flex:1;text-align:center;padding:16rpx 0}
 .avatar-row image {height:166rpx;width:100%;display:block;margin-bottom:12rpx}
 .care {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;color:#ffe5b3}
+.memory-cover {position:relative;overflow:hidden;margin:0 0 24rpx;padding:36rpx 32rpx;border-radius:36rpx;background:linear-gradient(115deg,#242954,#5a519f);color:#fff}
+.memory-cover::before {content:"";position:absolute;width:270rpx;height:270rpx;top:-164rpx;right:-56rpx;border-radius:50%;border:1rpx solid #ffffff40;box-shadow:0 0 0 30rpx #ffffff08,0 0 0 64rpx #ffffff08;pointer-events:none}
+.memory-stars {float:right;color:#fed89c;font-size:31rpx}
+.memory-caption {font-size:25rpx;color:#e5e2ff;margin-top:8rpx}
+.memory-settings {margin-top:24rpx;color:#ffe2ac}
+.memory-search {display:flex;align-items:center;padding:8rpx;background:white;border-radius:24rpx;margin-top:30rpx}
+.memory-search input {flex:1;min-width:0;color:#252640;padding:0 14rpx;font-size:27rpx}
+.memory-search button {background:#695ae3;color:white;font-size:26rpx;border-radius:18rpx;line-height:68rpx;padding:0 20rpx}
+.memory-filters .chip {padding:12rpx 18rpx}
+.memory-row {padding:26rpx 30rpx 12rpx;margin-bottom:18rpx;border-radius:28rpx}
+.memory-type {border-left:6rpx solid #887af2;padding-left:14rpx;color:#584bad;font-size:26rpx;font-weight:600}
+.memory-content {display:block;word-break:break-all;white-space:pre-wrap;margin-top:20rpx}
+button.forget {font-size:25rpx;color:#aa4254;background:transparent;line-height:72rpx;margin:0 0 0 auto;padding:0;width:fit-content}
+.memory-empty {text-align:center;padding:64rpx 28rpx}
+.memory-empty .link {display:block;margin-top:24rpx}
