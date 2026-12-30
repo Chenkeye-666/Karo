@@ -1,0 +1,21 @@
+CREATE TABLE IF NOT EXISTS brain_flashcard (
+  id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id        BIGINT UNSIGNED NOT NULL,
+  source_type    VARCHAR(16) NOT NULL DEFAULT 'manual' COMMENT 'manual/file/note',
+  source_id      BIGINT UNSIGNED NULL,
+  subject_tag    VARCHAR(32) NOT NULL DEFAULT '未分类',
+  front          VARCHAR(500) NOT NULL,
+  back           TEXT NOT NULL,
+  ease_factor    INT NOT NULL DEFAULT 250 COMMENT 'SM-2 难度因子×100（250=2.50，下限130，上限300）',
+  interval_days  INT NOT NULL DEFAULT 0,
+  repetitions    INT NOT NULL DEFAULT 0,
+  due_at         DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  last_review_at DATETIME(3) NULL,
+  deleted_at     DATETIME(3) NULL,
+  created_at     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  KEY idx_flashcard_user_due (user_id, due_at),
+  KEY idx_flashcard_user_source (user_id, source_type, source_id),
+  CONSTRAINT fk_flashcard_user FOREIGN KEY (user_id) REFERENCES user_account (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='智脑 SM-2 间隔复习闪卡';

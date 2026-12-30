@@ -136,6 +136,21 @@ class HintSchema(BaseSchema):
             raise ValidationError("session_id 与 question_text 不能同时传", "question_text")
 
 class VariantSchema(BaseSchema):
-    """POST /solve/variants（SLV-08）：变式题推荐（V0.5）。"""
-    wrong_id = fields.Integer(required=True, validate=validate.Range(min=1))
+    """POST /solve/variants（SLV-08）：变式题推荐。"""
+    wrong_id = fields.Integer(required=True, validate=validate.Range(min=1, max=MAX_INT64))
     count = fields.Integer(load_default=3, validate=validate.Range(min=1, max=5))
+    difficulty = fields.String(load_default="same", validate=validate.OneOf(["same", "easier", "harder"]))
+
+    @pre_load
+    def _normalize_difficulty(self, data, **kwargs):
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        elif isinstance(data, dict):
+            data = dict(data)
+        else:
+            return data
+        val = data.get("difficulty")
+        if isinstance(val, str):
+            val = val.strip()
+            data["difficulty"] = val if val else "same"
+        return data

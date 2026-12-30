@@ -309,11 +309,6 @@ def test_oversized_item_id(client, token):
     assert _delete_item(client, token, big).status_code == 404
 
 
-def test_unimplemented_endpoints_501(client, token):
-    """全表仅剩 SLV-08 variants 仍 501。"""
-    assert client.post("/api/v1/solve/variants", json={"wrong_id": 1}, headers=_headers(token)).status_code == 501
-
-
 def test_link_brain_note(client, token, app):
     """link brain 笔记：name 取标题 strip 后前 64 字（长标题截断、带空白去空白）。"""
     item_id = _create_item(client, token, {"item_type": "frame", "grid_x": 2, "grid_y": 0}).get_json()["data"]["id"]
@@ -901,3 +896,28 @@ def test_reward_mixed_19_items_one_granted_one_pending(client, token, app):
         pending = [log for log in logs if log.status == "pending_slot"]
         assert len(granted) == 1 and granted[0].item_id is not None and granted[0].granted_at is not None
         assert len(pending) == 1 and pending[0].item_id is None and pending[0].granted_at is None
+
+
+def test_palace_export_user_data(client, token, app):
+    from app.modules.palace import service as palace_service
+    from app.modules.palace.models import PalaceRoom
+
+    # 有房用户：GET /room 建房后导出
+    _get_room(client, token)
+    with app.app_context():
+        data = palace_service.export_user_data(1)
+        assert set(data.keys()) == {"room", "items", "rewards", "truncated"}
+        assert data["room"] is not None
+        assert data["room"]["theme"] == "library"
+        assert len(data["items"]) == 2
+        assert data["rewards"] == []
+        assert data["truncated"] is False
+
+    # 无房用户：导出不建房、不发奖
+    with app.app_context():
+        data2 = palace_service.export_user_data(2)
+        assert data2["room"] is None
+        assert data2["items"] == []
+        assert data2["rewards"] == []
+        assert db.session.query(PalaceRoom).filter_by(user_id=2).count() == 0
+        assert db.session.query(PalaceRewardLog).filter_by(user_id=2).count() == 0

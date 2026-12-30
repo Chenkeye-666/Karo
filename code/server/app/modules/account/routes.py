@@ -1,12 +1,16 @@
-"""account 路由：ACC-01/02/03/04/05/06/07 共 10 个接口已全部实现。"""
+"""account 路由：ACC-01~08 共 14 个接口已全部实现。"""
 
-from flask import Blueprint, g
+from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
 from app.common.errors import get_json_object
 from app.common.response import success
 from app.modules.account import service
 from app.modules.account.schemas import (
+    DataExportSchema,
+    DataRequestListSchema,
+    DeleteRequestCancelSchema,
+    DeleteRequestSchema,
     LoginSchema,
     MeUpdateSchema,
     OtpSendSchema,
@@ -79,3 +83,31 @@ def list_devices():
 @auth_required
 def revoke_device(device_id):
     return success(service.revoke_device(g.user_id, device_id))
+
+
+@bp.post("/data-export")
+@auth_required
+def create_data_export():
+    payload = DataExportSchema().load(get_json_object(allow_empty=True))
+    return success(service.create_data_export(g.user_id, payload), status=201)
+
+
+@bp.get("/data-requests")
+@auth_required
+def list_data_requests():
+    params = DataRequestListSchema().load(request.args)
+    return success(service.list_data_requests(g.user_id, params))
+
+
+@bp.post("/delete-request")
+@auth_required
+def create_delete_request():
+    payload = DeleteRequestSchema().load(get_json_object())
+    return success(service.create_delete_request(g.user_id, payload), status=201)
+
+
+@bp.post("/delete-request/cancel")
+@auth_required
+def cancel_delete_request():
+    payload = DeleteRequestCancelSchema().load(get_json_object(allow_empty=True))
+    return success(service.cancel_delete_request(g.user_id, payload))

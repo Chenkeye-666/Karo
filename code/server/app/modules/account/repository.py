@@ -3,8 +3,10 @@
 import secrets
 import threading
 
+from sqlalchemy import func
+
 from app.extensions import db
-from app.modules.account.models import UserAccount, UserDevice, UserOAuth, UserProfile
+from app.modules.account.models import DataSubjectRequest, UserAccount, UserDevice, UserOAuth, UserProfile, utcnow_naive
 
 # V0.1 暂不落库：进程内线程安全内存保存验证码与发送冷却（多 worker / 生产上线前替换为短信通道 + Redis）
 _OTP_LOCK = threading.Lock()
@@ -193,9 +195,12 @@ def upsert_device(user_id, device_id, platform, now, *, for_update=False):
 ME_UPDATABLE_FIELDS = ("nickname", "avatar_url", "grade", "major", "goal")
 
 
-def get_user_by_id(user_id):
-    """查 user_account 主键；必须按 user_id 过滤，禁止查他人。（ACC-03）"""
-    return db.session.execute(db.select(UserAccount).where(UserAccount.id == user_id)).scalar_one_or_none()
+def get_user_by_id(user_id, *, for_update=False):
+    """查 user_account 主键；必须按 user_id 过滤，禁止查他人。（ACC-03 / ACC-08）"""
+    stmt = db.select(UserAccount).where(UserAccount.id == user_id)
+    if for_update:
+        stmt = stmt.with_for_update()
+    return db.session.execute(stmt).scalar_one_or_none()
 
 
 def update_user(user_id, payload, now=None):
@@ -298,3 +303,82 @@ def revoke_device(user_id, device_id, now) -> bool:
     )
     result = db.session.execute(stmt)
     return (result.rowcount or 0) > 0
+
+
+def list_oauth_bindings(user_id):
+    """查本人第三方绑定记录（仅导出非敏感 provider 与绑定时间）；必须带 user_id。（ACC-08）"""
+    stmt = (
+        db.select(UserOAuth)
+        .where(UserOAuth.user_id == user_id)
+        .order_by(UserOAuth.id.asc())
+    )
+    return list(db.session.execute(stmt).scalars().all())
+
+
+def create_data_subject_request(
+    user_id,
+    *,
+    request_type,
+    status,
+    reason="",
+    scheduled_at=None,
+    completed_at=None,
+    result_summary=None,
+    now=None,
+):
+    """创建个人数据导出或注销冷静期申请并 flush（不 commit）。（ACC-08）"""
+    ts = now or utcnow_naive()
+    req = DataSubjectRequest(
+        user_id=user_id,
+        request_type=request_type,
+        status=status,
+        reason=reason or "",
+        scheduled_at=scheduled_at,
+        completed_at=completed_at,
+        cancelled_at=None,
+        result_summary=dict(result_summary) if isinstance(result_summary, dict) else {},
+        created_at=ts,
+        updated_at=ts,
+    )
+    db.session.add(req)
+    db.session.flush()
+    return req
+
+
+def get_active_delete_request(user_id, *, for_update=False):
+    """查本人当前生效中的冷静期注销申请；必须带 user_id。（ACC-08）"""
+    stmt = (
+        db.select(DataSubjectRequest)
+        .where(
+            DataSubjectRequest.user_id == user_id,
+            DataSubjectRequest.request_type == "delete",
+            DataSubjectRequest.status == "cooling_off",
+        )
+        .order_by(DataSubjectRequest.id.desc())
+        .limit(1)
+    )
+    if for_update:
+        stmt = stmt.with_for_update()
+    return db.session.execute(stmt).scalar_one_or_none()
+
+
+def list_data_subject_requests(user_id, *, request_type=None, page=1, page_size=20):
+    """按 created_at DESC, id DESC 分页查询本人数据导出/注销申请，返回 (items, total)。（ACC-08）"""
+    filters = [DataSubjectRequest.user_id == user_id]
+    if request_type:
+        filters.append(DataSubjectRequest.request_type == request_type)
+
+    total = db.session.execute(db.select(func.count(DataSubjectRequest.id)).where(*filters)).scalar() or 0
+    offset = (page - 1) * page_size
+    items = (
+        db.session.execute(
+            db.select(DataSubjectRequest)
+            .where(*filters)
+            .order_by(DataSubjectRequest.created_at.desc(), DataSubjectRequest.id.desc())
+            .offset(offset)
+            .limit(page_size)
+        )
+        .scalars()
+        .all()
+    )
+    return items, int(total)
