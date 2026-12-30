@@ -6,6 +6,7 @@ function localTime(value) {
 }
 const api = require('../../services/api')
 const account = require('../../services/account')
+const rights = require('./rights')
 const fields = [
   { key: 'nickname', label: '昵称', max: 20 }, { key: 'grade', label: '年级', max: 16 },
   { key: 'major', label: '专业', max: 32 }, { key: 'goal', label: '学习目标', max: 128 },
@@ -15,18 +16,21 @@ const groups = { personality: '性格', habits: '习惯', aesthetic: '审美', w
 function labels(profile) { return Object.keys(groups).filter(k => profile[k].length).map(k => ({ name: groups[k], text: profile[k].join(' · ') })) }
 
 Page({
+  ...rights,
   data: { fields, user: null, profile: null, panel: '', draft: {}, devices: null, busy: false, error: '',
     switches: [{ key: 'show_online', label: '公开在线状态' }, { key: 'personalized_rec', label: '个性化学习建议' }, { key: 'push_enabled', label: '推送通知' }] },
   onLoad(query) { this.welcome = query && query.welcome === '1' },
   companion() { wx.switchTab({ url: '/pages/twin/index' }) },
   onShow() {
     if (!wx.getStorageSync('token')) return wx.reLaunch({ url: '/pages/login/index' })
+    if (this.data.panel === 'rights') return this.refreshRights()
     if (this.data.busy) return
     if (this.data.panel === 'devices') return this.loadDevices()
     this.load()
   },
   onUnload() {
     this.closed = true
+    this.leaveRights()
     this.loadStamp = this.devicesStamp = null
   },
   async load() {
@@ -45,7 +49,13 @@ Page({
   avatarError() { this.setData({ avatarFailed: true }) },
   open(e) {
     const panel = e.currentTarget.dataset.panel
+    if (panel === 'rights') {
+      if (this.data.busy) return
+      this.loadStamp = null
+      return this.startRights()
+    }
     this.setData({ panel, draft: { ...this.data.user }, error: '' })
+    if (panel === 'insights') wx.pageScrollTo({ scrollTop: 0, duration: 0 })
     if (panel === 'devices') this.loadDevices()
   },
   async loadDevices() {
@@ -83,6 +93,10 @@ Page({
     })
   },
   close() {
+    if (this.data.panel === 'rights') {
+      if (this.data.busy) return
+      this.leaveRights()
+    }
     this.devicesStamp = null
     this.setData({ onboarding: false, panel: '', devices: null, error: '' })
   },

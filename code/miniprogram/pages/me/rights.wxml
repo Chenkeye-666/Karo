@@ -1,0 +1,93 @@
+<view class="rights">
+  <view class="between">
+    <text class="link" bindtap="close">‹ 个人中心</text>
+    <text class="muted">{{user.nickname || '学习者'}}</text>
+  </view>
+  <view class="rights-banner">
+    <image src="/assets/orbit.png" mode="aspectFit" class="rights-orbit"/>
+    <view class="gold">数据与隐私</view>
+    <view class="title">我的学习数据</view>
+  </view>
+
+  <view class="between rights-alert" wx:if="{{cooling && rightsTab !== 'delete'}}" data-tab="delete" bindtap="rightsTabChange">
+    <view>{{cooling.active ? '账号注销冷静期' : '注销撤回已截止'}}
+      <view class="rights-copy">撤回截止 {{cooling.deadline}}</view>
+    </view><text>查看 ›</text>
+  </view>
+
+  <view class="chips tabs">
+    <view class="chip {{rightsTab === 'export' ? 'selected' : ''}}" data-tab="export" bindtap="rightsTabChange">导出数据</view>
+    <view class="chip {{rightsTab === 'history' ? 'selected' : ''}}" data-tab="history" bindtap="rightsTabChange">申请记录</view>
+    <view class="chip {{rightsTab === 'delete' ? 'selected' : ''}}" data-tab="delete" bindtap="rightsTabChange">账号注销</view>
+  </view>
+  <view class="notice" wx:if="{{rightsError}}">{{rightsError}}</view>
+  <view class="card" wx:if="{{rightsTab === 'export'}}">
+    <block wx:if="{{!snapshot}}">
+      <view class="between">
+        <view class="section-title">选择范围 <text class="muted">{{picked}} / {{modules.length}}</text></view>
+        <text class="link" bindtap="chooseExports">{{picked === modules.length ? '取消全选' : '全选'}}</text>
+      </view>
+      <view class="rights-grid">
+        <view wx:for="{{modules}}" wx:key="key" class="rights-option {{item.checked ? 'checked' : ''}}"
+          data-key="{{item.key}}" bindtap="chooseExports" aria-role="checkbox" aria-checked="{{item.checked}}">
+          <text class="rights-mark">{{item.checked ? '✓' : ''}}</text>{{item.name}}
+        </view>
+      </view>
+      <view class="muted">生成包含所选模块的 JSON 文件。文件可能包含个人资料和学习内容，请妥善保管。</view>
+      <button class="btn-primary spaced" loading="{{busy}}" disabled="{{busy || !picked || (!canSave && !canShare)}}" bindtap="generateExport">生成我的数据文件</button>
+    </block>
+    <block wx:else>
+      <view class="section-title">数据文件已生成</view>
+      <view class="rights-file">
+        <view class="rights-format">JSON</view><view><view>{{snapshot.modules}}</view><view class="muted">{{snapshot.time}}</view></view>
+      </view>
+      <view class="notice" wx:if="{{snapshot.truncated}}">{{snapshot.truncated}}的数据量较大，文件只包含部分记录。</view>
+      <view class="muted">仅在此页面保留本次文件。请保存到自己的设备，或发送给微信「文件传输助手」。</view>
+      <button wx:if="{{canShare}}" class="btn-primary spaced" disabled="{{busy}}" bindtap="sendExport">选择微信接收人</button>
+      <button wx:if="{{canSave}}" class="btn-ghost spaced" disabled="{{busy}}" data-save="{{true}}" bindtap="sendExport">保存到电脑</button>
+      <view class="link rights-reset" wx:if="{{!busy}}" bindtap="discardExport">丢弃文件，重新选择</view>
+    </block>
+    <view class="notice" wx:if="{{!canSave && !canShare}}">当前客户端不支持保存或发送文件，请在新版微信中打开。</view>
+  </view>
+
+  <view class="card" wx:elif="{{rightsTab === 'history'}}">
+    <view class="between"><view class="section-title">申请记录</view><text class="link" bindtap="loadRecords">刷新</text></view>
+    <view class="muted">这里只保留申请信息。如需导出文件，请重新生成。</view>
+    <view wx:for="{{records}}" wx:key="id" class="rights-record">
+      <view class="between"><text>{{item.kind}}</text><text class="rights-state">{{item.state}}</text></view>
+      <view class="muted">{{item.time}}</view>
+      <view class="rights-copy">{{item.details}}</view>
+      <view wx:if="{{item.truncated}}" class="rights-copy">{{item.truncated}}仅导出部分记录</view>
+    </view>
+    <view class="hint" wx:if="{{recordsLoading}}">正在读取申请记录…</view>
+    <view class="notice" wx:elif="{{recordsError}}" data-more="{{retryMore}}" bindtap="loadRecords">{{recordsError}} · 点击重试</view>
+    <view class="hint" wx:elif="{{!records.length}}">暂无申请记录</view>
+    <button class="btn-ghost spaced" wx:elif="{{recordsMore}}" data-more="{{true}}" bindtap="loadRecords">加载更多</button>
+  </view>
+
+  <view class="card" wx:elif="{{rightsTab === 'delete'}}">
+    <view wx:if="{{checking}}" class="hint">正在核实账号状态…</view>
+    <view wx:elif="{{checkError}}" class="notice" bindtap="checkDeletion">{{checkError}} · 点击重试</view>
+    <block wx:else>
+      <block wx:if="{{cooling}}">
+        <view class="section-title">{{cooling.active ? '注销申请已提交' : '冷静期已结束'}}</view>
+        <view class="rights-alert">
+          <view class="rights-copy">撤回截止时间（本地）</view>
+          <view class="rights-time">{{cooling.deadline}}</view>
+        </view>
+        <view class="muted">{{cooling.active ? '冷静期内可导出学习数据，或撤回申请并继续使用账号。' : '已超过撤回期限，无法撤回申请。'}}</view>
+      </block>
+      <block wx:else>
+        <view class="section-title">申请注销账号</view>
+        <view class="rights-alert">提交后有 7 天冷静期，期间可撤回申请或导出数据。到期后无法撤回，请提前备份。</view>
+        <view>请输入「确认注销」</view>
+        <input class="field-input rights-input" value="{{confirmation}}" disabled="{{busy}}" maxlength="32" placeholder="手动输入上方四个字" data-key="confirmation" bindinput="rightsInput"/>
+      </block>
+      <block wx:if="{{!cooling || cooling.active}}">
+        <textarea class="spaced" maxlength="200" disabled="{{busy}}" value="{{reason}}" data-key="reason" bindinput="rightsInput"
+          placeholder="{{cooling ? '撤回原因（选填，最多 200 字）' : '注销原因（选填，最多 200 字）'}}"/>
+        <button class="btn-primary spaced {{cooling ? '' : 'rights-danger'}}" loading="{{busy}}" disabled="{{busy || (!cooling && confirmation !== '确认注销')}}" bindtap="changeDeletion">{{cooling ? '撤回注销申请' : '申请注销账号'}}</button>
+      </block>
+    </block>
+  </view>
+</view>

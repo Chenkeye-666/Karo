@@ -18,6 +18,10 @@ function resolveBaseUrl() {
 App({
   globalData: { baseUrl: secureUrl, token: '' },
   onLaunch() {
+    // 微信进程被系统回收时，原生文件选择器可能来不及回调。
+    if (wx.env && wx.env.USER_DATA_PATH && typeof wx.getFileSystemManager === 'function') {
+      require('./utils/dataExport').cleanExports()
+    }
     const baseUrl = resolveBaseUrl()
     if (wx.getStorageSync('tokenBase') !== baseUrl) {
       wx.removeStorageSync('token')
