@@ -1,4 +1,6 @@
+@import "./flashcards.wxss";
 .header {margin:0 0 12rpx}
+.tabs .chip {padding:15rpx 4rpx}
 .filename {flex:1;padding:15rpx 0}
 .hint text {color:#393b56;font-size:29rpx}
 picker {color:#6253c6}

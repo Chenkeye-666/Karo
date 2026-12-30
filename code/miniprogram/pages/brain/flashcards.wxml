@@ -1,0 +1,101 @@
+<view id="deck">
+  <view wx:if="{{cardNotice}}" class="fc-note">{{cardNotice}}</view>
+  <view wx:if="{{cardEditor}}" class="card">
+    <view class="between">
+      <view class="section-title">制作闪卡</view>
+      <text class="link" bindtap="cancelCard">取消</text>
+    </view>
+    <view wx:if="{{cardSource}}" class="fc-origin between">
+      <view>{{cardSource.type === 'note' ? '笔记' : '资料'}} · {{cardSource.title}}</view>
+      <text class="link" bindtap="detachCard">取消关联</text>
+    </view>
+    <picker class="row" disabled="{{busy}}" range="{{cardSubjects}}" value="{{cardSubject}}" data-key="cardSubject" bindchange="input">
+      <view class="between"><text>科目</text><text>{{cardSubjects[cardSubject]}} ›</text></view>
+    </picker>
+    <view class="row-label between"><text>正面 · 问题</text><text class="muted">{{cardFront.length}} / 500</text></view>
+    <textarea class="fc-question" disabled="{{busy}}" maxlength="500" value="{{cardFront}}" data-key="cardFront" bindinput="input"
+      placeholder="例如，什么是边际成本？"/>
+    <view class="row-label between"><text>背面 · 答案</text>
+      <text wx:if="{{cardSource && !cardBack && (note.content_md || file.summary)}}" class="link" bindtap="excerptCard">{{cardSource.type === 'note' ? '摘录笔记' : '摘录摘要'}}</text>
+      <text class="muted">{{cardBack.length}} / 2000</text></view>
+    <textarea disabled="{{busy}}" maxlength="2000" value="{{cardBack}}" data-key="cardBack" bindinput="input"
+      placeholder="写下要点，方便回忆时逐一核对"/>
+    <view wx:if="{{error}}" class="notice">{{error}}</view>
+    <button class="btn-primary spaced" disabled="{{busy || !cardFront || !cardBack}}" loading="{{busy}}" bindtap="saveCard">保存闪卡</button>
+  </view>
+
+  <block wx:elif="{{activeCard}}">
+    <view class="between">
+      <text class="link" bindtap="closeCard">‹ 返回卡组</text>
+      <text class="muted">{{activeCard.subject_tag}} · {{activeCard.source}}</text>
+    </view>
+    <view class="card fc-face {{showBack ? 'fc-answer' : ''}}">
+      <view class="between fc-meta">
+        <text>{{showBack ? '背面 · 答案' : '正面 · 问题'}}</text>
+        <text>{{activeCard.due ? '待复习' : '预览'}}</text>
+      </view>
+      <text wx:if="{{showBack}}" class="fc-recall" user-select>{{activeCard.front}}</text>
+      <text class="fc-body" user-select>{{showBack ? activeCard.back : activeCard.front}}</text>
+      <button wx:if="{{!showBack}}" class="btn-primary sun" disabled="{{busy}}" bindtap="flipCard">翻面看答案</button>
+      <view wx:else class="link fc-center" bindtap="flipCard">再看一遍问题</view>
+    </view>
+    <view wx:if="{{error}}" class="notice">{{error}}</view>
+    <view wx:if="{{showBack && activeCard.due}}" class="card">
+      <view class="section-title">这次记得怎么样？</view>
+      <view class="muted">点选评分，安排下次复习。低于 3 分明天再练。</view>
+      <view class="fc-grades">
+        <button wx:for="{{cardGrades}}" wx:key="*this" class="fc-grade {{index >= 3 ? 'fc-knows' : ''}}"
+          disabled="{{busy}}" data-quality="{{index}}" data-id="{{activeCard.id}}" bindtap="rateCard">
+          <text>{{index}}</text>{{item}}
+        </button>
+      </view>
+    </view>
+    <view wx:elif="{{!activeCard.due}}" class="muted fc-center">下次复习 {{activeCard.next}} · 到期后可评分</view>
+    <view wx:else class="muted fc-center">先试着回忆，再翻面核对</view>
+    <view class="link delete" bindtap="removeCard">删除闪卡</view>
+  </block>
+
+  <block wx:else>
+    <view class="fc-hero between">
+      <view>
+        <view class="fc-kicker">{{subjectLabels[cardFilter]}} · 待复习</view>
+        <view><text class="fc-count">{{loaded ? cardDue : '–'}}</text> 张</view>
+      </view>
+      <button class="fc-action" disabled="{{busy || listing}}" bindtap="newCard">＋ 制作闪卡</button>
+    </view>
+    <view class="between spaced">
+      <view class="chips">
+        <view class="chip {{dueOnly ? 'selected' : ''}}" bindtap="filterCards" data-mode="due">待复习</view>
+        <view class="chip {{!dueOnly ? 'selected' : ''}}" bindtap="filterCards" data-mode="all">全部</view>
+      </view>
+      <picker disabled="{{busy}}" range="{{subjectLabels}}" value="{{cardFilter}}" bindchange="filterCards">{{subjectLabels[cardFilter]}} ⌄</picker>
+    </view>
+    <view wx:if="{{listing}}" class="hint fc-center">正在整理卡组…</view>
+    <view wx:elif="{{error}}" class="notice">{{error}}<text class="link" bindtap="cardPageChange">　重试</text></view>
+    <view wx:elif="{{loaded && cardRows.length}}" class="card spaced">
+      <view class="between">
+        <view class="section-title">{{dueOnly ? '复习队列' : '我的卡组'}} · {{cardCount}}</view>
+        <text class="link" bindtap="cardPageChange">刷新</text>
+      </view>
+      <button wx:if="{{dueOnly}}" disabled="{{busy}}" class="btn-primary" data-run="{{true}}" bindtap="openCard">开始复习</button>
+      <view class="row fc-row" wx:for="{{cardRows}}" wx:key="id" data-id="{{item.id}}" bindtap="openCard">
+        <view class="filename">
+          <view class="fc-preview">{{item.front}}</view>
+          <view class="muted">{{item.subject_tag}} · {{item.source}} · {{item.due ? '待复习' : item.next}}</view>
+        </view>
+        <text class="accent">›</text>
+      </view>
+      <view class="between spaced" wx:if="{{cardPages > 1}}">
+        <button size="mini" disabled="{{busy || cardPage <= 1}}" data-step="-1" bindtap="cardPageChange">上一页</button>
+        <text class="muted">{{cardPage}} / {{cardPages}}</text>
+        <button size="mini" disabled="{{busy || cardPage >= cardPages}}" data-step="1" bindtap="cardPageChange">下一页</button>
+      </view>
+    </view>
+    <view wx:elif="{{loaded}}" class="card spaced fc-center">
+      <view class="section-title">{{dueOnly ? '现在没有到期的卡片' : '这里还没有闪卡'}}</view>
+      <view class="muted">可以手动制卡，也能在资料和笔记详情里点「制作闪卡」。</view>
+      <view class="link" wx:if="{{dueOnly}}" bindtap="filterCards" data-mode="all">查看全部闪卡 ›</view>
+      <view class="link" wx:else bindtap="newCard">制作一张闪卡 ›</view>
+    </view>
+  </block>
+</view>
