@@ -17,3 +17,22 @@ textarea {height:180rpx}
 .records {height:54vh}
 .record {padding:20rpx 0;border-top:1rpx solid #eeeeff}
 .excerpt {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all}
+.variant-entry,.practice-cover {background:linear-gradient(112deg,#303057,#5346a9);color:#fff}
+button.variant-entry {display:flex;align-items:center;width:100%;padding:0 26rpx;line-height:88rpx;font-weight:600;font-size:29rpx;border-radius:24rpx}
+.entry-caption {margin-left:auto;font-size:24rpx;color:#eeeaff;font-weight:400}
+.practice-header {margin-bottom:16rpx}
+.practice-cover {padding:34rpx;border-radius:34rpx;margin-bottom:24rpx;background:radial-gradient(ellipse at 100% 0,rgba(168,149,250,.36),transparent 58%),linear-gradient(110deg,#29294d,#5346a9)}
+.practice-cover .gold {font-size:26rpx}
+.practice-origin {display:block;margin-top:18rpx;color:#efedff;max-height:230rpx;overflow-y:auto}
+.practice-options,.practice-meter {display:flex;gap:12rpx}
+button.choice {flex:1;min-width:0;padding:0;line-height:88rpx;font-size:26rpx;font-weight:500;background:#f4f3fc;color:#504e73;border-radius:22rpx}
+button.choice.active {background:#e9e6ff;color:#4934bb;box-shadow:inset 0 0 0 3rpx #695ae3;font-weight:600}
+.practice-number {font-size:40rpx;font-weight:600}
+.practice-number text,.practice-note {font-size:25rpx;font-weight:400;color:#d7d4fa}
+.practice-meter,.practice-note {margin-top:20rpx}
+.practice-meter view {flex:1;background:#ffffff38;height:9rpx;border-radius:8rpx}
+.practice-meter .done {background:#c8bcff}
+.practice-meter .current {background:#ffdc96}
+.practice-question {display:block;font-size:32rpx;line-height:1.75}
+.practice-nav button {flex:1}
+.practice-again {text-align:center;margin-top:20rpx}
