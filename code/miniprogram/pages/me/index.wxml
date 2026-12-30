@@ -4,7 +4,12 @@
     <view wx:else class="avatar">{{initial}}</view>
     <view><view class="section-title">{{user.nickname || '学习者'}}</view><view class="muted">{{user.grade}} {{user.major}}</view><view class="accent">{{user.goal}}</view></view>
   </view>
-  <view wx:if="{{error}}" class="notice">{{error}} <text class="link" wx:if="{{!user}}" bindtap="load">重新加载</text></view>
+  <view wx:if="{{error}}" class="notice">{{error}}
+    <view class="between" wx:if="{{!user}}">
+      <text class="link" bindtap="load">重新加载</text>
+      <text class="link" bindtap="logout">退出并重新登录</text>
+    </view>
+  </view>
   <block wx:if="{{user}}">
     <questionnaire wx:if="{{panel === 'questionnaire'}}" user-id="{{user.id}}" bind:complete="questionnaireDone" bind:close="close"/>
     <insights id="learning-insights" wx:elif="{{panel === 'insights'}}" bind:close="close"/>

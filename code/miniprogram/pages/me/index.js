@@ -141,8 +141,9 @@ Page({
   },
   timer() { wx.switchTab({ url: '/pages/timer/index' }) },
   logout() {
+    const token = wx.getStorageSync('token')
     wx.showModal({ title: '退出登录？', content: '下次使用需要重新登录。', confirmText: '退出', success: r => {
-      if (!r.confirm) return
+      if (!r.confirm || this.closed || wx.getStorageSync('token') !== token) return
       this.exitSession()
     } })
   },

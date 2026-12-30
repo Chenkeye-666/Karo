@@ -40,6 +40,31 @@ function cooling() {
     scheduled_at: new Date(serverNow() + 7 * 86400000).toISOString() }
 }
 
+test('账号已不存在时保留重试和退出路径，旧确认框不能退出新会话', async t => {
+  const { p } = setup(t)
+  p.data.user = null
+  t.mock.method(api, 'getMe', async () => { throw Object.assign(new Error('用户不存在'), { status: 404 }) })
+  t.mock.method(api, 'getProfile', async () => ({}))
+  await p.load()
+  assert.equal(p.data.error, '用户不存在')
+  assert.equal(p.data.user, null)
+  let finish, url
+  const app = { globalData: { token: 'new' } }
+  global.getApp = () => app
+  wx.showModal = o => { finish = o.success }
+  wx.removeStorageSync = () => { wx.token = '' }
+  wx.reLaunch = opts => { url = opts.url }
+  p.logout()
+  wx.token = 'new'
+  finish({ confirm: true })
+  assert.equal(wx.token, 'new')
+  p.logout()
+  finish({ confirm: true })
+  assert.equal(wx.token, '')
+  assert.equal(app.globalData.token, '')
+  assert.equal(url, '/pages/login/index')
+})
+
 test('ACC-08 冷启动仅清理上次未释放的导出临时文件，文件系统异常不影响正常登录', t => {
   const { fs } = setup(t)
   let app
