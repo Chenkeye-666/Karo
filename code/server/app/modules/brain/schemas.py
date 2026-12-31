@@ -227,10 +227,10 @@ class ChatSchema(BaseSchema):
 
 
 class FlashcardCreateSchema(BaseSchema):
-    """POST /brain/flashcards（BRN-08，V0.3 骨架）：创建 SM-2 复习闪卡。"""
+    """POST /brain/flashcards（BRN-08，V0.3）：创建 SM-2 复习闪卡。"""
 
     front = fields.String(required=True, validate=validate.Length(min=1, max=500))
-    back = fields.String(required=True, validate=validate.Length(min=1, max=5000))
+    back = fields.String(required=True, validate=validate.Length(min=1, max=2000))
     source_type = fields.String(load_default="manual", validate=validate.OneOf(["manual", "file", "note"]))
     source_id = fields.Integer(load_default=None, allow_none=True, strict=True, validate=validate.Range(min=1, max=MAX_INT64))
     subject_tag = fields.String(load_default="", allow_none=True, validate=validate.Length(max=32))
