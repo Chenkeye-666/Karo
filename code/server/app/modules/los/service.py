@@ -12,6 +12,70 @@ from app.modules.los.models import utcnow_naive
 
 logger = logging.getLogger(__name__)
 
+# V1.0 冻结内置 5 条决策规则字典（LOS-03/04/07 真源）
+DEFAULT_LOS_RULES: tuple[dict, ...] = (
+    {
+        "code": "crushed_care",
+        "name": "低落情绪安抚护栏",
+        "description": "当最近情绪为 crushed 时发出安抚关怀信号，并抑制当日全部催学/加压信号。",
+        "target_module": "twin",
+        "signal_type": "emotional_care",
+        "condition_config": {"emotion": "crushed", "suppress_study_signals": True},
+        "cooldown_hours": 24,
+        "daily_limit": 1,
+        "priority": 100,
+        "enabled": True,
+    },
+    {
+        "code": "focus_high_interrupt",
+        "name": "高中断专注调优",
+        "description": "累计完成 ≥2 次专注且中断率 ≥50% 时，建议缩短单轮专注时长至 15–20 分钟。",
+        "target_module": "timer",
+        "signal_type": "focus_adjust",
+        "condition_config": {"min_sessions": 2, "min_interrupt_rate": 0.5, "suggested_minutes": 15},
+        "cooldown_hours": 24,
+        "daily_limit": 1,
+        "priority": 80,
+        "enabled": True,
+    },
+    {
+        "code": "weakness_subject_drill",
+        "name": "薄弱科目错题巩固",
+        "description": "新增错题数大于已掌握数且存在高频错题科目时，推荐优先重做错题或练变式题。",
+        "target_module": "solve",
+        "signal_type": "wrong_drill",
+        "condition_config": {"require_unmastered_gap": True},
+        "cooldown_hours": 24,
+        "daily_limit": 1,
+        "priority": 70,
+        "enabled": True,
+    },
+    {
+        "code": "flashcard_low_retention",
+        "name": "闪卡记忆巩固提醒",
+        "description": "闪卡复习 ≥3 次且平均自评 <3.0 时，建议优先清空今日待复习闪卡队列。",
+        "target_module": "brain",
+        "signal_type": "flashcard_review",
+        "condition_config": {"min_flashcards_reviewed": 3, "max_avg_quality": 3.0},
+        "cooldown_hours": 24,
+        "daily_limit": 1,
+        "priority": 65,
+        "enabled": True,
+    },
+    {
+        "code": "palace_review_nudge",
+        "name": "记忆宫殿温习引导",
+        "description": "已有学习活动但宫殿复习次数为 0 时，引导进入记忆宫殿复习已绑定资料。",
+        "target_module": "palace",
+        "signal_type": "palace_review",
+        "condition_config": {"max_palace_reviews": 0},
+        "cooldown_hours": 24,
+        "daily_limit": 1,
+        "priority": 50,
+        "enabled": True,
+    },
+)
+
 
 def _normalize_utc_naive(dt):
     if dt is None:
@@ -137,3 +201,41 @@ def rebuild_profile_snapshot(user_id: int, *, commit: bool = True) -> dict:
     if commit:
         db.session.commit()
     return result
+
+
+def get_active_signals_for_module(user_id: int, target_module: str, *, limit: int = 3) -> list[dict]:
+    """跨模块只读钩子（供 timer/solve/palace/twin/brain 读取本人待消费反哺信号，仅返回纯 dict，绝不写库）。"""
+    safe_limit = max(1, min(int(limit), 10))
+    items, _, _ = repository.list_signals(
+        user_id,
+        target_module=target_module,
+        active_only=True,
+        page=1,
+        page_size=safe_limit,
+    )
+    return [item.to_dict() for item in items]
+
+
+def list_rules(user_id: int) -> dict:
+    """LOS-03：查询生效中的学习决策规则字典（V1.0 实装）。"""
+    raise NotImplementedError("los.list_rules 待 V1.0 实现（LOS-03）")
+
+
+def evaluate_decisions(user_id: int, payload: dict, *, client_tz=None) -> dict:
+    """LOS-04/07：执行规则决策 + 冷却频控 + 可选 AI 建议润色（失败降级规则，V1.0 实装）。"""
+    raise NotImplementedError("los.evaluate_decisions 待 V1.0 实现（LOS-04/07）")
+
+
+def list_signals(user_id: int, params: dict) -> dict:
+    """LOS-05：分页查询本人决策信号列表（V1.0 实装）。"""
+    raise NotImplementedError("los.list_signals 待 V1.0 实现（LOS-05）")
+
+
+def submit_signal_feedback(user_id: int, signal_id: int, payload: dict) -> dict:
+    """LOS-06：提交信号采纳/忽略/完成反馈（V1.0 实装）。"""
+    raise NotImplementedError("los.submit_signal_feedback 待 V1.0 实现（LOS-06）")
+
+
+def get_signal_stats(user_id: int, params: dict) -> dict:
+    """LOS-06：信号闭环效果与采纳率统计（样本不足 <5 显式标 sufficient_sample=false，V1.0 实装）。"""
+    raise NotImplementedError("los.get_signal_stats 待 V1.0 实现（LOS-06）")

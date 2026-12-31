@@ -292,6 +292,10 @@ class FlashcardListSchema(BaseSchema):
 
 
 class FlashcardReviewSchema(BaseSchema):
-    """POST /brain/flashcards/{id}/review（BRN-08，V0.3 骨架）：SM-2 复习评分（0..5 严格整数）。"""
+    """POST /brain/flashcards/{id}/review（BRN-08，V0.3 / V1.0 条件写加固）：
+    SM-2 复习评分（0..5 严格整数）；可选传 expected_repetitions / expected_last_review_at 防双机并发重复评分。
+    """
 
     quality = fields.Integer(required=True, strict=True, validate=validate.Range(min=0, max=5))
+    expected_repetitions = fields.Integer(strict=True, validate=validate.Range(min=0, max=MAX_INT32))
+    expected_last_review_at = fields.DateTime(allow_none=True)

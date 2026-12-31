@@ -22,7 +22,7 @@ test('小程序点表的请求方法、路径与冻结契约逐条一致且无�
     .map(match => match[1])
   const entries = Object.values(api.PATHS).flatMap(Object.values)
   const actual = entries.map(e => e.method + ' ' + e.path)
-  assert.equal(new Set(actual).size, 71)
+  assert.equal(new Set(actual).size, 76)
   assert.deepEqual(actual.sort(), paths.sort())
 })
 

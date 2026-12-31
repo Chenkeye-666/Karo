@@ -1,7 +1,9 @@
 """los 仓储层：所有查询强绑定 user_id，严禁跨模块查表/JOIN，不在 repo 层 commit。"""
 
+from sqlalchemy import func
+
 from app.extensions import db
-from app.modules.los.models import LosEvent, LosProfile, utcnow_naive
+from app.modules.los.models import LosEvent, LosProfile, LosRule, LosSignal, LosSignalFeedback, utcnow_naive
 
 
 def insert_event(
@@ -92,3 +94,79 @@ def upsert_profile(user_id: int, snapshot: dict, *, now=None) -> LosProfile:
     profile.updated_at = now
     db.session.flush()
     return profile
+
+
+def list_rules(*, enabled_only: bool = False) -> list[LosRule]:
+    """查询全局决策规则字典，按 priority DESC, id ASC 排序。（LOS-03）"""
+    stmt = db.select(LosRule)
+    if enabled_only:
+        stmt = stmt.where(LosRule.enabled.is_(True))
+    stmt = stmt.order_by(LosRule.priority.desc(), LosRule.id.asc())
+    return db.session.execute(stmt).scalars().all()
+
+
+def list_signals(
+    user_id: int,
+    *,
+    target_module: str | None = None,
+    status: str | None = None,
+    active_only: bool = False,
+    now=None,
+    page: int = 1,
+    page_size: int = 20,
+) -> tuple[list[LosSignal], int, int]:
+    """分页查询本人决策信号，返回 (items, total, pending_count)。（LOS-05）"""
+    now = now or utcnow_naive()
+    conditions = [LosSignal.user_id == user_id]
+    if target_module:
+        conditions.append(LosSignal.target_module == target_module)
+    if status:
+        conditions.append(LosSignal.status == status)
+    if active_only:
+        conditions.append(LosSignal.status.in_(("pending", "delivered")))
+        conditions.append((LosSignal.expires_at.is_(None)) | (LosSignal.expires_at > now))
+
+    total = int(db.session.execute(db.select(func.count()).select_from(LosSignal).where(*conditions)).scalar() or 0)
+    pending_count = int(
+        db.session.execute(
+            db.select(func.count())
+            .select_from(LosSignal)
+            .where(
+                LosSignal.user_id == user_id,
+                LosSignal.status.in_(("pending", "delivered")),
+                (LosSignal.expires_at.is_(None)) | (LosSignal.expires_at > now),
+            )
+        ).scalar()
+        or 0
+    )
+    items = (
+        db.session.execute(
+            db.select(LosSignal)
+            .where(*conditions)
+            .order_by(LosSignal.priority.desc(), LosSignal.created_at.desc(), LosSignal.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        .scalars()
+        .all()
+    )
+    return items, total, pending_count
+
+
+def get_signal_by_id(user_id: int, signal_id: int, *, for_update: bool = False) -> LosSignal | None:
+    """按主键 + user_id 查询本人决策信号。（LOS-06）"""
+    stmt = db.select(LosSignal).where(LosSignal.id == signal_id, LosSignal.user_id == user_id)
+    if for_update:
+        stmt = stmt.with_for_update()
+    return db.session.execute(stmt).scalar_one_or_none()
+
+
+def get_feedback_by_signal(user_id: int, signal_id: int, *, for_update: bool = False) -> LosSignalFeedback | None:
+    """按 (user_id, signal_id) 查单条闭环反馈。（LOS-06）"""
+    stmt = db.select(LosSignalFeedback).where(
+        LosSignalFeedback.user_id == user_id,
+        LosSignalFeedback.signal_id == signal_id,
+    )
+    if for_update:
+        stmt = stmt.with_for_update()
+    return db.session.execute(stmt).scalar_one_or_none()
