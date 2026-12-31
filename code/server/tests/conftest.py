@@ -87,11 +87,11 @@ ENDPOINTS = [
     ("los", "POST", "/api/v1/los/events", "LOS-01", "B", "V0.3", "§7 LOS-01", False, "done"),
     ("los", "GET", "/api/v1/los/profile", "LOS-02", "B", "V0.3", "§7 LOS-02", False, "done"),
     ("los", "POST", "/api/v1/los/profile/rebuild", "LOS-02", "B", "V0.3", "§7 LOS-02", False, "done"),
-    ("los", "GET", "/api/v1/los/rules", "LOS-03", "B", "后续", "§7 LOS-03", False, "todo"),
-    ("los", "POST", "/api/v1/los/decisions/evaluate", "LOS-04", "B", "后续", "§7 LOS-04", False, "todo"),
-    ("los", "GET", "/api/v1/los/signals", "LOS-05", "B", "后续", "§7 LOS-05", False, "todo"),
-    ("los", "POST", "/api/v1/los/signals/<int:signal_id>/feedback", "LOS-06", "B", "后续", "§7 LOS-06", False, "todo"),
-    ("los", "GET", "/api/v1/los/stats", "LOS-06", "B", "后续", "§7 LOS-06", False, "todo"),
+    ("los", "GET", "/api/v1/los/rules", "LOS-03", "B", "V1.0", "§7 LOS-03", False, "done"),
+    ("los", "POST", "/api/v1/los/decisions/evaluate", "LOS-04", "B", "V1.0", "§7 LOS-04", False, "done"),
+    ("los", "GET", "/api/v1/los/signals", "LOS-05", "B", "V1.0", "§7 LOS-05", False, "done"),
+    ("los", "POST", "/api/v1/los/signals/<int:signal_id>/feedback", "LOS-06", "B", "V1.0", "§7 LOS-06", False, "done"),
+    ("los", "GET", "/api/v1/los/stats", "LOS-06", "B", "V1.0", "§7 LOS-06", False, "done"),
 ]
 
 
