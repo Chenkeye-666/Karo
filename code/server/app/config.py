@@ -59,6 +59,11 @@ class Config:
     # 全局请求体上限（略高于单文件上传上限以容纳 multipart 边界与表单字段）
     MAX_CONTENT_LENGTH = int(os.getenv("MAX_CONTENT_LENGTH", str(BRAIN_MAX_FILE_BYTES + 1024 * 1024)))
 
+    # 微信内容安全审核配置（V1.0 生产上架加固；默认关闭，开启后自动对接 wxa/msg_sec_check）
+    CONTENT_SAFETY_ENABLED = _env_bool("CONTENT_SAFETY_ENABLED", False)
+    CONTENT_SAFETY_FAIL_OPEN = _env_bool("CONTENT_SAFETY_FAIL_OPEN", True)
+    CONTENT_SAFETY_TIMEOUT_SECONDS = float(os.getenv("CONTENT_SAFETY_TIMEOUT_SECONDS", "5"))
+
 
 class TestingConfig(Config):
     TESTING = True
@@ -74,3 +79,4 @@ class TestingConfig(Config):
     AI_DAILY_QUOTA_PER_USER = 100
     OCR_DAILY_QUOTA_PER_USER = 30
     BRAIN_ASYNC_PARSE = False
+    CONTENT_SAFETY_ENABLED = False

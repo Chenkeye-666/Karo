@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.common import ai_client, storage
 from app.common.errors import ApiError
+from app.common.response import iso_utc
 from app.common.streaming import ndjson_delta, ndjson_done
 from app.common.subjects import DEFAULT_SUBJECT_TAG, normalize_subject_filter, normalize_subject_tag
 from app.extensions import db
@@ -897,7 +898,7 @@ def list_flashcards(user_id: int, params: dict, *, now_utc=None) -> dict:
 
 
 def review_flashcard(user_id: int, card_id: int, payload: dict, *, now_utc=None) -> dict:
-    """BRN-08：提交 SM-2 闪卡复习评分（FOR UPDATE 锁行更新防并发双击覆盖，提交前锁内序列化）。"""
+    """BRN-08：提交 SM-2 闪卡复习评分（FOR UPDATE 锁行更新防并发双击覆盖，支持可选条件写冲突返回 409）。"""
     account_service.ensure_active_user(user_id)
     if card_id < 1 or card_id > MAX_INT64:
         raise ApiError("NOT_FOUND", "闪卡不存在或不属于当前用户", 404)
@@ -908,6 +909,17 @@ def review_flashcard(user_id: int, card_id: int, payload: dict, *, now_utc=None)
         if card is None:
             db.session.rollback()
             raise ApiError("NOT_FOUND", "闪卡不存在或不属于当前用户", 404)
+
+        if "expected_repetitions" in payload and int(card.repetitions) != int(payload["expected_repetitions"]):
+            db.session.rollback()
+            raise ApiError("FLASHCARD_REVIEW_CONFLICT", "该闪卡复习进度已更新，请刷新队列后重试", 409)
+
+        if "expected_last_review_at" in payload:
+            expected_iso = iso_utc(payload["expected_last_review_at"])
+            actual_iso = iso_utc(card.last_review_at)
+            if actual_iso != expected_iso:
+                db.session.rollback()
+                raise ApiError("FLASHCARD_REVIEW_CONFLICT", "该闪卡复习进度已更新，请刷新队列后重试", 409)
 
         next_state = sm2.schedule_next_review(
             payload["quality"],

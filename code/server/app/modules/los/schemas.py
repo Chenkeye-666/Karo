@@ -7,10 +7,14 @@ import re
 from marshmallow import EXCLUDE, Schema, ValidationError, fields, pre_load, validate, validates_schema
 
 LOS_SOURCE_MODULES = ("account", "timer", "twin", "brain", "solve", "palace")
+LOS_SIGNAL_TARGET_MODULES = ("twin", "timer", "brain", "solve", "palace")
+LOS_SIGNAL_STATUSES = ("pending", "delivered", "accepted", "dismissed", "completed", "expired")
+LOS_FEEDBACK_ACTIONS = ("accepted", "dismissed", "completed")
 EVENT_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,20}\.[a-z][a-z0-9_]{1,40}$", re.ASCII)
 EVENT_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$", re.ASCII)
 SCHEMA_VERSION_RE = re.compile(r"^v[1-9]\d{0,3}$", re.ASCII)
 MAX_PAYLOAD_BYTES = 8192
+MAX_PAGE = 10_000
 MIN_EVENT_YEAR = 2020
 MAX_FUTURE_SKEW_SECONDS = 300
 
@@ -78,3 +82,80 @@ class LosEventCreateSchema(BaseSchema):
             raise ValidationError({"payload": ["payload 必须为不含 NaN/Infinity 的标准 JSON 对象"]}) from None
         if len(encoded) > MAX_PAYLOAD_BYTES:
             raise ValidationError({"payload": [f"payload 序列化体积不能超过 {MAX_PAYLOAD_BYTES} 字节"]})
+
+
+class LosEvaluateSchema(BaseSchema):
+    """POST /los/decisions/evaluate（LOS-04/07，V1.0 冻结契约）：触发决策评估。"""
+
+    use_ai = fields.Boolean(load_default=False)
+    target_modules = fields.List(fields.Raw(), load_default=None, allow_none=True)
+
+    @validates_schema
+    def validate_targets(self, data, **kwargs):
+        raw = data.get("target_modules")
+        if raw is None:
+            return
+        if not raw:
+            raise ValidationError({"target_modules": ["target_modules 不可为空列表"]})
+        cleaned = []
+        for item in raw:
+            if not isinstance(item, str) or item.strip() not in LOS_SIGNAL_TARGET_MODULES:
+                raise ValidationError({"target_modules": [f"target_modules 仅支持 {list(LOS_SIGNAL_TARGET_MODULES)}"]})
+            val = item.strip()
+            if val not in cleaned:
+                cleaned.append(val)
+        data["target_modules"] = cleaned
+
+
+class LosSignalListSchema(BaseSchema):
+    """GET /los/signals（LOS-05，V1.0 冻结契约）：按目标模块/状态分页查询决策信号。"""
+
+    target_module = fields.String(load_default=None, allow_none=True, validate=validate.OneOf(LOS_SIGNAL_TARGET_MODULES))
+    status = fields.String(load_default=None, allow_none=True, validate=validate.OneOf(LOS_SIGNAL_STATUSES))
+    active_only = fields.Boolean(load_default=False)
+    page = fields.Integer(load_default=1, validate=validate.Range(min=1, max=MAX_PAGE))
+    page_size = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
+
+    @pre_load
+    def clean_filters(self, data, **kwargs):
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        elif isinstance(data, dict):
+            data = dict(data)
+        else:
+            return data
+        for key in ("target_module", "status"):
+            val = data.get(key)
+            if isinstance(val, str):
+                s = val.strip()
+                data[key] = s if s else None
+        raw_active = data.get("active_only")
+        if raw_active is None or (isinstance(raw_active, str) and not raw_active.strip()):
+            data["active_only"] = False
+        return data
+
+
+class LosSignalFeedbackSchema(BaseSchema):
+    """POST /los/signals/{id}/feedback（LOS-06，V1.0 冻结契约）：提交采纳/忽略/完成反馈。"""
+
+    action = fields.String(required=True, validate=validate.OneOf(LOS_FEEDBACK_ACTIONS))
+    note = fields.String(load_default="", allow_none=True, validate=validate.Length(max=200))
+
+    @pre_load
+    def normalize(self, data, **kwargs):
+        if isinstance(data, dict):
+            data = dict(data)
+            if isinstance(data.get("action"), str):
+                data["action"] = data["action"].strip().lower()
+            raw_note = data.get("note")
+            if raw_note is None:
+                data["note"] = ""
+            elif isinstance(raw_note, str):
+                data["note"] = raw_note.strip()
+        return data
+
+
+class LosStatsQuerySchema(BaseSchema):
+    """GET /los/stats（LOS-06，V1.0 冻结契约）：统计窗口内信号采纳与完成闭环效果。"""
+
+    days = fields.Integer(load_default=30, validate=validate.Range(min=1, max=90))

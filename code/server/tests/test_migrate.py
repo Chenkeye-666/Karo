@@ -222,7 +222,7 @@ def test_mysql_and_sqlite_migration_pairs_and_schema_baseline_aligned():
     mysql_versions = [v for v, _ in _migration_files("mysql")]
     sqlite_versions = [v for v, _ in _migration_files("sqlite")]
     assert mysql_versions == sqlite_versions
-    assert len(mysql_versions) >= 29
+    assert len(mysql_versions) >= 32
 
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     for version in mysql_versions:
@@ -739,5 +739,74 @@ def test_migrate_026_029_v03_tables(tmp_path):
         with pytest.raises(IntegrityError):
             with engine.begin() as conn:
                 conn.execute(text("INSERT INTO los_profile (user_id) VALUES (1)"))
+    finally:
+        engine.dispose()
+
+
+def test_migrate_030_032_v10_los_tables(tmp_path):
+    """030~032 建 los_rule / los_signal / los_signal_feedback（幂等、外键健康且唯一约束生效）。"""
+    from sqlalchemy.exc import IntegrityError
+
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138888', 'V10老用户')"))
+    engine.dispose()
+
+    run_migrations(db_url)
+    assert run_migrations(db_url)[0] == 0
+
+    assert {"id", "code", "name", "target_module", "signal_type", "cooldown_hours", "daily_limit", "priority", "enabled"}.issubset(
+        _columns(db_url, "los_rule")
+    )
+    assert {"id", "user_id", "rule_code", "source", "target_module", "title", "content", "status", "dedup_key"}.issubset(
+        _columns(db_url, "los_signal")
+    )
+    assert {"id", "user_id", "signal_id", "action", "note", "created_at"}.issubset(
+        _columns(db_url, "los_signal_feedback")
+    )
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+            conn.execute(
+                text(
+                    "INSERT INTO los_rule (code, name, target_module, signal_type) "
+                    "VALUES ('crushed_care', '低落安抚', 'twin', 'emotional_care')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO los_signal (user_id, rule_code, source, target_module, signal_type, title, content, dedup_key) "
+                    "VALUES (1, 'crushed_care', 'rule', 'twin', 'emotional_care', '慢一点', '休息一下', 'crushed_care:2026-12-31')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO los_signal_feedback (user_id, signal_id, action, note) "
+                    "VALUES (1, 1, 'accepted', '好的')"
+                )
+            )
+            assert conn.execute(text("PRAGMA foreign_key_check")).fetchall() == []
+
+        with pytest.raises(IntegrityError):
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO los_signal (user_id, rule_code, source, target_module, signal_type, title, content, dedup_key) "
+                        "VALUES (1, 'crushed_care', 'rule', 'twin', 'emotional_care', '重复', '重复', 'crushed_care:2026-12-31')"
+                    )
+                )
+
+        with pytest.raises(IntegrityError):
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO los_signal_feedback (user_id, signal_id, action) "
+                        "VALUES (1, 1, 'dismissed')"
+                    )
+                )
     finally:
         engine.dispose()

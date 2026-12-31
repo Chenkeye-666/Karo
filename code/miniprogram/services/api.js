@@ -76,7 +76,12 @@ const PATHS = {
   los: {
     events: { method: 'POST', path: '/los/events', status: '已实现' },
     profile: { method: 'GET', path: '/los/profile', status: '已实现' },
-    rebuild: { method: 'POST', path: '/los/profile/rebuild', status: '已实现' }
+    rebuild: { method: 'POST', path: '/los/profile/rebuild', status: '已实现' },
+    rules: { method: 'GET', path: '/los/rules', status: '待实现' },
+    evaluate: { method: 'POST', path: '/los/decisions/evaluate', status: '待实现' },
+    signals: { method: 'GET', path: '/los/signals', status: '待实现' },
+    signalFeedback: { method: 'POST', path: '/los/signals/{id}/feedback', status: '待实现' },
+    stats: { method: 'GET', path: '/los/stats', status: '待实现' }
   },
   palace: {
     room: { method: 'GET', path: '/palace/room', status: '已实现' },
