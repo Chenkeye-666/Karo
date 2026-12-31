@@ -159,3 +159,16 @@ class LosStatsQuerySchema(BaseSchema):
     """GET /los/stats（LOS-06，V1.0 冻结契约）：统计窗口内信号采纳与完成闭环效果。"""
 
     days = fields.Integer(load_default=30, validate=validate.Range(min=1, max=90))
+
+    @pre_load
+    def clean_query(self, data, **kwargs):
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        elif isinstance(data, dict):
+            data = dict(data)
+        else:
+            return data
+        raw_days = data.get("days")
+        if isinstance(raw_days, str) and not raw_days.strip():
+            data.pop("days", None)
+        return data

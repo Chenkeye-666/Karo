@@ -1,6 +1,6 @@
-# Karo API 契约（/api/v1 · 唯一真源 · 76 端点 · V1.0 基线冻结）
+# Karo API 契约（/api/v1 · 唯一真源 · 76 端点 · V1.0 后端全实现）
 
-> `account`（14 已实现）、`timer`（9 已实现）、`twin`（10 已实现）、`brain`（16 已实现）、`solve`（10 已实现）、`palace`（9 已实现）与 `los`（3 已实现，5 后续 V1.0）共 **76** 个契约端点（**71 已实现 / 5 V1.0 501 占位**）；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（14 已实现）、`timer`（9 已实现）、`twin`（10 已实现）、`brain`（16 已实现）、`solve`（10 已实现）、`palace`（9 已实现）与 `los`（8 已实现）共 **76** 个契约端点（**76/76 后端已全部实现，零遗留 501**）；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login、wechat/login 外均需 `Authorization: Bearer`。
@@ -97,11 +97,11 @@
 - LOS-01 POST /los/events — 幂等接入学习领域事件（Sprint V0.3 / 规格书 §7 LOS-01）
 - LOS-02 GET /los/profile — 读取统一学情画像投影（Sprint V0.3 / 规格书 §7 LOS-02）
 - LOS-02 POST /los/profile/rebuild — 基于事件流重放重建学情画像（Sprint V0.3 / 规格书 §7 LOS-02）
-- LOS-03 GET /los/rules — 查看学习决策规则字典（Sprint 后续 / 规格书 §7 LOS-03 · V1.0）
-- LOS-04 POST /los/decisions/evaluate — 触发轻量决策评估与建议生成（Sprint 后续 / 规格书 §7 LOS-04 · V1.0）
-- LOS-05 GET /los/signals — 查询本人待消费与历史决策信号（Sprint 后续 / 规格书 §7 LOS-05 · V1.0）
-- LOS-06 POST /los/signals/{id}/feedback — 提交决策信号采纳/忽略/完成反馈（Sprint 后续 / 规格书 §7 LOS-06 · V1.0）
-- LOS-06 GET /los/stats — 查看信号采纳率与闭环效果统计（Sprint 后续 / 规格书 §7 LOS-06 · V1.0）
+- LOS-03 GET /los/rules — 查看学习决策规则字典（Sprint V1.0 / 规格书 §7 LOS-03）
+- LOS-04 POST /los/decisions/evaluate — 触发轻量决策评估与建议生成（Sprint V1.0 / 规格书 §7 LOS-04）
+- LOS-05 GET /los/signals — 查询本人待消费与历史决策信号（Sprint V1.0 / 规格书 §7 LOS-05）
+- LOS-06 POST /los/signals/{id}/feedback — 提交决策信号采纳/忽略/完成反馈（Sprint V1.0 / 规格书 §7 LOS-06）
+- LOS-06 GET /los/stats — 查看信号采纳率与闭环效果统计（Sprint V1.0 / 规格书 §7 LOS-06）
 
 ## W3 联调协议补充（2026-12-10 三方确认）
 - **计时中断（`TMR-05`）**：`POST /timer/sessions/{id}/interrupt` 入参 `{"count": 1}`（范围 1–99，默认 1，本期固定传 1），前端节流、后端直接累加 `interrupt_count`，返回标准成功信封。
@@ -196,7 +196,7 @@
   - **`BRN-08` 闪卡评分条件写（向后兼容）**：`POST /brain/flashcards/{id}/review` 在原 `{quality: int(0..5)}` 基础上新增可选并发乐观锁字段 `{expected_repetitions?: int(>=0, 严格整数), expected_last_review_at?: ISO8601|null}`；省略时行为与旧版 100% 一致；显式传入 `expected_last_review_at: null` 断言该卡尚未复习过，传入 ISO8601 字符串按 `iso_utc` 秒级粒度与库内 `last_review_at` 严格比对；在 `FOR UPDATE` 行锁内校验不匹配时回滚并返回 `409 FLASHCARD_REVIEW_CONFLICT`；
   - **`ACC-08` 注销冷静期到期物理清理执行器**：新增 `app/modules/account/purge.py` 与 `scripts/purge_deleted_accounts.py`（支持 `--dry-run` 与 `--limit`），行锁复核 `status='cooling_off' AND scheduled_at <= now` 后按外键逆序清理本人全部 25 张业务/PII 表、脱敏 `user_account`（`phone=NULL`、`status='deleted'`）并标记 `data_subject_request.status='completed'`，仅在 DB 提交成功后物理清理 `uploads/` 文件；
   - **微信内容安全可插拔审核底座**：`app/common/content_safety.py` 接入 `wxa/msg_sec_check`（默认 `CONTENT_SAFETY_ENABLED=False`，生产上架开启 `CONTENT_SAFETY_ENABLED=True`，支持 `CONTENT_SAFETY_FAIL_OPEN`）。
-- **LOS 决策闭环 5 端点（`LOS-03~07` · B · V1.0 骨架已建，当前 501 待实装，新建 3 表迁移 `030–032`）**：
+- **LOS 决策闭环 5 端点（`LOS-03~07` · B · V1.0 已实装，新建 3 表迁移 `030–032`）**：
   - **内置 5 条决策规则字典（`los_rule` 全局表）**：
     1. `crushed_care`（`target_module="twin"`, `signal_type="emotional_care"`, `priority=100`, `cooldown_hours=24`, `daily_limit=1`）：`emotion_summary.latest_emotion == "crushed"` 时仅发安抚关怀并**抑制当日全部催学信号**；
     2. `focus_high_interrupt`（`target_module="timer"`, `signal_type="focus_adjust"`, `priority=80`, `cooldown_hours=24`, `daily_limit=1`）：`total_sessions >= 2` 且中断率 `>= 0.5` 建议改用 15–20 分钟短专注；
