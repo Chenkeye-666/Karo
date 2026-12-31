@@ -1,0 +1,70 @@
+<view class="page" id="practice-top">
+  <view class="between practice-header">
+    <text class="link" bindtap="closePractice">‹ 返回错题本</text>
+    <text class="muted">{{practice.subject}} · 变式练习</text>
+  </view>
+  <block wx:if="{{!practice.size}}">
+    <view class="practice-cover">
+      <view class="between">
+        <view class="section-title">举一反三</view>
+        <view class="gold"><image class="icon" src="/assets/Sparkles-on.png"/>原题</view>
+      </view>
+      <text user-select class="prose practice-origin">{{practice.preview}}</text>
+    </view>
+    <view class="card">
+      <view class="section-title">练习难度</view>
+      <view class="practice-options">
+        <button wx:for="{{variantLevels}}" wx:key="key" class="choice {{practice.difficulty === item.key ? 'active' : ''}}"
+          disabled="{{practice.loading}}" data-difficulty="{{item.key}}" bindtap="practiceOption">{{item.label}}</button>
+      </view>
+      <view class="section-title spaced">出题数量</view>
+      <view class="practice-options">
+        <button wx:for="{{variantCounts}}" wx:key="*this" class="choice {{practice.count === item ? 'active' : ''}}"
+          disabled="{{practice.loading}}" data-count="{{item}}" bindtap="practiceOption">{{item}} 题</button>
+      </view>
+      <view class="hint">{{practice.loading ? '可以先回错题本，稍后从原题继续练习。' : '每次生成会使用 AI 额度。仅在本页临时保留最近一组练习，草稿不会上传。'}}</view>
+      <view wx:if="{{practice.error}}" class="notice">{{practice.error}}</view>
+      <button wx:if="{{practice.blocked}}" class="btn-ghost" bindtap="closePractice">返回错题本</button>
+      <button wx:else class="btn-primary" loading="{{practice.loading}}" disabled="{{practice.loading}}" bindtap="generateVariants">
+        {{practice.loading ? '正在生成变式题…' : practice.error ? '重新生成' : '生成 ' + practice.count + ' 道变式题'}}
+      </button>
+    </view>
+  </block>
+  <block wx:else>
+    <view class="practice-cover">
+      <view class="between">
+        <view class="practice-number">第 {{practice.item.index + 1}} 题 <text>/ {{practice.size}}</text></view>
+        <text class="gold">{{practice.item.level}}</text>
+      </view>
+      <view class="practice-meter">
+        <view wx:for="{{practice.item.progress}}" wx:key="number" class="{{item.done ? 'done' : ''}} {{index === practice.item.index ? 'current' : ''}}"/>
+      </view>
+      <view wx:if="{{practice.size < practice.count}}" class="practice-note">本次生成了 {{practice.size}} 道有效题，按实际题数练习。</view>
+    </view>
+    <view class="card">
+      <text user-select class="prose practice-question">{{practice.item.question}}</text>
+      <view wx:if="{{practice.item.tags.length}}" class="chips spaced">
+        <text class="chip" wx:for="{{practice.item.tags}}" wx:key="index">{{item}}</text>
+      </view>
+      <textarea class="spaced" wx:if="{{!practice.item.revealed}}" placeholder="先想一想，也可以写下你的解题过程…"
+        maxlength="2000" value="{{practice.item.draft}}" data-index="{{practice.item.index}}" bindinput="variantDraft"/>
+      <button wx:if="{{!practice.item.revealed}}" class="btn-primary spaced" bindtap="revealVariant">查看答案与解析</button>
+      <block wx:else>
+        <block wx:if="{{practice.item.draft}}">
+          <view class="muted spaced">我的草稿</view>
+          <text class="prose" user-select>{{practice.item.draft}}</text>
+        </block>
+        <view id="practice-answer" class="section-title spaced">参考答案</view>
+        <text class="prose answer" user-select>{{practice.item.answer}}</text>
+        <view wx:for="{{practice.item.steps}}" wx:key="index" class="step"><text class="accent">{{index + 1}}</text><text user-select>{{item}}</text></view>
+        <view class="hint">解析由 AI 生成，请结合原题核对。</view>
+      </block>
+    </view>
+    <view class="between practice-nav">
+      <button wx:if="{{practice.item.index > 0}}" class="btn-ghost" data-step="{{-1}}" bindtap="moveVariant">上一题</button>
+      <button wx:if="{{practice.item.index + 1 < practice.size}}" class="btn-primary" data-step="{{1}}" bindtap="moveVariant">下一题</button>
+      <button wx:else class="btn-primary" bindtap="closePractice">回到错题本</button>
+    </view>
+    <view class="link practice-again" bindtap="resetPractice">重新选择难度和题量</view>
+  </block>
+</view>

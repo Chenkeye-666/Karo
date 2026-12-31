@@ -1,12 +1,19 @@
 <view class="page">
-  <view class="card head" wx:if="{{user}}">
+  <view class="card head" wx:if="{{user && panel !== 'rights' && panel !== 'insights'}}">
     <image wx:if="{{user.avatar_url && !avatarFailed}}" binderror="avatarError" class="avatar" src="{{user.avatar_url}}" mode="aspectFill"/>
     <view wx:else class="avatar">{{initial}}</view>
     <view><view class="section-title">{{user.nickname || '学习者'}}</view><view class="muted">{{user.grade}} {{user.major}}</view><view class="accent">{{user.goal}}</view></view>
   </view>
-  <view wx:if="{{error}}" class="notice">{{error}} <text class="link" wx:if="{{!user}}" bindtap="load">重新加载</text></view>
+  <view wx:if="{{error}}" class="notice">{{error}}
+    <view class="between" wx:if="{{!user}}">
+      <text class="link" bindtap="load">重新加载</text>
+      <text class="link" bindtap="logout">退出并重新登录</text>
+    </view>
+  </view>
   <block wx:if="{{user}}">
     <questionnaire wx:if="{{panel === 'questionnaire'}}" user-id="{{user.id}}" bind:complete="questionnaireDone" bind:close="close"/>
+    <insights id="learning-insights" wx:elif="{{panel === 'insights'}}" bind:close="close"/>
+    <block wx:elif="{{panel === 'rights'}}"><include src="./rights.wxml"/></block>
     <view wx:elif="{{panel === 'edit'}}" class="card">
       <view class="section-title">编辑资料</view>
       <view wx:for="{{fields}}" wx:key="key" class="spaced"><text class="muted">{{item.label}}</text><input class="field-input" value="{{draft[item.key]}}" maxlength="{{item.max}}" data-key="{{item.key}}" bindinput="input"/></view>
@@ -19,12 +26,19 @@
       <text class="link" wx:if="{{error}}" bindtap="loadDevices">重试</text><button class="btn-ghost spaced" bindtap="close">返回</button>
     </view>
     <block wx:else>
+      <view class="card insight-entry between" data-panel="insights" bindtap="open" aria-role="button" aria-label="打开学情画像">
+        <view><view class="section-title">学情画像　›</view><view class="muted">回顾专注、错题、复习与心情</view></view>
+        <image src="/assets/orbit.png" mode="aspectFit"/>
+      </view>
       <view class="card"><view class="between"><view class="section-title">我的学习偏好</view><text class="link" data-panel="edit" bindtap="open">编辑资料 ›</text></view>
         <view class="row" wx:for="{{labels}}" wx:key="name"><text>{{item.name}}</text><text class="muted">{{item.text}}</text></view>
         <view class="hint" wx:if="{{!labels.length}}">填写学习问卷，生成你的偏好标签。</view>
         <button class="btn-ghost spaced" data-panel="questionnaire" bindtap="open">{{profile.completed_at ? '重新测评 · ' + profile.questionnaire_version : '填写画像问卷'}}</button>
       </view>
-      <view class="card"><view class="section-title">数据与隐私</view><view class="row" wx:for="{{switches}}" wx:key="key"><text>{{item.label}}</text><switch color="#847cc7" disabled="{{busy}}" checked="{{profile.privacy[item.key]}}" data-key="{{item.key}}" bindchange="privacy"/></view></view>
+      <view class="card"><view class="section-title">数据与隐私</view>
+        <view class="row" wx:for="{{switches}}" wx:key="key"><text>{{item.label}}</text><switch color="#847cc7" disabled="{{busy}}" checked="{{profile.privacy[item.key]}}" data-key="{{item.key}}" bindchange="privacy"/></view>
+        <view class="row" data-panel="rights" bindtap="open">数据导出与注销 <text class="link">管理 ›</text></view>
+      </view>
       <view class="card"><view class="row" bindtap="timer">专注时钟 <text>›</text></view><view class="row" data-panel="devices" bindtap="open">账号安全与登录设备 <text>›</text></view></view>
       <button class="btn-primary" bindtap="companion">回到我的学伴</button><button class="btn-ghost spaced" bindtap="logout">退出登录</button>
     </block>

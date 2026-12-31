@@ -11,6 +11,7 @@ function readableMath(text) {
     const formula = display || inline || round
     if (!/[=^_+\-*/<>\\]/.test(formula) && !/^(?:[a-zA-Z]|\d+(?:\.\d+)?)$/.test(formula)) return original
     const plain = formula
+      .replace(/\\(?:[,;: ]|q?quad\b) */g, ' ')
       .replace(/\\([a-zA-Z]+)/g, (match, name) => Object.prototype.hasOwnProperty.call(symbols, name) ? symbols[name] : match)
       .replace(/([_^])(?:\{(\d+)\}|(\d)(?!\d))/g, (_, kind, group, single) =>
         (group || single).replace(/\d/g, n => digits[kind === '^' ? 1 : 0][n]))

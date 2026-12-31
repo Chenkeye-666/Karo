@@ -91,6 +91,10 @@ async function checkSolvePalace(file, note) {
   const { wrong } = await solve.save(done.session_id, '移项')
   let added
   try {
+    const practice = await solve.variants({ wrong_id: wrong.id, count: 1, difficulty: 'same' })
+    assert.equal(practice.wrong_id, wrong.id)
+    assert.ok(practice.items[0].question_text && practice.items[0].answer)
+    assert.ok(Array.isArray(practice.items[0].solution_steps))
     await assert.rejects(solve.save(done.session_id, '重复'), { status: 409, code: 'WRONG_DUPLICATE' })
     const list = await solve.list({ subject_tag: '数学', review_status: 'new', page: 1, page_size: 1 })
     assert.equal(list.total, 1)
