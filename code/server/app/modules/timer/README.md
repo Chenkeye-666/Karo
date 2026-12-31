@@ -5,7 +5,7 @@
 - 职责：番茄/自由专注/倒计时、暂停恢复、中断记录、完成结算、按客户端自然日连签、历史与周/月统计。
 - 功能：TMR-01/02/03/04/05/07/08（规格书 §2；全站 9 科标准字典复用 `app/common/subjects.py`，白名单 TMR-06 后续）
 - 数据表：timer_session、timer_checkin（DDL 见 `server/schema.sql`）
-- 依赖：依赖 account 的 JWT；行为数据本期只在模块内使用（跨模块聚合等 LOS）。
+- 依赖：依赖 account 的 JWT 与 `ensure_active_user`；对外暴露只读统计 `get_readonly_focus_stats(user_id)`（供 `palace` `PLS-06/07`）与只读导出钩子 `export_user_data(user_id)`（PR #67 `dec4a7c`，供 `account` `ACC-08`，不调 `settle_expired` 零写副作用）。
 - 开始写：实现步骤见 `code/README.md` 的 5 步；接口见 `contracts/api.md`。
 
 ## 前端待办（后端已就绪，页面本期未接入）
