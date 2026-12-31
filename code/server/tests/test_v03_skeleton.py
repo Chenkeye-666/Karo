@@ -582,6 +582,32 @@ def test_brn08_flashcards_crud_sm2_review_due_queue_and_isolation(client):
     assert c3.get_json()["data"]["source_id"] == fid
 
 
+def test_brn08_flashcard_front_and_back_length_limits(client):
+    """BRN-08 长度边界对齐冻结契约：front 1..500、back 1..2000（首尾空白先剥离再校验）。"""
+    tok = _login_user(client, "13800139929")
+
+    # 边界刚好命中 500 / 2000（含外围空白剥离后刚好 2000）应 201
+    ok_resp = client.post(
+        "/api/v1/brain/flashcards",
+        json={"front": " " + "题" * 500 + " ", "back": "\n" + "答" * 2000 + "\n"},
+        headers=auth(tok),
+    )
+    assert ok_resp.status_code == 201
+    ok_data = ok_resp.get_json()["data"]
+    assert len(ok_data["front"]) == 500 and len(ok_data["back"]) == 2000
+
+    # 超出 500 / 2000 均返回 422 VALIDATION_ERROR 且不落库
+    for bad in (
+        {"front": "题" * 501, "back": "合法背面"},
+        {"front": "合法正面", "back": "答" * 2001},
+    ):
+        resp = client.post("/api/v1/brain/flashcards", json=bad, headers=auth(tok))
+        assert resp.status_code == 422
+        assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+    assert client.get("/api/v1/brain/flashcards", headers=auth(tok)).get_json()["data"]["total"] == 1
+
+
 def test_acc08_data_export_and_cooling_off_delete_lifecycle_and_isolation(client):
     """ACC-08 全链路：跨模块脱敏数据导出（零写副作用）、申请分页筛选、7 天冷静期注销/防重/撤回/重发与跨用户隔离。"""
     tok_a = _login_user(client, "13800139931")
