@@ -198,10 +198,12 @@ Page({
   cancelLink() { this.setData({ pending: null }) },
   async review() {
     if (this.data.busy || !this.data.selected || !this.data.selected.item) return
+    const track = require('../../services/los').tracker()
     const serial = this.serial
     this.setData({ busy: true, error: '' })
     try {
       const review = await palace.review(this.data.selected.item.id)
+      track('palace.item_reviewed', review)
       if (this.serial !== serial) return
       const items = this.data.items.map(item => item.id === review.item_id
         ? { ...item, review_count: review.review_count, last_review_at: review.last_review_at } : item)

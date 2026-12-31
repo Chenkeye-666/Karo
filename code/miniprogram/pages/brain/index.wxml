@@ -1,6 +1,8 @@
 <view class="page">
   <view class="header between"><view><view class="title">我的学习库</view><view class="muted">资料、笔记和每天的收获</view></view><image class="orbit" src="/assets/orbit.png"/></view>
-  <view class="chips tabs"><view wx:for="{{sections}}" wx:key="key" class="chip {{tab === item.key ? 'selected' : ''}}" data-tab="{{item.key}}" bindtap="tab">{{item.label}}</view></view>
+  <view wx:if="{{!cardEditor}}" id="library-tabs" class="chips tabs"><view wx:for="{{sections}}" wx:key="key" class="chip {{tab === item.key ? 'selected' : ''}}" data-tab="{{item.key}}" bindtap="tab">{{item.label}}</view></view>
+  <block wx:if="{{cardEditor || tab === 'flashcards'}}"><include src="./flashcards.wxml"/></block>
+  <block wx:else>
   <view class="notice" wx:if="{{error}}">{{error}}</view>
   <view class="hint" wx:if="{{listing}}">正在读取…</view>
   <block wx:if="{{tab === 'files'}}">
@@ -12,7 +14,11 @@
       <view wx:for="{{parts}}" wx:key="seq" id="chunk-{{item.seq}}" class="hint {{fromChat && item.seq === citedSeq ? 'cited' : ''}}"><text user-select>{{item.content}}</text></view>
       <view class="between"><text wx:if="{{offset}}" class="link" data-step="-1" bindtap="chunkPage">上一页</text>
         <text wx:if="{{hasNext}}" class="link" data-step="1" bindtap="chunkPage">下一页</text></view>
-      <button wx:if="{{file.parse_status === 'ok'}}" class="btn-primary spaced" data-type="file" bindtap="link">绑定到记忆宫殿</button><button class="btn-ghost spaced" disabled="{{busy}}" bindtap="closeFile">{{fromChat ? '返回问答' : '返回资料'}}</button>
+      <view class="imports spaced">
+        <button wx:if="{{file.parse_status === 'ok'}}" class="btn-primary" data-type="file" bindtap="link">绑定到记忆宫殿</button>
+        <button class="btn-ghost" disabled="{{busy}}" data-type="file" bindtap="newCard">制作闪卡</button>
+      </view>
+      <button class="btn-ghost spaced" disabled="{{busy}}" bindtap="closeFile">{{fromChat ? '返回问答' : '返回资料'}}</button>
       <view wx:if="{{!fromChat}}" class="link delete" bindtap="removeResource">删除资料</view></view>
     <block wx:else><view class="card spaced"><input disabled="{{busy}}" class="field-input" maxlength="64" value="{{keyword}}" data-key="keyword" bindinput="input" bindconfirm="list" placeholder="搜索资料名称"/>
       <picker class="row" disabled="{{busy}}" range="{{subjectLabels}}" value="{{subjectIndex}}" bindchange="subjectChange">科目 · {{subjectLabels[subjectIndex]}} ›</picker>
@@ -49,7 +55,10 @@
       <text wx:if="{{fromChat}}" class="link" bindtap="closeNote">‹ 返回问答</text>
       <view class="chips"><text class="chip" wx:for="{{note.tags}}" wx:key="*this">{{item}}</text></view>
       <view class="spaced"><text user-select>{{note.content_md}}</text></view>
-      <button class="btn-primary spaced" data-type="note" bindtap="link">绑定到记忆宫殿</button>
+      <view class="imports spaced">
+        <button class="btn-primary" data-type="note" bindtap="link">绑定到记忆宫殿</button>
+        <button class="btn-ghost" disabled="{{busy}}" data-type="note" bindtap="newCard">制作闪卡</button>
+      </view>
       <button class="btn-ghost spaced" bindtap="closeNote">{{fromChat ? '返回问答' : '返回笔记'}}</button>
       <view wx:if="{{!fromChat}}" class="link delete" bindtap="removeResource">删除笔记</view>
     </view>
@@ -80,5 +89,6 @@
         <text class="link" bindtap="dateFilter">清除</text>
       </view>
       <view wx:for="{{diaries}}" wx:key="id" class="spaced"><view class="accent">{{item.entry_date}} · {{item.mood}}</view><text user-select>{{item.content}}</text></view><text wx:if="{{loaded && !diaries.length}}" class="muted">还没有日记</text><text class="link" wx:if="{{more}}" data-more="{{true}}" bindtap="list">加载更多</text></view>
+  </block>
   </block>
 </view>

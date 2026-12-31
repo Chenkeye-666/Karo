@@ -28,15 +28,37 @@
     <view class="chips avatar-row"><view wx:for="{{avatars}}" wx:key="id" class="chip {{avatar === item.id ? 'selected' : ''}}" data-id="{{item.id}}" bindtap="choose"><image src="{{pictures[item.id]}}" mode="aspectFit"/>{{item.label}}</view></view>
     <view wx:if="{{profileError}}" class="notice" bindtap="profile">{{profileError}} · 刷新资料</view>
   </view>
-  <view wx:elif="{{panel === 'memory'}}" class="card">
-    <view class="section-title">学伴记忆</view>
-    <view class="hint">从对话里找回学习目标和习惯。关闭个性化学习建议后将暂停检索。</view>
-    <input class="field-input" maxlength="100" placeholder="例如，期末复习计划" value="{{query}}" bindinput="memoryInput" bindconfirm="searchMemory"/>
-    <button class="btn-primary spaced" loading="{{searching}}" disabled="{{!query || searching}}" bindtap="searchMemory">查找记忆</button>
+  <view wx:elif="{{panel === 'memory'}}" class="library">
+    <view class="memory-cover">
+      <view class="memory-stars">✦　·　✧</view>
+      <view class="title">学伴记忆</view>
+      <view class="memory-caption">{{memoryEnabled === false ? '已暂停记忆，仍可查看和清理旧记录。' : '从我们的对话中，记下你的目标与习惯。'}}</view>
+      <view class="memory-search" wx:if="{{memoryEnabled !== false}}">
+        <input maxlength="100" placeholder="找一找你的学习目标" confirm-type="search" value="{{query}}" disabled="{{!!removingMemory}}" bindinput="memoryInput" bindconfirm="searchMemory"/>
+        <button disabled="{{!query || searching || !!removingMemory}}" loading="{{searching}}" bindtap="searchMemory">查找</button>
+      </view>
+      <view class="memory-settings" wx:else bindtap="me">管理个性化学习建议 ›</view>
+    </view>
+    <view wx:if="{{memories !== null || searching}}" class="between"><text>相关记忆</text><text class="link" bindtap="resetSearch">查看全部</text></view>
+    <block wx:else>
+      <view class="chips memory-filters">
+        <view wx:for="{{memoryTypes}}" wx:key="key" class="chip {{memoryType === item.key ? 'selected' : ''}}" data-key="{{item.key}}" bindtap="filterMemories">{{item.label}}</view>
+      </view>
+      <view class="between muted"><text>{{memoryTotal === null ? '已保存的记忆' : '共 ' + memoryTotal + ' 条记忆'}}</text><text class="link" bindtap="resetSearch" wx:if="{{!removingMemory && !memoryBusy}}">刷新</text></view>
+    </block>
     <view class="notice" wx:if="{{memoryError}}">{{memoryError}}</view>
-    <view class="hint" wx:if="{{memories && !memories.length}}">没有找到相关记忆，试试其他关键词。</view>
-    <view class="bubble" wx:for="{{memories}}" wx:key="id"><text user-select>{{item.content}}</text></view>
-    <view class="link" data-panel="chat" bindtap="panel">回到对话 ›</view>
+    <view class="card memory-row" wx:for="{{searching ? [] : (memories || memoryRows)}}" wx:key="id">
+      <view class="between"><text class="memory-type">{{item.type}}</text><text class="muted">{{item.date}}</text></view>
+      <text class="memory-content" user-select>{{item.content}}</text>
+      <button class="forget" disabled="{{!!removingMemory || memoryBusy}}" data-id="{{item.id}}" bindtap="forget">{{removingMemory === item.id ? '处理中…' : '删除这条记忆'}}</button>
+    </view>
+    <view class="hint" wx:if="{{memoryBusy || searching}}">正在读取记忆…</view>
+    <view class="card memory-empty" wx:elif="{{!memoryError && (memories ? !memories.length : !memoryRows.length)}}">
+      <view class="section-title">{{memories ? '没有找到相关记忆' : '这里还没有记忆'}}</view>
+      <view class="muted">{{memories ? '试试更短的关键词。' : '和学伴聊聊你的复习计划，或换个分类看看。'}}</view>
+      <text class="link" data-panel="chat" bindtap="panel">回到对话 ›</text>
+    </view>
+    <button class="btn-ghost" wx:if="{{!memories && !searching && !memoryBusy && memoryRows.length < memoryTotal}}" bindtap="moreMemories">加载更多记忆</button>
   </view>
   <view wx:else class="card"><view class="between"><view class="section-title">和学伴聊聊</view><text class="link" bindtap="history">{{loading ? '读取中…' : '刷新对话'}}</text></view>
     <view wx:if="{{!messages.length && !loading && !historyError && greeting}}" class="bubble">{{greeting}}</view>

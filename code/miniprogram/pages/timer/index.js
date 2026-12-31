@@ -23,6 +23,8 @@ function weekBars(history) {
   return days.map(d => ({ ...d, height: 5 + Math.round(140 * d.minutes / max) }))
 }
 
+const los = require('../../services/los')
+
 Page({
   data: { modes, subjects, filterSubjects: ['全部科目'].concat(subjects), filter: 0, records: false, mode: 'pomodoro', subject: '未分类', subjectIndex: 0, minutes: 25, session: null, clock: '25:00',
     month: '', filtered: [], setting: false, stats: null, busy: false, ready: false, error: '', monthError: '' },
@@ -87,7 +89,9 @@ Page({
     try {
       const { session } = await api.getActiveSession()
       if (this.closed) return
+      const before = this.data.session
       this.adopt(session)
+      if (!session && before && before.mode === 'countdown') this.settledId = before.id
       this.setData({ ready: true, error: '' })
       if (interrupted && session && session.status === 'ongoing' && session.id === away.id) {
         // 每次离开只消费一次，后端直接累加，失败也不能自动重放。
@@ -114,6 +118,7 @@ Page({
     if (this.visible && this.resumePending) return this.resume()
   },
   async loadStats() {
+    const track = los.tracker()
     this.loadMonth()
     // 科目筛选仅作用于最近记录，七日图始终统计全部科目。
     const serial = this.statsSerial = (this.statsSerial || 0) + 1
@@ -122,6 +127,14 @@ Page({
     try {
       const [stats, rows] = await Promise.all([api.getStats('today'), all, history])
       if (this.closed || serial !== this.statsSerial) return
+      // 到点结算后 active 只返回空，找到服务器确认完成的同一轮再上报。
+      if (this.settledId) {
+        const finished = rows.items.find(s => s.id === this.settledId)
+        if (finished) {
+          track('timer.completed', finished)
+          this.settledId = null
+        }
+      }
       this.setData({ stats, today: formatDuration(stats.today_duration_sec), week: formatDuration(stats.week_duration_sec),
         bars: weekBars(rows.items) })
     } catch (err) { if (!this.closed && serial === this.statsSerial) this.setData({ error: err.message }) }
@@ -174,7 +187,9 @@ Page({
     this.expiring = true
     this.setData({ busy: true })
     try {
-      await api.completeSession(id)
+      const track = los.tracker()
+      const result = await api.completeSession(id)
+      track('timer.completed', result && result.session)
       if (this.closed || !this.data.session || this.data.session.id !== id) return
       this.adopt(null)
       this.loadStats()
@@ -196,6 +211,7 @@ Page({
       if (stamp === this.expiryStamp && !this.closed && this.visible && !this.data.busy && this.data.session && this.data.session.id === id) {
         this.adopt(session)
         if (!session) {
+          this.settledId = id
           this.loadStats()
           wx.showToast({ title: '倒计时已完成', icon: 'none' })
         }
@@ -225,13 +241,17 @@ Page({
         const result = await api.startSession(payload)
         if (!this.closed) this.adopt(result.session)
       } else if (session && action === 'pause') {
+        const track = los.tracker()
         const result = await api.updateSession(session.id, session.status === 'paused' ? 'resume' : 'pause')
+        if (result.session && result.session.status === 'completed') track('timer.completed', result.session)
         if (!this.closed) this.adopt(result.session)
       } else if (session && (action === 'complete' || action === 'abort')) {
         const confirm = await new Promise(resolve => wx.showModal({ title: action === 'abort' ? '放弃本次专注？' : '结束本次专注？',
           content: action === 'abort' ? '本次时长不计入签到。' : '将按实际专注时长结算。', success: r => resolve(r.confirm), fail: () => resolve(false) }))
         if (!confirm || this.closed) return
+        const track = los.tracker()
         const result = action === 'abort' ? await api.abortSession(session.id) : await api.completeSession(session.id)
+        if (action === 'complete') track('timer.completed', result.session)
         if (this.closed) return
         this.adopt(null)
         this.loadStats()

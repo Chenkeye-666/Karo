@@ -1,0 +1,22 @@
+.rights .between > .muted { max-width:60%; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.rights .tabs .chip { padding:16rpx 4rpx; font-size:27rpx }
+.rights-banner { position:relative; overflow:hidden; padding:34rpx 36rpx 40rpx; border-radius:36rpx; background:linear-gradient(115deg,#252958,#5651a2); color:#fff; margin:14rpx 0 24rpx }
+.rights-banner .gold { font-size:24rpx; letter-spacing:4rpx; margin-bottom:8rpx }
+.rights-banner .title { position:relative; font-size:42rpx }
+.rights-orbit { position:absolute; width:252rpx; height:220rpx; right:-12rpx; bottom:-14rpx; transform:rotate(-8deg) }
+.rights-grid { display:flex; flex-wrap:wrap; justify-content:space-between; gap:16rpx; margin:18rpx 0 26rpx }
+.rights-option { display:flex; align-items:center; gap:15rpx; box-sizing:border-box; width:48%; padding:21rpx; border-radius:22rpx; border:2rpx solid #ececf5; color:#646781; font-size:27rpx }
+.rights-option.checked { color:#4438a3; background:#f1efff; border-color:#c6beff; font-weight:500 }
+.rights-mark { width:34rpx; height:34rpx; line-height:34rpx; border-radius:50%; border:2rpx solid #c3c4d8; text-align:center; font-size:23rpx }
+.checked .rights-mark { background:#695ae3; color:#fff; border-color:#695ae3 }
+.rights-file { display:flex; gap:20rpx; align-items:center; background:#f5f4ff; margin:24rpx 0; padding:22rpx; border-radius:26rpx }
+.rights-format { flex-shrink:0; font-weight:600; color:#fff; background:#6355cc; padding:26rpx 14rpx; border-radius:15rpx 28rpx 15rpx 15rpx; font-size:23rpx }
+.rights-reset { text-align:center; margin-top:12rpx }
+.rights-record { border-bottom:1rpx solid #edeef7; padding:26rpx 0 }
+.rights-record:last-child { border:0; padding-bottom:4rpx }
+.rights-state { color:#5344b9; font-size:24rpx; background:#f1efff; border-radius:32rpx; padding:4rpx 17rpx }
+.rights-copy { font-size:25rpx; margin-top:6rpx }
+.rights-alert { background:#fff1df; color:#854616; border-radius:23rpx; padding:22rpx 24rpx; margin:18rpx 0 24rpx; font-size:27rpx }
+.rights-time { font-size:37rpx; font-weight:600 }
+.rights-input { margin-top:14rpx }
+button.btn-primary.rights-danger:not([disabled]) { background:#af354c }

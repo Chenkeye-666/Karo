@@ -1,0 +1,46 @@
+<view class="between header"><text class="link" bindtap="back">‹ 返回我的</text><text class="muted">学情画像</text></view>
+<view class="overview">
+  <image class="planet" src="/assets/orbit.png" mode="aspectFit"/>
+  <view class="title">我的学习轨迹</view>
+  <view class="updated">{{view.updated ? '更新于 ' + view.updated : '完成一次学习后，点下方更新'}}</view>
+  <button class="sun btn-primary sync" disabled="{{loading}}" loading="{{refreshing}}" bindtap="refresh">{{refreshing ? '正在整理' : '更新画像'}}</button>
+</view>
+<view wx:if="{{error}}" class="notice">{{error}} <text wx:if="{{!view}}" class="link" bindtap="load">重新读取</text></view>
+<view wx:if="{{loading && !view}}" class="hint">正在读取学习记录…</view>
+<block wx:if="{{view}}">
+  <view class="between caption"><text>学习概览</text><text class="muted">已记录 {{view.dimensions}} / 4 项</text></view>
+  <view class="card">
+    <view class="label">专注投入</view>
+    <block wx:if="{{view.focus}}">
+      <view class="metric">{{view.focus.duration}}</view>
+      <view class="muted">完成 {{view.focus.times}} 次 · 其中 {{view.focus.interrupted}} 次有中断</view>
+      <view class="subject" wx:for="{{view.focus.subjects}}" wx:key="label">
+        <text>{{item.label}}</text><view class="track"><view class="fill" style="width:{{item.width}}%"/></view><text>{{item.duration}}</text>
+      </view>
+    </block>
+    <view class="hint" wx:else>完成一次专注后，再来看看时间分布。</view>
+  </view>
+  <view class="columns">
+    <view class="card mini"><view class="label">错题回顾</view>
+      <block wx:if="{{view.mistakes}}">
+        <view class="metric">{{view.mistakes.added}} <text class="unit">道新增</text></view>
+        <view>已掌握 {{view.mistakes.mastered}} 道</view>
+        <view class="muted" wx:if="{{view.mistakes.top}}">多见于{{view.mistakes.top}}</view>
+      </block><view wx:else class="hint">收录错题后查看薄弱科目。</view>
+    </view>
+    <view class="card mini"><view class="label">复习节奏</view>
+      <block wx:if="{{view.review}}">
+        <view class="metric">{{view.review.cards}} <text class="unit">次闪卡</text></view>
+        <view>宫殿 {{view.review.palace}} 次</view>
+        <view class="muted">{{view.review.score}}</view>
+      </block><view wx:else class="hint">在智脑复习闪卡，或回宫殿温习。</view>
+    </view>
+  </view>
+  <view class="card"><view class="label">对话心情</view>
+    <block wx:if="{{view.mood}}">
+      <view class="metric">{{view.mood.latest}} <text class="unit">最近一次</text></view>
+      <view class="muted">{{view.mood.counts}}</view>
+    </block><view class="hint" wx:else>和学伴聊聊天后，来看看心情记录。</view>
+  </view>
+</block>
+<view class="muted note">画像按最近 5,000 条已同步的学习记录统计，点击「更新画像」后重新计算。对话心情由学伴估计，仅供回顾。</view>

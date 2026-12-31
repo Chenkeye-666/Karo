@@ -1,4 +1,5 @@
-<view class="page">
+<block wx:if="{{practice && practice.open}}"><include src="./variants.wxml"/></block>
+<view wx:else class="page">
   <view wx:if="{{tab === 'solve'}}" class="scan" bindtap="photo">
     <image class="wall" src="/assets/library.jpg" mode="aspectFill"/>
     <view class="scan-copy"><image class="camera" src="/assets/ScanLine-on.png"/><view class="title">哪一步卡住了？</view><view class="pick">拍照或从相册选题</view></view>
@@ -29,12 +30,16 @@
   <block wx:else><view class="card"><view class="between"><picker disabled="{{busy}}" range="{{filterSubjects}}" value="{{filterSubject}}" bindchange="filter" data-key="filterSubject"><text>{{filterSubjects[filterSubject]}} ›</text></picker><picker disabled="{{busy}}" range="{{statuses}}" value="{{filterStatus}}" bindchange="filter" data-key="filterStatus"><text>{{statuses[filterStatus]}} ›</text></picker></view></view>
     <view wx:if="{{error && !more}}" class="link" bindtap="list">重新加载</view>
     <view wx:if="{{loaded && !wrongs.length}}" class="card muted">当前筛选下没有错题。</view>
-    <view wx:for="{{wrongs}}" wx:key="id" class="card"><view class="between muted">{{item.subject_tag}}<text>{{item.label}}</text></view><view class="prose spaced">{{item.preview}}</view>
+    <view wx:for="{{wrongs}}" wx:key="id" id="wrong-{{item.id}}" class="card"><view class="between muted">{{item.subject_tag}}<text>{{item.label}}</text></view><view class="prose spaced">{{item.preview}}</view>
       <view wx:if="{{item.knowledge_tags.length}}" class="chips spaced"><text class="chip" wx:for="{{item.knowledge_tags}}" wx:for-item="tag" wx:key="*this">{{tag}}</text></view>
       <view wx:if="{{item.answer}}" class="link spaced" data-index="{{index}}" bindtap="toggleAnswer">{{item.expanded ? '收起答案' : '查看答案'}}</view>
       <text wx:if="{{item.expanded}}" class="prose answer" user-select>{{item.answerText}}</text>
       <input class="field-input spaced" disabled="{{busy}}" value="{{item.wrong_reason}}" maxlength="500" placeholder="记录错因" data-index="{{index}}" bindinput="reason"/>
-      <view class="chips spaced"><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="reason" bindtap="change">保存错因</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" bindtap="redo">重新做题</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" bindtap="link">绑定到记忆宫殿</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="reviewed" bindtap="change">标记已重做</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="mastered" bindtap="change">标记掌握</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="remove" bindtap="change">移除</button></view>
+      <view class="chips spaced"><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="reason" bindtap="change">保存错因</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" bindtap="redo">重新做题</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" bindtap="link">绑定到记忆宫殿</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="reviewed" bindtap="change">标记已重做</button><button size="mini" disabled="{{busy || item.review_status === 'mastered'}}" data-index="{{index}}" data-action="mastered" bindtap="change">标记掌握</button><button size="mini" disabled="{{busy}}" data-index="{{index}}" data-action="remove" bindtap="change">移除</button></view>
+      <button class="variant-entry spaced" disabled="{{busy || listing || (practice.loading && practice.id !== item.id)}}" data-id="{{item.id}}" bindtap="openPractice">
+        <image class="icon" src="/assets/Sparkles-on.png"/><text>变式练习</text>
+        <text class="entry-caption">{{practice.id === item.id ? (practice.loading ? '正在出题…' : practice.size ? '继续练习' : '查看结果') : '练习同一知识点'}}　›</text>
+      </button>
     </view>
     <button wx:if="{{more}}" class="btn-ghost" disabled="{{listing || busy}}" data-more="{{true}}" bindtap="list">加载更多错题</button>
   </block>
