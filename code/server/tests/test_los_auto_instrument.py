@@ -180,3 +180,30 @@ def test_los_instrument_failure_does_not_break_business(client, token, app, seed
         wid = w.id
     assert client.post(f"/api/v1/palace/items/{item_id}/link", json={"link_type": "wrong", "link_id": wid}, headers=auth(token)).status_code == 200
     assert client.post(f"/api/v1/palace/items/{item_id}/review", headers=auth(token)).status_code == 200
+
+
+def test_frontend_replay_of_backend_event_is_deduped(client, token, app, seeded):
+    # 后端自动埋点先落一条 timer.completed
+    r = client.post("/api/v1/timer/sessions", json={"mode": "focus"}, headers=auth(token))
+    sid = r.get_json()["data"]["session"]["id"]
+    assert client.post(f"/api/v1/timer/sessions/{sid}/complete", json={}, headers=auth(token)).status_code == 200
+
+    # 前端用同一 event_name + event_id 调真实 POST /los/events 重放
+    resp = client.post(
+        "/api/v1/los/events",
+        json={
+            "event_name": "timer.completed",
+            "event_id": str(sid),
+            "source_module": "timer",
+            "schema_version": "v1",
+            "payload": {"duration_sec": 0, "interrupted": False, "subject_tag": "未分类"},
+        },
+        headers=auth(token),
+    )
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["recorded"] is False
+    assert data["duplicate"] is True
+
+    events = _events(app)
+    assert len(events) == 1  # 双端同键去重，库内仍 1 条

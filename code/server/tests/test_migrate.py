@@ -56,8 +56,8 @@ def _create_old_schema(engine):
             "paused_at DATETIME NULL, "
             "paused_sec INTEGER NOT NULL DEFAULT 0, "
             "duration_sec INTEGER NULL, "
-            "interrupted TINYINT(1) NOT NULL DEFAULT 0, "
-            "cutoff_by_max_duration TINYINT(1) NOT NULL DEFAULT 0, "
+            "interrupted BOOLEAN NOT NULL DEFAULT 0, "
+            "cutoff_by_max_duration BOOLEAN NOT NULL DEFAULT 0, "
             "interrupt_count INTEGER NOT NULL DEFAULT 0, "
             "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
             "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
@@ -244,7 +244,7 @@ def test_mysql_and_sqlite_migration_pairs_and_schema_baseline_aligned():
     mysql_versions = [v for v, _ in _migration_files("mysql")]
     sqlite_versions = [v for v, _ in _migration_files("sqlite")]
     assert mysql_versions == sqlite_versions
-    assert len(mysql_versions) >= 32
+    assert len(mysql_versions) >= 34
 
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     for version in mysql_versions:

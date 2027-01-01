@@ -422,13 +422,55 @@ def _rebuild_sqlite_timer_checkin_add_user_fk(conn) -> int:
     return 1
 
 
+def _add_mysql_timer_session_user_fk(conn) -> int:
+    """MySQL 侧给 timer_session 补 fk_session_user 外键（三态：缺表跳过 / 有表无外键 ALTER / 已有外键跳过）。"""
+    if conn.dialect.name != "mysql":
+        return 0
+    inspector = inspect(conn)
+    if "timer_session" not in set(inspector.get_table_names()):
+        return 0
+    for fk in inspector.get_foreign_keys("timer_session"):
+        if fk["constrained_columns"] == ["user_id"] and fk["referred_table"] == "user_account" and fk["referred_columns"] == ["id"]:
+            return 0  # 已有等价外键
+    conn.exec_driver_sql("ALTER TABLE timer_session ADD CONSTRAINT fk_session_user FOREIGN KEY (user_id) REFERENCES user_account (id)")
+    return 1
+
+
+def _add_mysql_timer_checkin_user_fk(conn) -> int:
+    """MySQL 侧给 timer_checkin 补 fk_checkin_user 外键（三态：缺表跳过交给迁移文件 / 有表无外键 ALTER / 已有外键跳过）。"""
+    if conn.dialect.name != "mysql":
+        return 0
+    inspector = inspect(conn)
+    if "timer_checkin" not in set(inspector.get_table_names()):
+        return 0  # 缺表交给紧随其后的 CREATE TABLE IF NOT EXISTS
+    for fk in inspector.get_foreign_keys("timer_checkin"):
+        if fk["constrained_columns"] == ["user_id"] and fk["referred_table"] == "user_account" and fk["referred_columns"] == ["id"]:
+            return 0  # 已有等价外键
+    conn.exec_driver_sql("ALTER TABLE timer_checkin ADD CONSTRAINT fk_checkin_user FOREIGN KEY (user_id) REFERENCES user_account (id)")
+    return 1
+
+
+def _pre_migrate_timer_session_user_fk(conn) -> int:
+    """033 方言分派：MySQL 走 ALTER 三态钩子，SQLite 走安全表重建钩子。"""
+    if conn.dialect.name == "mysql":
+        return _add_mysql_timer_session_user_fk(conn)
+    return _rebuild_sqlite_timer_session_add_user_fk(conn)
+
+
+def _pre_migrate_timer_checkin_user_fk(conn) -> int:
+    """034 方言分派：MySQL 走 ALTER 三态钩子，SQLite 走安全表重建钩子。"""
+    if conn.dialect.name == "mysql":
+        return _add_mysql_timer_checkin_user_fk(conn)
+    return _rebuild_sqlite_timer_checkin_add_user_fk(conn)
+
+
 _PRE_MIGRATION_HOOKS = {
     "008_wrong_hash_uk": _backfill_wrong_question_hash,
     "010_unify_subject_tag": _unify_subject_tags,
     "012_user_phone_nullable": _rebuild_sqlite_user_account_nullable_phone,
     "022_solve_session_model_width": _rebuild_sqlite_solve_session_model_width,
-    "033_timer_session_user_fk": _rebuild_sqlite_timer_session_add_user_fk,
-    "034_timer_checkin_user_fk": _rebuild_sqlite_timer_checkin_add_user_fk,
+    "033_timer_session_user_fk": _pre_migrate_timer_session_user_fk,
+    "034_timer_checkin_user_fk": _pre_migrate_timer_checkin_user_fk,
 }
 
 
