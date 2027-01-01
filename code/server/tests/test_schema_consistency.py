@@ -2,7 +2,7 @@
 
 比对：列名集合、类型族（沿用 _norm）、可空性、索引（名称 + 列顺序）、唯一约束（名称 + 列顺序）。
 不比对：列默认值（server_default 与 Python default 并存，语义不同）、ENUM(...) 与 VARCHAR(16) 字面差异
-（_norm 已归为字符串族）、DATETIME 精度 (3)、外键（见 FOREIGN_KEY_EXEMPT 豁免）、ENGINE / CHARSET / COMMENT。
+（_norm 已归为字符串族）、DATETIME 精度 (3)、外键（29 张建模表全部声明并由 test_non_exempt_models_declare_foreign_keys_matching_schema 强制比对）、ENGINE / CHARSET / COMMENT。
 总原则：DDL 以 schema.sql 为准，模型仅用于本地 SQLite 建表。
 """
 
@@ -61,13 +61,6 @@ INFRA_TABLES = {"schema_migration"}
 SKIPPED_TABLES = []
 
 LOOSE_STRING_TABLES = set()
-
-# 外键豁免：timer_session / timer_checkin 为历史早期落地模型，暂未在 ORM 侧补齐 ForeignKey("user_account.id")
-# （其余 14 张业务表均已在模型侧声明对应 ForeignKey 并由下方测试强制比对）；后续由 backend-b 补齐后清空本表。
-FOREIGN_KEY_EXEMPT = {
-    "timer_session": "fk_session_user -> user_account(id)：timer 早期 ORM 未声明 ForeignKey，待 backend-b 补齐",
-    "timer_checkin": "fk_checkin_user -> user_account(id)：同上",
-}
 
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "schema.sql"
 
@@ -331,13 +324,16 @@ def test_timer_checkin_unique_match():
     assert m_unique["uk_checkin_user_date"] == ("user_id", "checkin_date")
 
 
-def test_foreign_key_exempt_guard():
-    for table_name in ("timer_session", "timer_checkin"):
-        assert table_name in FOREIGN_KEY_EXEMPT, f"{table_name} 缺外键豁免登记，请加入 FOREIGN_KEY_EXEMPT"
-        block = _schema_block(table_name)
-        assert re.search(r"FOREIGN KEY", block, re.IGNORECASE), f"{table_name} schema 应含 FOREIGN KEY"
-    assert len(TimerSession.__table__.foreign_keys) == 0, "TimerSession 模型侧不应声明 ForeignKey，请从 FOREIGN_KEY_EXEMPT 移除"
-    assert len(TimerCheckin.__table__.foreign_keys) == 0, "TimerCheckin 模型侧不应声明 ForeignKey，请从 FOREIGN_KEY_EXEMPT 移除"
+def test_timer_models_declare_user_foreign_key():
+    """timer_session / timer_checkin 模型侧已声明 user_id -> user_account(id) 外键，且 schema.sql 对应约束存在。"""
+    for model, fk_name in ((TimerSession, "fk_session_user"), (TimerCheckin, "fk_checkin_user")):
+        assert {(fk.parent.name, fk.column.table.name, fk.column.name) for fk in model.__table__.foreign_keys} == {("user_id", "user_account", "id")}
+        block = _schema_block(model.__tablename__)
+        assert re.search(
+            rf"CONSTRAINT\s+{fk_name}\s+FOREIGN KEY\s*\(\s*user_id\s*\)\s*REFERENCES\s+user_account\s*\(\s*id\s*\)",
+            block,
+            re.IGNORECASE,
+        ), f"{model.__tablename__} schema 应含 {fk_name}"
 
 
 def test_cutoff_by_max_duration_present_both_sides():
@@ -361,10 +357,8 @@ def test_all_schema_tables_accounted_for():
 
 
 def test_non_exempt_models_declare_foreign_keys_matching_schema():
-    """除 FOREIGN_KEY_EXEMPT 外，schema.sql 中声明的外键列必须在 ORM 模型侧声明对应 ForeignKey。"""
+    """schema.sql 中声明的外键列必须在 ORM 模型侧声明对应 ForeignKey。"""
     for table_name, model in TESTED_MODELS.items():
-        if table_name in FOREIGN_KEY_EXEMPT:
-            continue
         block = _schema_block(table_name)
         schema_fks = set(
             re.findall(

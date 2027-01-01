@@ -104,7 +104,7 @@ jobs:
           python -c "
           from scripts.migrate import run_migrations
           applied, skipped = run_migrations('mysql+pymysql://root:ci-local-only@127.0.0.1:3306/karo_test?charset=utf8mb4')
-          assert applied == 0 and skipped >= 32, (applied, skipped)
+          assert applied == 0 and skipped >= 34, (applied, skipped)
           "
           MYSQL_PWD=ci-local-only mysql -h 127.0.0.1 -uroot -e "
             CREATE DATABASE karo_mig_test DEFAULT CHARSET=utf8mb4;
@@ -185,6 +185,12 @@ jobs:
               assert "uk_los_rule_code" in {i["name"] for i in inspect(conn).get_indexes("los_rule")}
               assert "uk_los_signal_user_dedup" in {i["name"] for i in inspect(conn).get_indexes("los_signal")}
               assert "uk_los_feedback_user_signal" in {i["name"] for i in inspect(conn).get_indexes("los_signal_feedback")}
+              for tbl in ("timer_session", "timer_checkin"):
+                  fk_cols = {
+                      (tuple(fk["constrained_columns"]), fk["referred_table"], tuple(fk["referred_columns"]))
+                      for fk in inspect(conn).get_foreign_keys(tbl)
+                  }
+                  assert (("user_id",), "user_account", ("id",)) in fk_cols, (tbl, fk_cols)
           e.dispose()
           PY
 
