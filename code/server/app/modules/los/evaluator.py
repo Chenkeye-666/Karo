@@ -29,6 +29,10 @@ CRUSHED_FORBIDDEN_WORDS: tuple[str, ...] = (
     "别偷懒",
     "必须完成",
     "马上学",
+    "快学",
+    "做题",
+    "背单词",
+    "不能停",
 )
 
 _FENCED_JSON_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)

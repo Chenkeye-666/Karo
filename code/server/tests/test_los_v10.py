@@ -372,6 +372,57 @@ def test_los04_07_quiet_hours_crushed_suppress_and_ai_polish_fallback(client, mo
         assert "crushed_suppress" in r_night_care["suppressed_reasons"]
         assert los_service.get_active_signals_for_module(uid, "account") == []
 
+    # 7. 扩展禁词过滤（「做题」「快学」）+ 跨极端时区 50h 回看窗口防白耗 LLM 额度
+    tok_tz, uid_tz = _login_phone(client, "13800160006")
+    _post_event(
+        client,
+        tok_tz,
+        event_name="solve.wrong_added",
+        event_id="tz-w1",
+        source_module="solve",
+        payload={"subject_tag": "数学"},
+    )
+    honolulu = ZoneInfo("Pacific/Honolulu")
+    t_shanghai = datetime(2026, 12, 31, 0, 0, 0)   # 上海 2026-12-31 08:00（活跃时段，dedup_key=...:2026-12-31）
+    t_honolulu = datetime(2027, 1, 1, 6, 0, 0)     # 30 小时后檀香山 2026-12-31 20:00（活跃时段，仍是 2026-12-31）
+    llm_hits = {"n": 0}
+    with client.application.app_context():
+        r_first = los_service.evaluate_decisions(
+            uid_tz, {"use_ai": False, "target_modules": ["solve"]}, client_tz=shanghai, now_utc=t_shanghai
+        )
+        assert len(r_first["generated"]) == 1
+
+        def _count_llm(*args, **kwargs):
+            llm_hits["n"] += 1
+            return '[{"rule_code":"weakness_subject_drill","title":"不应调用","content":"不应调用"}]'
+
+        monkeypatch.setattr(ai_client, "complete_chat", _count_llm)
+        r_cross_tz = los_service.evaluate_decisions(
+            uid_tz, {"use_ai": True, "target_modules": ["solve"]}, client_tz=honolulu, now_utc=t_honolulu
+        )
+        assert r_cross_tz["generated"] == []
+        assert llm_hits["n"] == 0  # 50h 回看在 Phase A 即识别已有 dedup_key，绝不白扣 AI 额度
+
+        # 新禁词「做题」「快学」拦截校验
+        monkeypatch.setattr(
+            ai_client,
+            "complete_chat",
+            lambda *args, **kwargs: '[{"rule_code":"crushed_care","title":"快学起来","content":"今天继续做题不能停"}]',
+        )
+        _post_event(
+            client,
+            tok_tz,
+            event_name="twin.emotion_updated",
+            event_id="tz-crushed",
+            source_module="twin",
+            payload={"emotion": "crushed"},
+        )
+        r_forbid = los_service.evaluate_decisions(
+            uid_tz, {"use_ai": True}, client_tz=shanghai, now_utc=t_honolulu + timedelta(days=2)
+        )
+        assert r_forbid["fallback_to_rule"] is True
+        assert r_forbid["generated"][0]["source"] == "rule"
+
 
 def test_los05_06_signals_filter_expiry_feedback_state_machine_and_stats(client, monkeypatch):
     """LOS-05/06：信号筛选分页、只读过期态、反馈状态机（含 accepted->completed 复写与 409 冲突）、窗口统计与跨用户隔离。"""

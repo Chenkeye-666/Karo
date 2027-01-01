@@ -26,7 +26,7 @@ def main() -> int:
     with app.app_context():
         result = purge_expired_delete_requests(dry_run=args.dry_run, limit=args.limit)
     print(json.dumps(result, ensure_ascii=False))
-    return 0
+    return 1 if result.get("errors") else 0
 
 
 if __name__ == "__main__":

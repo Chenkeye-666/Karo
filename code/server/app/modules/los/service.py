@@ -283,7 +283,9 @@ def evaluate_decisions(user_id: int, payload: dict, *, client_tz=None, now_utc=N
     )
 
     max_cooldown_hours = max([24] + [int(r.get("cooldown_hours", 24)) for r in rule_dicts])
-    lookback_since = min(day_start_utc, now - timedelta(hours=max_cooldown_hours + 1))
+    # 回看窗口底线 50h：覆盖全球最极端时区跨度（UTC+14 到 UTC-12 计 26h + 24h），防止同 local_date dedup_key 在 Phase A 漏检白耗 LLM 额度
+    lookback_hours = max(max_cooldown_hours + 1, 50)
+    lookback_since = min(day_start_utc, now - timedelta(hours=lookback_hours))
     recent_signals = repository.list_recent_signals(user_id, since_utc=lookback_since)
 
     pre_candidates, freq_suppressed = evaluator.apply_frequency_guardrails(

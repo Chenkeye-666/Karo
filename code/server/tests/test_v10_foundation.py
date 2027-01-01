@@ -183,6 +183,11 @@ def test_acc08_expired_delete_purge_cleans_db_files_releases_identity_and_isolat
     assert up_b.status_code == 201
     disk_b = tmp_path / up_b.get_json()["data"]["oss_url"].removeprefix("/uploads/")
 
+    # 在用户 A 的本地上传目录放一张未入库孤儿图，验证注销提交后整个用户目录一并清空
+    orphan_a = tmp_path / "solve" / str(uid_a) / "orphan_ocr.jpg"
+    orphan_a.parent.mkdir(parents=True, exist_ok=True)
+    orphan_a.write_bytes(b"orphan-image-bytes")
+
     assert client.post("/api/v1/account/delete-request", json={"confirm_text": "确认注销", "reason": "隐私原因"}, headers=auth(tok_a)).status_code == 201
     assert client.post("/api/v1/account/delete-request", json={"confirm_text": "确认注销"}, headers=auth(tok_wx)).status_code == 201
     assert client.post("/api/v1/account/delete-request", json={"confirm_text": "确认注销"}, headers=auth(tok_b)).status_code == 201
@@ -194,17 +199,18 @@ def test_acc08_expired_delete_purge_cleans_db_files_releases_identity_and_isolat
     with client.application.app_context():
         # 1. 第 6 天未到期：零清理
         r_early = account_purge.purge_expired_delete_requests(now_utc=future_6d)
-        assert r_early["count"] == 0
+        assert r_early["count"] == 0 and r_early["errors"] == []
 
         # 2. 第 8 天 dry_run：命中 A 与 W，但零写库、零删文件
         r_dry = account_purge.purge_expired_delete_requests(now_utc=future_8d, dry_run=True)
         assert r_dry["count"] == 2 and {item["user_id"] for item in r_dry["items"]} == {uid_a, uid_wx}
-        assert disk_a.is_file()
+        assert disk_a.is_file() and orphan_a.is_file()
 
         # 3. 第 8 天正式清理
         r_real = account_purge.purge_expired_delete_requests(now_utc=future_8d, dry_run=False)
-        assert r_real["count"] == 2 and {item["user_id"] for item in r_real["items"]} == {uid_a, uid_wx}
+        assert r_real["count"] == 2 and r_real["errors"] == [] and {item["user_id"] for item in r_real["items"]} == {uid_a, uid_wx}
         assert not disk_a.exists()
+        assert not orphan_a.exists() and not orphan_a.parent.exists()
         assert disk_b.is_file()
 
         # 校验 A 的账号已匿名化且状态 deleted，注销申请完成且 reason 清空
@@ -241,12 +247,44 @@ def test_acc08_expired_delete_purge_cleans_db_files_releases_identity_and_isolat
     assert re_wx["is_new"] is True and re_wx["user"]["id"] != uid_wx
 
 
+def test_purge_user_tables_drift_guard_and_poison_pill_isolation(client, monkeypatch):
+    """ACC-08 防漂移与单账号异常隔离：PURGE_USER_TABLES 覆盖全部用户表，单账号异常不阻塞同批后续账号清理。"""
+    from test_schema_consistency import TESTED_MODELS
+
+    exempt_tables = {"user_account", "data_subject_request", "los_rule", "palace_skin"}
+    assert len(account_purge.PURGE_USER_TABLES) == len(set(account_purge.PURGE_USER_TABLES))
+    assert set(account_purge.PURGE_USER_TABLES) | exempt_tables == set(TESTED_MODELS.keys())
+
+    tok1 = _login_phone(client, "13800150031")
+    tok2 = _login_phone(client, "13800150032")
+    uid1 = client.get("/api/v1/account/me", headers=auth(tok1)).get_json()["data"]["id"]
+    uid2 = client.get("/api/v1/account/me", headers=auth(tok2)).get_json()["data"]["id"]
+    assert client.post("/api/v1/account/delete-request", json={"confirm_text": "确认注销"}, headers=auth(tok1)).status_code == 201
+    assert client.post("/api/v1/account/delete-request", json={"confirm_text": "确认注销"}, headers=auth(tok2)).status_code == 201
+
+    orig_get_user = account_repository.get_user_by_id
+
+    def _boom_on_uid1(uid, **kwargs):
+        if uid == uid1:
+            raise RuntimeError("simulated lock timeout")
+        return orig_get_user(uid, **kwargs)
+
+    monkeypatch.setattr(account_repository, "get_user_by_id", _boom_on_uid1)
+    future_8d = datetime.now(timezone.utc) + timedelta(days=8)
+    with client.application.app_context():
+        res = account_purge.purge_expired_delete_requests(now_utc=future_8d)
+        assert res["count"] == 1 and res["items"][0]["user_id"] == uid2
+        assert len(res["errors"]) == 1 and res["errors"][0]["user_id"] == uid1
+        assert db.session.get(UserAccount, uid1).status == "active"
+        assert db.session.get(UserAccount, uid2).status == "deleted"
+
+
 def test_content_safety_pluggable_foundation(app, monkeypatch):
-    """微信内容安全审核底座：默认关闭直通；开启时 pass 放行、risky 422、异常遵循 fail-open / fail-closed。"""
+    """微信内容安全审核底座：v2/v1 切换、87014 拦截、token 失效自动重拉重试、长文本分片防尾部绕过、畸形回包与非法 URL 降级。"""
     content_safety.clear_token_cache()
 
     class _FakeResp:
-        def __init__(self, body: dict):
+        def __init__(self, body):
             self._raw = json.dumps(body).encode("utf-8")
 
         def read(self):
@@ -266,28 +304,86 @@ def test_content_safety_pluggable_foundation(app, monkeypatch):
         app.config["WX_APPID"] = "wx_test_id"
         app.config["WX_APPSECRET"] = "wx_test_secret"
 
+        # 1. 有 openid 走 v2，无 openid 走 v1（避免微信 40003 必拒）
+        seen_payloads = []
+
         def _mock_urlopen_pass(req, timeout=5):
             if "cgi-bin/token" in req.full_url:
                 return _FakeResp({"access_token": "tok-123", "expires_in": 7200})
+            seen_payloads.append(json.loads(req.data.decode("utf-8")))
             return _FakeResp({"errcode": 0, "result": {"suggest": "pass", "label": 100}})
 
         monkeypatch.setattr("urllib.request.urlopen", _mock_urlopen_pass)
-        ok = content_safety.check_text_safety("复习高数中值定理", openid="op-1")
-        assert ok["allowed"] is True and ok["provider"] == "wechat"
+        ok_v2 = content_safety.check_text_safety("复习高数中值定理", openid="op-1")
+        ok_v1 = content_safety.check_text_safety("手机号用户笔记")
+        assert ok_v2["provider"] == "wechat" and ok_v1["provider"] == "wechat"
+        assert seen_payloads[0]["version"] == 2 and seen_payloads[0]["openid"] == "op-1"
+        assert "version" not in seen_payloads[1] and "openid" not in seen_payloads[1]
 
-        def _mock_urlopen_risky(req, timeout=5):
-            return _FakeResp({"errcode": 0, "result": {"suggest": "risky", "label": 20001}})
+        # 2. v1 errcode=87014 与 v2 suggest=risky 均拦截 422
+        monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=5: _FakeResp({"errcode": 87014}))
+        with pytest.raises(ApiError) as exc_v1_risky:
+            content_safety.check_text_safety("模拟 v1 违规文本")
+        assert exc_v1_risky.value.status == 422 and exc_v1_risky.value.code == "VALIDATION_ERROR"
 
-        monkeypatch.setattr("urllib.request.urlopen", _mock_urlopen_risky)
+        monkeypatch.setattr(
+            "urllib.request.urlopen",
+            lambda req, timeout=5: _FakeResp({"errcode": 0, "result": {"suggest": "risky", "label": 20001}}),
+        )
         with pytest.raises(ApiError) as exc_risky:
-            content_safety.check_text_safety("模拟风险文本")
+            content_safety.check_text_safety("模拟 v2 风险文本", openid="op-1")
         assert exc_risky.value.status == 422 and exc_risky.value.code == "VALIDATION_ERROR"
+
+        # 3. access_token 提前失效（40001）自动清缓存重拉并重试一次成功
+        token_calls = {"n": 0}
+        check_calls = {"n": 0}
+
+        def _mock_token_refresh(req, timeout=5):
+            if "cgi-bin/token" in req.full_url:
+                token_calls["n"] += 1
+                return _FakeResp({"access_token": f"tok-fresh-{token_calls['n']}", "expires_in": 7200})
+            check_calls["n"] += 1
+            if check_calls["n"] == 1:
+                return _FakeResp({"errcode": 40001, "errmsg": "invalid credential"})
+            return _FakeResp({"errcode": 0, "result": {"suggest": "pass", "label": 100}})
+
+        monkeypatch.setattr("urllib.request.urlopen", _mock_token_refresh)
+        refreshed = content_safety.check_text_safety("重拉 token 测试", openid="op-1")
+        assert refreshed["provider"] == "wechat" and token_calls["n"] == 1 and check_calls["n"] == 2
+
+        # 4. 超 2500 字长文本分片检查：违规内容藏在尾部（第 2 片）也能精准拦截 422
+        def _mock_chunked_tail_risk(req, timeout=5):
+            if "cgi-bin/token" in req.full_url:
+                return _FakeResp({"access_token": "tok-chunk", "expires_in": 7200})
+            body = json.loads(req.data.decode("utf-8"))
+            if "TAIL_RISK" in body["content"]:
+                return _FakeResp({"errcode": 0, "result": {"suggest": "risky", "label": 20001}})
+            return _FakeResp({"errcode": 0, "result": {"suggest": "pass", "label": 100}})
+
+        monkeypatch.setattr("urllib.request.urlopen", _mock_chunked_tail_risk)
+        with pytest.raises(ApiError) as exc_tail:
+            content_safety.check_text_safety(("正常前缀" * 700) + "TAIL_RISK", openid="op-1")
+        assert exc_tail.value.status == 422
+
+        # 5. 上游返回非数字 errcode/label、超时、以及非法 file:// URL 均按 fail-open / fail-closed 降级不 500
+        app.config["CONTENT_SAFETY_FAIL_OPEN"] = True
+        monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=5: _FakeResp({"errcode": "bad"}))
+        assert content_safety.check_text_safety("畸形errcode")["provider"] == "fail_open"
+
+        monkeypatch.setattr(
+            "urllib.request.urlopen",
+            lambda req, timeout=5: _FakeResp({"errcode": 0, "result": {"suggest": "pass", "label": "bad"}}),
+        )
+        assert content_safety.check_text_safety("畸形label")["provider"] == "wechat"
+
+        app.config["WX_API_BASE_URL"] = "file:///etc/passwd"
+        assert content_safety.check_text_safety("非法协议")["provider"] == "fail_open"
+        app.config["WX_API_BASE_URL"] = "https://api.weixin.qq.com"
 
         def _mock_urlopen_timeout(req, timeout=5):
             raise TimeoutError("timed out")
 
         monkeypatch.setattr("urllib.request.urlopen", _mock_urlopen_timeout)
-        app.config["CONTENT_SAFETY_FAIL_OPEN"] = True
         assert content_safety.check_text_safety("正常文本")["provider"] == "fail_open"
 
         app.config["CONTENT_SAFETY_FAIL_OPEN"] = False

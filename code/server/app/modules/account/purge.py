@@ -10,7 +10,9 @@
 """
 
 from datetime import datetime, timezone
+import logging
 from pathlib import Path
+import shutil
 
 from flask import current_app
 from sqlalchemy import inspect, text
@@ -20,6 +22,8 @@ from app.common.response import iso_utc
 from app.extensions import db
 from app.modules.account import repository
 from app.modules.account.models import DataSubjectRequest, utcnow_naive
+
+logger = logging.getLogger(__name__)
 
 # 严格按外键逆序排列的全部用户归属表（不含 user_account 与 data_subject_request）
 PURGE_USER_TABLES: tuple[str, ...] = (
@@ -85,26 +89,27 @@ def _collect_user_file_urls(existing_tables: set[str], user_id: int) -> list[str
     return urls
 
 
-def _cleanup_empty_user_dirs(user_id: int) -> None:
+def _cleanup_user_local_dirs(user_id: int) -> None:
+    """DB 提交成功后彻底清空本地存储中的用户目录（覆盖历史异常残留的孤儿文件），严格防路径穿越。"""
     backend = str(current_app.config.get("STORAGE_BACKEND", "local") or "local").strip().lower()
     if backend != "local":
         return
     upload_root = Path(current_app.config["UPLOAD_DIR"]).resolve()
     for ns in ("brain", "solve"):
-        target_dir = (upload_root / ns / str(int(user_id))).resolve()
+        ns_dir = (upload_root / ns).resolve()
+        target_dir = (ns_dir / str(int(user_id))).resolve()
         try:
-            target_dir.relative_to(upload_root)
+            target_dir.relative_to(ns_dir)
         except ValueError:
             continue
+        if target_dir == ns_dir or target_dir == upload_root:
+            continue
         if target_dir.is_dir():
-            try:
-                target_dir.rmdir()
-            except OSError:
-                pass
+            shutil.rmtree(target_dir, ignore_errors=True)
 
 
-def purge_expired_delete_requests(*, now_utc=None, dry_run: bool = False, limit: int = 50) -> dict:
-    """扫描并物理清理冷静期已满的注销申请（幂等，支持 dry_run）。"""
+def purge_expired_delete_requests(*, now_utc=None, dry_run: bool = False, limit: int = 50, fail_fast: bool = False) -> dict:
+    """扫描并物理清理冷静期已满的注销申请（幂等，支持 dry_run，默认隔离单账号异常避免毒丸阻塞整批）。"""
     now = _to_utc_naive_ms(now_utc)
     max_batch = max(1, min(int(limit), 500))
     existing_tables = set(inspect(db.engine).get_table_names())
@@ -125,6 +130,7 @@ def purge_expired_delete_requests(*, now_utc=None, dry_run: bool = False, limit:
     )
 
     processed: list[dict] = []
+    errors: list[dict] = []
     for req_id, user_id in candidates:
         file_urls: list[str] = []
         try:
@@ -197,14 +203,18 @@ def purge_expired_delete_requests(*, now_utc=None, dry_run: bool = False, limit:
             user.updated_at = now
 
             db.session.commit()
-        except Exception:
+        except Exception as exc:
             db.session.rollback()
-            raise
+            logger.exception("account purge failed for request_id=%s user_id=%s", req_id, user_id)
+            if fail_fast:
+                raise
+            errors.append({"request_id": req_id, "user_id": user_id, "error": type(exc).__name__})
+            continue
 
-        # 仅在 DB 事务提交成功后清理磁盘文件
+        # 仅在 DB 事务提交成功后清理磁盘文件与本地残留用户目录
         for url in file_urls:
             storage.delete_stored_file(url)
-        _cleanup_empty_user_dirs(user_id)
+        _cleanup_user_local_dirs(user_id)
 
         processed.append(
             {
@@ -221,4 +231,5 @@ def purge_expired_delete_requests(*, now_utc=None, dry_run: bool = False, limit:
         "dry_run": dry_run,
         "count": len(processed),
         "items": processed,
+        "errors": errors,
     }
