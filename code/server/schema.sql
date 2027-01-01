@@ -524,4 +524,6 @@ INSERT IGNORE INTO schema_migration (version, applied_at) VALUES
   ('029_los_profile', CURRENT_TIMESTAMP(3)),
   ('030_los_rule', CURRENT_TIMESTAMP(3)),
   ('031_los_signal', CURRENT_TIMESTAMP(3)),
-  ('032_los_signal_feedback', CURRENT_TIMESTAMP(3));
+  ('032_los_signal_feedback', CURRENT_TIMESTAMP(3)),
+  ('033_timer_session_user_fk', CURRENT_TIMESTAMP(3)),
+  ('034_timer_checkin_user_fk', CURRENT_TIMESTAMP(3));

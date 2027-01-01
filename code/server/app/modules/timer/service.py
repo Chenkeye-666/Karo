@@ -3,6 +3,7 @@
 9 个公开入口：create / update / complete / abort / active / list / get_stats / report_interrupt / get_month_stats。
 """
 
+import logging
 from datetime import datetime, timedelta, time
 
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -21,6 +22,8 @@ from app.modules.timer.models import (
 
 MAX_DURATION_SEC = 4 * 3600  # focus 模式单次专注 4 小时封顶上限
 MYSQL_DEADLOCK_ERRNO = 1213
+
+logger = logging.getLogger(__name__)
 
 
 def _is_mysql_deadlock(exc) -> bool:
@@ -215,6 +218,22 @@ def complete_session(user_id: int, session_id: int, payload: dict, client_tz) ->
     if rowcount == 1:
         db.session.refresh(session)
         checkin_info = _maybe_checkin(session, end_at, client_tz)
+        from app.modules.los import service as los_service
+        try:
+            los_service.record_event(
+                user_id,
+                event_name="timer.completed",
+                event_id=str(session.id),
+                source_module="timer",
+                payload={
+                    "duration_sec": int(duration_sec),
+                    "interrupted": bool(session.interrupt_count > 0),
+                    "subject_tag": session.subject_tag,
+                },
+                occurred_at=end_at,
+            )
+        except Exception:
+            logger.warning("los auto-instrument failed: %s", "timer.completed", exc_info=True)
         try:
             db.session.commit()
         except Exception:
@@ -249,6 +268,22 @@ def settle_expired(user_id, client_tz):
     if rowcount == 1:
         db.session.refresh(session)
         _maybe_checkin(session, end_at, client_tz)
+        from app.modules.los import service as los_service
+        try:
+            los_service.record_event(
+                user_id,
+                event_name="timer.completed",
+                event_id=str(session.id),
+                source_module="timer",
+                payload={
+                    "duration_sec": int(duration_sec),
+                    "interrupted": bool(session.interrupt_count > 0),
+                    "subject_tag": session.subject_tag,
+                },
+                occurred_at=end_at,
+            )
+        except Exception:
+            logger.warning("los auto-instrument failed: %s", "timer.completed", exc_info=True)
         try:
             db.session.commit()
         except Exception:

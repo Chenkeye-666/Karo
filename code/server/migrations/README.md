@@ -8,7 +8,7 @@
 2. **基线同步**：新增迁移并在 `schema.sql` 同步更新后，需在 `schema.sql` 末尾的 `INSERT IGNORE INTO schema_migration` 中登记该版本号；对由旧版 `schema.sql` 建出但尚无 `schema_migration` 记录的库，先执行 `--stamp <已含版本>` 再运行迁移。
 3. **双库并发与 SQLite 列修改约定**：MySQL 迁移执行时自动通过 `GET_LOCK` 互斥防多进程并发冲突；SQLite 不支持 `ALTER TABLE ... MODIFY COLUMN`（如改可空约束），应在 `scripts/migrate.py` 编写幂等前置钩子执行安全表重建并校验 `PRAGMA foreign_key_check == []`（参考 `012_user_phone_nullable`）。
 
-## 已落地迁移清单（001–032）
+## 已落地迁移清单（001–034）
 
 - `001`–`009`（V0.1）：`planned_sec`、`twin_msg_user_id_idx`、`solve_needs_review`、`solve_updated_at`、`wrong_subject_tag`、`wrong_question_hash`、`wrong_subject_idx`、`wrong_hash_uk`（含前置非空回填与去重钩子）、`timer_status_end_idx`。
 - `010_unify_subject_tag`（V0.2）：全站 4 表统一 9 科字典（`'高数' → '数学'`、空值/未知降级 `'未分类'`，含前置 `TRIM` 钩子）。
@@ -34,6 +34,8 @@
 - `030_los_rule`（V1.0）：新建 LOS 全局决策规则字典表 `los_rule`（`UNIQUE(code)`）。
 - `031_los_signal`（V1.0）：新建 LOS 决策信号与跨模块反哺记录表 `los_signal`（`UNIQUE(user_id, dedup_key)`）。
 - `032_los_signal_feedback`（V1.0）：新建 LOS 信号采纳闭环反馈表 `los_signal_feedback`（`UNIQUE(user_id, signal_id)`）。
+- `033_timer_session_user_fk`（V1.0）：`timer_session` 补 `fk_session_user` 外键 `user_id → user_account(id)`（SQLite 走安全表重建钩子）。
+- `034_timer_checkin_user_fk`（V1.0）：`timer_checkin` 补 `fk_checkin_user` 外键 `user_id → user_account(id)`（SQLite 走安全表重建钩子）。
 
 ## 用法
 

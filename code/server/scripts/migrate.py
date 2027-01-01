@@ -308,11 +308,169 @@ def _rebuild_sqlite_solve_session_model_width(conn) -> int:
     return 1
 
 
+def _rebuild_sqlite_timer_session_add_user_fk(conn) -> int:
+    """SQLite 不支持 ALTER TABLE ADD CONSTRAINT：在 033 迁移前安全重建 timer_session，补 fk_session_user 外键并保留存量数据。
+
+    幂等：foreign_key_list 已含 fk_session_user 则直接返回 0。
+    """
+    if conn.dialect.name != "sqlite":
+        return 0
+    inspector = inspect(conn)
+    if "timer_session" not in set(inspector.get_table_names()):
+        return 0
+    fk_rows = conn.execute(text("PRAGMA foreign_key_list(timer_session)")).fetchall()
+    if any(r[2] == "user_account" and r[3] == "user_id" and r[4] == "id" for r in fk_rows):
+        return 0
+
+    rows = conn.execute(text("PRAGMA table_info(timer_session)")).fetchall()
+    existing_cols = [r[1] for r in rows]
+    standard_cols = (
+        "id", "user_id", "mode", "planned_sec", "subject_tag", "status",
+        "start_at", "end_at", "target_end_at", "paused_at", "paused_sec",
+        "duration_sec", "interrupted", "cutoff_by_max_duration", "interrupt_count",
+        "created_at", "updated_at",
+    )
+    copy_cols = [c for c in standard_cols if c in existing_cols]
+    col_sql = ", ".join(copy_cols)
+
+    conn.exec_driver_sql("DROP TABLE IF EXISTS timer_session__new")
+    conn.exec_driver_sql(
+        "CREATE TABLE timer_session__new ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "user_id INTEGER NOT NULL, "
+        "mode VARCHAR(16) NOT NULL DEFAULT 'pomodoro', "
+        "planned_sec INTEGER NULL, "
+        "subject_tag VARCHAR(32) NOT NULL DEFAULT '未分类', "
+        "status VARCHAR(16) NOT NULL DEFAULT 'ongoing', "
+        "start_at DATETIME NOT NULL, "
+        "end_at DATETIME NULL, "
+        "target_end_at DATETIME NULL, "
+        "paused_at DATETIME NULL, "
+        "paused_sec INTEGER NOT NULL DEFAULT 0, "
+        "duration_sec INTEGER NULL, "
+        "interrupted BOOLEAN NOT NULL DEFAULT 0, "
+        "cutoff_by_max_duration BOOLEAN NOT NULL DEFAULT 0, "
+        "interrupt_count INTEGER NOT NULL DEFAULT 0, "
+        "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "CONSTRAINT fk_session_user FOREIGN KEY (user_id) REFERENCES user_account (id)"
+        ")"
+    )
+    conn.exec_driver_sql(f"INSERT INTO timer_session__new ({col_sql}) SELECT {col_sql} FROM timer_session")
+    conn.exec_driver_sql("DROP TABLE timer_session")
+    conn.exec_driver_sql("ALTER TABLE timer_session__new RENAME TO timer_session")
+    conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS idx_session_user_status ON timer_session (user_id, status)")
+    conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS idx_session_user_start ON timer_session (user_id, start_at)")
+    conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS idx_session_user_status_end ON timer_session (user_id, status, end_at)")
+    violations = conn.execute(text("PRAGMA foreign_key_check")).fetchall()
+    if violations:
+        raise RuntimeError(f"timer_session 表重建后外键检查失败：{violations}")
+    fk_rows = conn.execute(text("PRAGMA foreign_key_list(timer_session)")).fetchall()
+    if not any(r[2] == "user_account" and r[3] == "user_id" and r[4] == "id" for r in fk_rows):
+        raise RuntimeError("timer_session 重建后缺少 user_id -> user_account(id) 外键")
+    return 1
+
+
+def _rebuild_sqlite_timer_checkin_add_user_fk(conn) -> int:
+    """SQLite 不支持 ALTER TABLE ADD CONSTRAINT：在 034 迁移前补 fk_checkin_user 外键。
+
+    三态：表不存在 → 建空表（7 列 + fk_checkin_user，不加表内 UNIQUE，唯一约束由命名索引 uk_checkin_user_date 承担）；
+    表存在且已含外键 → 返回 0（幂等）；表存在但无外键 → 安全重建并保留存量数据。
+    """
+    if conn.dialect.name != "sqlite":
+        return 0
+    inspector = inspect(conn)
+    table_exists = "timer_checkin" in set(inspector.get_table_names())
+
+    if table_exists:
+        fk_rows = conn.execute(text("PRAGMA foreign_key_list(timer_checkin)")).fetchall()
+        if any(r[2] == "user_account" and r[3] == "user_id" and r[4] == "id" for r in fk_rows):
+            return 0  # 已含外键
+        rows = conn.execute(text("PRAGMA table_info(timer_checkin)")).fetchall()
+        existing_cols = [r[1] for r in rows]
+        standard_cols = ("id", "user_id", "checkin_date", "streak", "total_days", "created_at", "updated_at")
+        copy_cols = [c for c in standard_cols if c in existing_cols]
+    else:
+        copy_cols = []
+
+    conn.exec_driver_sql("DROP TABLE IF EXISTS timer_checkin__new")
+    conn.exec_driver_sql(
+        "CREATE TABLE timer_checkin__new ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "user_id INTEGER NOT NULL, "
+        "checkin_date DATE NOT NULL, "
+        "streak INTEGER NOT NULL DEFAULT 1, "
+        "total_days INTEGER NOT NULL DEFAULT 1, "
+        "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "CONSTRAINT fk_checkin_user FOREIGN KEY (user_id) REFERENCES user_account (id)"
+        ")"
+    )
+    if copy_cols:
+        col_sql = ", ".join(copy_cols)
+        conn.exec_driver_sql(f"INSERT INTO timer_checkin__new ({col_sql}) SELECT {col_sql} FROM timer_checkin")
+    if table_exists:
+        conn.exec_driver_sql("DROP TABLE timer_checkin")
+    conn.exec_driver_sql("ALTER TABLE timer_checkin__new RENAME TO timer_checkin")
+    conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uk_checkin_user_date ON timer_checkin (user_id, checkin_date)")
+    violations = conn.execute(text("PRAGMA foreign_key_check")).fetchall()
+    if violations:
+        raise RuntimeError(f"timer_checkin 表重建后外键检查失败：{violations}")
+    fk_rows = conn.execute(text("PRAGMA foreign_key_list(timer_checkin)")).fetchall()
+    if not any(r[2] == "user_account" and r[3] == "user_id" and r[4] == "id" for r in fk_rows):
+        raise RuntimeError("timer_checkin 重建后缺少 user_id -> user_account(id) 外键")
+    return 1
+
+
+def _add_mysql_timer_session_user_fk(conn) -> int:
+    """MySQL 侧给 timer_session 补 fk_session_user 外键（三态：缺表跳过 / 有表无外键 ALTER / 已有外键跳过）。"""
+    if conn.dialect.name != "mysql":
+        return 0
+    inspector = inspect(conn)
+    if "timer_session" not in set(inspector.get_table_names()):
+        return 0
+    for fk in inspector.get_foreign_keys("timer_session"):
+        if fk["constrained_columns"] == ["user_id"] and fk["referred_table"] == "user_account" and fk["referred_columns"] == ["id"]:
+            return 0  # 已有等价外键
+    conn.exec_driver_sql("ALTER TABLE timer_session ADD CONSTRAINT fk_session_user FOREIGN KEY (user_id) REFERENCES user_account (id)")
+    return 1
+
+
+def _add_mysql_timer_checkin_user_fk(conn) -> int:
+    """MySQL 侧给 timer_checkin 补 fk_checkin_user 外键（三态：缺表跳过交给迁移文件 / 有表无外键 ALTER / 已有外键跳过）。"""
+    if conn.dialect.name != "mysql":
+        return 0
+    inspector = inspect(conn)
+    if "timer_checkin" not in set(inspector.get_table_names()):
+        return 0  # 缺表交给紧随其后的 CREATE TABLE IF NOT EXISTS
+    for fk in inspector.get_foreign_keys("timer_checkin"):
+        if fk["constrained_columns"] == ["user_id"] and fk["referred_table"] == "user_account" and fk["referred_columns"] == ["id"]:
+            return 0  # 已有等价外键
+    conn.exec_driver_sql("ALTER TABLE timer_checkin ADD CONSTRAINT fk_checkin_user FOREIGN KEY (user_id) REFERENCES user_account (id)")
+    return 1
+
+
+def _pre_migrate_timer_session_user_fk(conn) -> int:
+    """033 方言分派：MySQL 走 ALTER 三态钩子，SQLite 走安全表重建钩子。"""
+    if conn.dialect.name == "mysql":
+        return _add_mysql_timer_session_user_fk(conn)
+    return _rebuild_sqlite_timer_session_add_user_fk(conn)
+
+
+def _pre_migrate_timer_checkin_user_fk(conn) -> int:
+    """034 方言分派：MySQL 走 ALTER 三态钩子，SQLite 走安全表重建钩子。"""
+    if conn.dialect.name == "mysql":
+        return _add_mysql_timer_checkin_user_fk(conn)
+    return _rebuild_sqlite_timer_checkin_add_user_fk(conn)
+
+
 _PRE_MIGRATION_HOOKS = {
     "008_wrong_hash_uk": _backfill_wrong_question_hash,
     "010_unify_subject_tag": _unify_subject_tags,
     "012_user_phone_nullable": _rebuild_sqlite_user_account_nullable_phone,
     "022_solve_session_model_width": _rebuild_sqlite_solve_session_model_width,
+    "033_timer_session_user_fk": _pre_migrate_timer_session_user_fk,
+    "034_timer_checkin_user_fk": _pre_migrate_timer_checkin_user_fk,
 }
 
 

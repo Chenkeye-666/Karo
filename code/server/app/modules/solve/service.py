@@ -4,6 +4,7 @@
 
 import hashlib
 import json
+import logging
 import re
 from pathlib import Path
 
@@ -27,6 +28,8 @@ from app.modules.solve.models import (
     STATUS_SOLVED,
     _utcnow,
 )
+
+logger = logging.getLogger(__name__)
 
 MAX_INT64 = (1 << 63) - 1
 
@@ -665,6 +668,18 @@ def create_wrong(user_id, payload):
             "wrong_reason": (payload.get("wrong_reason") or "").strip(),
             "review_status": REVIEW_STATUS_NEW,
         })
+        from app.modules.los import service as los_service
+        try:
+            los_service.record_event(
+                user_id,
+                event_name="solve.wrong_added",
+                event_id=str(w.id),
+                source_module="solve",
+                payload={"subject_tag": w.subject_tag},
+                occurred_at=w.created_at,
+            )
+        except Exception:
+            logger.warning("los auto-instrument failed: %s", "solve.wrong_added", exc_info=True)
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
@@ -708,7 +723,24 @@ def update_wrong(user_id, wrong_id, payload):
                 fields["reviewed_at"] = _utcnow()
         elif new_status == REVIEW_STATUS_NEW:
             fields["reviewed_at"] = None
+    should_emit_mastered = (
+        payload.get("review_status") == REVIEW_STATUS_MASTERED
+        and rec.review_status != REVIEW_STATUS_MASTERED
+    )
     updated = repository.update_wrong_question(user_id, wrong_id, fields)
+    if should_emit_mastered:
+        from app.modules.los import service as los_service
+        try:
+            los_service.record_event(
+                user_id,
+                event_name="solve.wrong_mastered",
+                event_id=str(wrong_id),
+                source_module="solve",
+                payload={},
+                occurred_at=updated.reviewed_at or updated.updated_at,
+            )
+        except Exception:
+            logger.warning("los auto-instrument failed: %s", "solve.wrong_mastered", exc_info=True)
     db.session.commit()
     return {"wrong": _dump_wrong(updated)}
 
