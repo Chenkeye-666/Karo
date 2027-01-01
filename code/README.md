@@ -8,13 +8,13 @@
 code/
 ├── contracts/api.md        76 端点契约（方法/路径/功能号/负责人/Sprint，V1.0 全员协议冻结）
 ├── server/
-│   ├── schema.sql          29 张建模表（28 张业务表 + ai_daily_quota）+ schema_migration 运维表
-│   ├── migrations/         双库增量迁移脚本 001–032（scripts/migrate.py 幂等执行）
+│   ├── schema.sql          29 张建模表（28 张业务表 + ai_daily_quota，零外键豁免）+ schema_migration 运维表
+│   ├── migrations/         双库增量迁移脚本 001–034（scripts/migrate.py 幂等执行）
 │   ├── scripts/            migrate.py（双库迁移）+ purge_deleted_accounts.py（ACC-08 到期注销清理）
 │   ├── app/__init__.py     应用工厂 + X-Client-Timezone 校验 + 微信 PATCH 转发白名单
 │   ├── app/common/         信封 / 错误 / JWT / 流式 / AI 与视觉识图 / 内容安全底座 / 配额 / 存储 / 9 科字典
 │   ├── app/modules/<m>/    routes(接口) schemas(入参) service(签名) repository(查询) models(模型)（7 模块含 los）
-│   └── tests/              pytest 用例 495 条（契约/公共底座/7 模块业务/迁移/29 表结构一致性）
+│   └── tests/              pytest 用例 506 条（契约/公共底座/7 模块业务/迁移/29 表零外键豁免一致性）
 └── miniprogram/            小程序 7 页（V0.3 全量收官，128 条前端单测覆盖 71/71 已实现端点，估算主包 0.68 MB）
 ```
 

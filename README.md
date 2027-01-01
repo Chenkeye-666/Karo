@@ -2,7 +2,7 @@
 
 ![CI](https://github.com/Chenkeye-666/Karo/actions/workflows/ci.yml/badge.svg)
 
-备考学生的 AI 学习 OS：微信小程序（原生）+ Flask 3.0 + MySQL 8 / SQLite。V0.1（`v0.1.0`）、V0.2（`v0.2.0`）与 **V0.3（`v0.3.0`，71/71 全端收官）**均已封板上线；当前 **V1.0（LOS 决策闭环 + 生产加固）后端 76/76 契约端点全部实现（零遗留 501） / 29 张建模表（28 业务表 + `ai_daily_quota`，迁移 `001–032`）**：已落地 `LOS-03~07` 决策规则引擎、频控/静默/`crushed` 护栏、AI 润色降级、信号查询与采纳反馈统计，以及 `BRN-08` 闪卡评分条件写、`ACC-08` 到期注销物理清理执行器与微信内容安全审核底座；后端 **495 条 pytest** + 前端 **128 条 `node --test`** 双库 CI 全绿。
+备考学生的 AI 学习 OS：微信小程序（原生）+ Flask 3.0 + MySQL 8 / SQLite。V0.1（`v0.1.0`）、V0.2（`v0.2.0`）与 **V0.3（`v0.3.0`，71/71 全端收官）**均已封板上线；当前 **V1.0（LOS 决策闭环 + 生产加固）双后端全部收官**：全站 **76/76 契约端点全实现（零遗留 501） / 29/29 建模表零外键豁免（迁移 `001–034`）**，已上线 `LOS-03~07` 规则/AI 决策闭环、`timer`/`solve`/`palace` SAVEPOINT 服务端自动埋点、`BRN-08` 条件写 409、`ACC-08` 到期物理清理与可插拔微信内容安全底座；后端 **506 条 pytest（0 warnings）** + 前端 **128 条 `node --test`** 双库 CI 全绿。
 
 ## 项目结构
 
@@ -14,7 +14,7 @@ Karo/
 ├── 协作规范.md              仓库、分支、提测审查、注意事项
 └── code/
     ├── contracts/api.md     76 个端点契约（76/76 后端已全实现，零遗留 501，V1.0 全员协议冻结）
-    ├── server/              Flask 7 模块 + schema.sql（29 张建模表全闭环）+ migrations/（001–032）
+    ├── server/              Flask 7 模块 + schema.sql（29/29 表零外键豁免）+ migrations/（001–034）
     └── miniprogram/         小程序 7 页（5 Tab，估算主包 0.68 MB，V0.3 全量收官）
 ```
 
@@ -26,7 +26,7 @@ Karo/
 cd code/server
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python run.py          # http://127.0.0.1:5000
-.venv/bin/python -m pytest -q     # 后端测试 495 条（契约/公共底座/7 模块业务/迁移/29 表结构一致性）
+.venv/bin/python -m pytest -q     # 后端测试 506 条（契约/公共底座/7 模块业务/迁移/29 表零外键豁免一致性）
 ```
 
 默认使用 SQLite（`code/server/karo.db`）；改用 MySQL：`DATABASE_URL="mysql+pymysql://user:pass@127.0.0.1:3306/karo?charset=utf8mb4" .venv/bin/python run.py`（先执行 `schema.sql` 建表）。
