@@ -1,11 +1,11 @@
-# Karo API 契约（/api/v1 · 唯一真源 · 71 端点 · V0.3 基线冻结）
+# Karo API 契约（/api/v1 · 唯一真源 · 76 端点 · V1.0 后端全实现）
 
-> `account`（14 已实现）、`timer`（9 已实现）、`twin`（10 已实现）、`brain`（16 已实现）、`solve`（10 已实现）、`palace`（9 已实现）与 `los`（3 已实现）共 **71** 个契约端点（**71 全实现**）；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（14 已实现）、`timer`（9 已实现）、`twin`（10 已实现）、`brain`（16 已实现）、`solve`（10 已实现）、`palace`（9 已实现）与 `los`（8 已实现）共 **76** 个契约端点（**76/76 后端已全部实现，零遗留 501**）；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login、wechat/login 外均需 `Authorization: Bearer`。
 - userId 只从 JWT 取；资源越权或不存在 404；标「后续」的接口在未切换实现前按契约返回 501。
-- **通用探针**：`GET /healthz` 位于 `/api/v1/` 之外，不要求 `X-Client-Timezone` 与 JWT，返回 `200 {"data": {"status": "ok"}, "meta": {...}}`（仅运维探活，不计入 71 个业务契约端点）。
+- **通用探针**：`GET /healthz` 位于 `/api/v1/` 之外，不要求 `X-Client-Timezone` 与 JWT，返回 `200 {"data": {"status": "ok"}, "meta": {...}}`（仅运维探活，不计入 76 个业务契约端点）。
 - **微信 PATCH 转发适配**：小程序端对 `PATCH` 接口发同路径 `POST` + `X-HTTP-Method-Override: PATCH`，后端 Flask WSGI 白名单中间件自动改写为 `PATCH`（覆盖 `/account/me`、`/timer/sessions/{id}`、`/solve/wrongs/{id}`、`/palace/items/{id}` 等）；原生 `PATCH` 照常可用。
 - **统一 NDJSON 流式约定**（`POST /twin/messages`、`POST /solve/sessions` 共用 `app/common/streaming.py`）：
   - 请求头带 `Content-Type: application/json`、`Accept: application/x-ndjson`；
@@ -93,10 +93,15 @@
 - PLS-06 GET /palace/rewards — 奖励物品列表（Sprint W7 / 规格书 §6 PLS-06）
 - PLS-07 PATCH /palace/room — 主题切换（Sprint W7 / 规格书 §6 PLS-07）
 
-## los 总智能体 Learning OS（3 · B · V0.3 轻量同库）
+## los 总智能体 Learning OS（8 · B · V0.3 轻量同库 + V1.0 决策闭环）
 - LOS-01 POST /los/events — 幂等接入学习领域事件（Sprint V0.3 / 规格书 §7 LOS-01）
 - LOS-02 GET /los/profile — 读取统一学情画像投影（Sprint V0.3 / 规格书 §7 LOS-02）
 - LOS-02 POST /los/profile/rebuild — 基于事件流重放重建学情画像（Sprint V0.3 / 规格书 §7 LOS-02）
+- LOS-03 GET /los/rules — 查看学习决策规则字典（Sprint V1.0 / 规格书 §7 LOS-03）
+- LOS-04 POST /los/decisions/evaluate — 触发轻量决策评估与建议生成（Sprint V1.0 / 规格书 §7 LOS-04）
+- LOS-05 GET /los/signals — 查询本人待消费与历史决策信号（Sprint V1.0 / 规格书 §7 LOS-05）
+- LOS-06 POST /los/signals/{id}/feedback — 提交决策信号采纳/忽略/完成反馈（Sprint V1.0 / 规格书 §7 LOS-06）
+- LOS-06 GET /los/stats — 查看信号采纳率与闭环效果统计（Sprint V1.0 / 规格书 §7 LOS-06）
 
 ## W3 联调协议补充（2026-12-10 三方确认）
 - **计时中断（`TMR-05`）**：`POST /timer/sessions/{id}/interrupt` 入参 `{"count": 1}`（范围 1–99，默认 1，本期固定传 1），前端节流、后端直接累加 `interrupt_count`，返回标准成功信封。
@@ -180,11 +185,36 @@
   - `POST /los/events`：入参 `{event_name, event_id, source_module: "account"|"timer"|"twin"|"brain"|"solve"|"palace", schema_version?: "v1", payload?: dict(不含 NaN/Infinity 且 <=8KB), occurred_at?: ISO8601}`（`event_name` 前缀须匹配 `source_module`），按 `(user_id, event_name, event_id)` 幂等落库，新事件回 `201 {recorded: true, duplicate: false, event}`，重复事件回 `200 {recorded: false, duplicate: true, event}`；
   - `GET /los/profile`：只读回 4 维统一学情画像 `{focus_summary, weakness_summary, emotion_summary, review_summary, last_event_id, rebuilt_at, updated_at}`（未建档或缺失维度显式 `{"status": "unknown"}`）；
   - `POST /los/profile/rebuild`：按本人最近 5,000 条事件流重放重建并返回最新画像投影，严禁反向写 6 个业务模块表。
-- **AI 解题室变式题推荐（`SLV-08` · C · 已实装）**：
+- **AI 解题室变式题推荐（`SLV-08` · C · 已实装，PR #67）**：
   - `POST /solve/variants`：
-    - 入参：`{wrong_id: int(1..MAX_INT64, 必填), count?: int(1..5, 默认 3), difficulty?: "same"|"easier"|"harder"(默认 "same")}`（与既有 `solve/schemas.py:VariantSchema` 兼容，实现时须为 `wrong_id` 补齐 `max=MAX_INT64` 防整数溢出）；
-    - 鉴权与校验顺序：`ensure_active_user` → 查本人 `wrong_question(id=wrong_id, user_id=user_id)`（越权/不存在返回 `404 NOT_FOUND` 且**不扣 AI 配额**）→ 释放 DB 连接后复用 `ai_client.complete_chat(..., scope="llm")`（超额返回 `429 AI_QUOTA_EXCEEDED`）→ 严格解析 JSON 数组（兼容 Markdown 围栏与首尾 `[...]` 兜底；空/格式错误/零有效题返回 `502 STREAM_INTERRUPTED` 且**不落脏数据**）；
-    - 回包：`200 {"data": {"wrong_id": int, "subject_tag": str, "knowledge_tags": string[], "items": [{"question_text": str, "answer": str, "solution_steps": string[], "knowledge_tags": string[], "difficulty": "same"|"easier"|"harder"}]}, "meta": {...}}`（每道变式题 `question_text` 与 `answer` 必为非空字符串，`solution_steps`/`knowledge_tags` 必为纯 `string[]` 而非 `null`；若实现持久化缓存，删除原错题时须同事务清理或由外键级联清理，不得产生孤儿缓存）。
+    - 入参：`{wrong_id: int(1..MAX_INT64, 必填), count?: int(1..5, 默认 3), difficulty?: "same"|"easier"|"harder"(默认 "same")}`；
+    - 鉴权与校验顺序：`ensure_active_user` → 查本人 `wrong_question(id=wrong_id, user_id=user_id)`（越权/不存在返回 `404 NOT_FOUND` 且**不扣 AI 配额**）→ 释放 DB 连接后复用 `ai_client.complete_chat(..., scope="llm")`（超额返回 `429 AI_QUOTA_EXCEEDED`）→ 严格解析 JSON 数组（正则提取 Markdown 围栏优先，失败再按首尾 `[...]` 兜底；空/格式错误/零有效题返回 `502 STREAM_INTERRUPTED` 且**不落脏数据**）；
+    - 回包：`200 {"data": {"wrong_id": int, "subject_tag": str, "knowledge_tags": string[], "items": [{"question_text": str, "answer": str, "solution_steps": string[], "knowledge_tags": string[], "difficulty": "same"|"easier"|"harder"}]}, "meta": {...}}`（每道变式题 `question_text` 与 `answer` 必为非空字符串，`solution_steps`/`knowledge_tags` 必为去空白纯 `string[]` 而非 `null`，`subject_tag` 对齐全站 9 科字典保留 `"未分类"`；实时生成不落库）。
+
+## V1.0 全员契约冻结（2026-12-31 基线，覆盖 `backend-a` + `backend-b` + `frontend`）
+- **V0.3 技术债收口与生产加固（`backend-a` 已同步落地）**：
+  - **`BRN-08` 闪卡评分条件写（向后兼容）**：`POST /brain/flashcards/{id}/review` 在原 `{quality: int(0..5)}` 基础上新增可选并发乐观锁字段 `{expected_repetitions?: int(>=0, 严格整数), expected_last_review_at?: ISO8601|null}`；省略时行为与旧版 100% 一致；显式传入 `expected_last_review_at: null` 断言该卡尚未复习过，传入 ISO8601 字符串按 `iso_utc` 秒级粒度与库内 `last_review_at` 严格比对；在 `FOR UPDATE` 行锁内校验不匹配时回滚并返回 `409 FLASHCARD_REVIEW_CONFLICT`；
+  - **`ACC-08` 注销冷静期到期物理清理执行器**：新增 `app/modules/account/purge.py` 与 `scripts/purge_deleted_accounts.py`（支持 `--dry-run` 与 `--limit`），行锁复核 `status='cooling_off' AND scheduled_at <= now` 后按外键逆序清理本人全部 25 张业务/PII 表、脱敏 `user_account`（`phone=NULL`、`status='deleted'`）并标记 `data_subject_request.status='completed'`，仅在 DB 提交成功后物理清理 `uploads/` 文件；
+  - **微信内容安全可插拔审核底座**：`app/common/content_safety.py` 接入 `wxa/msg_sec_check`（默认 `CONTENT_SAFETY_ENABLED=False`，生产上架开启 `CONTENT_SAFETY_ENABLED=True`，支持 `CONTENT_SAFETY_FAIL_OPEN`）。
+- **LOS 决策闭环 5 端点（`LOS-03~07` · B · V1.0 已实装，新建 3 表迁移 `030–032`）**：
+  - **内置 5 条决策规则字典（`los_rule` 全局表）**：
+    1. `crushed_care`（`target_module="twin"`, `signal_type="emotional_care"`, `priority=100`, `cooldown_hours=24`, `daily_limit=1`）：`emotion_summary.latest_emotion == "crushed"` 时仅发安抚关怀并**抑制当日全部催学信号**；
+    2. `focus_high_interrupt`（`target_module="timer"`, `signal_type="focus_adjust"`, `priority=80`, `cooldown_hours=24`, `daily_limit=1`）：`total_sessions >= 2` 且中断率 `>= 0.5` 建议改用 15–20 分钟短专注；
+    3. `weakness_subject_drill`（`target_module="solve"`, `signal_type="wrong_drill"`, `priority=70`, `cooldown_hours=24`, `daily_limit=1`）：`wrong_added > wrong_mastered` 且存在 `top_subjects` 推荐优先重做错题/变式练习；
+    4. `flashcard_low_retention`（`target_module="brain"`, `signal_type="flashcard_review"`, `priority=65`, `cooldown_hours=24`, `daily_limit=1`）：`flashcards_reviewed >= 3` 且 `avg_quality < 3.0` 建议优先复习闪卡；
+    5. `palace_review_nudge`（`target_module="palace"`, `signal_type="palace_review"`, `priority=50`, `cooldown_hours=24`, `daily_limit=1`）：已有学习事件但 `palace_reviews == 0` 时引导进入记忆宫殿复习。
+  - `GET /los/rules`（`LOS-03`）：回 `{items: [{code, name, description, target_module, signal_type, condition_config, cooldown_hours, daily_limit, priority, enabled}]}`；
+  - `POST /los/decisions/evaluate`（`LOS-04/07`）：入参 `{use_ai?: bool(默认 false), target_modules?: ("twin"|"timer"|"brain"|"solve"|"palace")[]}`；单用户每日总上限 3 条、单规则冷却与日上限、客户端本地夜间静默 `22:30–07:30` 禁止催学、`crushed` 抑制催学；`use_ai=true` 在规则筛选后释放 DB 连接调用 `complete_chat(scope="llm")` 润色，LLM 异常/超额自动降级纯规则 `source="rule"`（绝不 500、绝不反写 6 业务表）；回 `{generated: [LosSignal], active_signals: [LosSignal], suppressed_reasons: string[], fallback_to_rule: bool}`；
+  - `GET /los/signals`（`LOS-05`）：可选 `{target_module?, status?: "pending"|"delivered"|"accepted"|"dismissed"|"completed"|"expired", active_only?: bool, page?: 1..10000, page_size?: 1..50}`，回 `{items: [LosSignal], total, pending_count, page}`；`LosSignal` 形状：`{id, rule_code, source: "rule"|"ai", target_module, signal_type, title, content, action_payload, evidence, priority, status, expires_at, delivered_at, created_at, updated_at}`；另暴露跨模块只读函数 `los/service.py:get_active_signals_for_module(user_id, target_module, limit=3)`（纯 dict 列表，零写库）；
+  - `POST /los/signals/{id}/feedback`（`LOS-06`）：入参 `{action: "accepted"|"dismissed"|"completed", note?: <=200}`；状态机：`pending`/`delivered` → `accepted|dismissed|completed`，`accepted` → `completed`，其余终态（`dismissed`/`completed`/`expired`）或重复终态操作返回 `409 LOS_SIGNAL_CONFLICT`；越权/不存在 404；回 `{signal: LosSignal, feedback: {id, signal_id, action, note, created_at}}`；
+  - `GET /los/stats`（`LOS-06`）：可选 `{days?: int(1..90, 默认 30)}`，回 `{days, total_signals, accepted_count, completed_count, dismissed_count, adoption_rate: float|null, completion_rate: float|null, sufficient_sample: bool, by_module, by_rule}`（`total_signals < 5` 时显式 `sufficient_sample: false`，`total_signals == 0` 时比率为 `null`）。
+- **后端 C（`backend-b`）V1.0 协同约定（新迁移从 `033_*` 起编）**：
+  - 在 `timer/service.py`（`complete_session`/`settle_expired`）、`solve/service.py`（`create_wrong`/`update_wrong` 首次 `mastered`）、`palace/service.py`（`review_item`）接入 SAVEPOINT 隔离钩子 `los/service.py:record_event(...)`，复用与前端完全一致的 `event_name` / `event_id` 幂等键实现前后端双保险去重；
+  - 补齐 `TimerSession` / `TimerCheckin` ORM 的 `db.ForeignKey("user_account.id")` 并清空 `test_schema_consistency.py` 中的 `FOREIGN_KEY_EXEMPT` 历史豁免。
+- **前端（`frontend`）V1.0 协同约定**：
+  - `services/los.js`：`solve.wrong_mastered` 的 `occurred_at` 改为 `row.reviewed_at || row.updated_at`；
+  - `pages/brain/flashcards.js`：评分请求透传 `expected_repetitions` 与 `expected_last_review_at` 并在 `409 FLASHCARD_REVIEW_CONFLICT` 时刷新队列；
+  - `components/insights` 与学伴/我的页接入 5 个 LOS 决策信号接口（规则查看、一键生成建议、采纳跳转反哺/忽略反馈、采纳率统计与样本不足提示），并在体验版转正式版前补齐微信隐私授权弹窗、游客预览态与常驻 AIGC 标识。
 
 ## 错误码
 
@@ -198,6 +228,8 @@
 | 409 | WRONG_DUPLICATE | 业务 | 题目已在错题本（重复收录） |
 | 409 | FILE_DUPLICATE | 业务 | 智脑同内容文件重复上传（hash 去重） |
 | 409 | NOTE_VERSION_CONFLICT | 业务 | 编辑智脑笔记携带的 version 与当前版本冲突（乐观锁） |
+| 409 | FLASHCARD_REVIEW_CONFLICT | 业务 | 提交闪卡评分携带的 expected_repetitions / expected_last_review_at 与当前记录冲突（双机并发保护） |
+| 409 | LOS_SIGNAL_CONFLICT | 业务 | 决策信号已处于终态（dismissed/completed/expired），禁止重复或冲突反馈 |
 | 409 | PALACE_SLOT_LIMIT | 业务 | 记忆宫殿房间物品数量已达上限（20 件） |
 | 409 | PALACE_SLOT_OCCUPIED | 业务 | 记忆宫殿目标网格已被其他物品占用 |
 | 409 | PALACE_REWARD_LOCKED | 业务 | 记忆宫殿奖励物品不可删除 |

@@ -427,6 +427,64 @@ CREATE TABLE IF NOT EXISTS los_profile (
   CONSTRAINT fk_los_profile_user FOREIGN KEY (user_id) REFERENCES user_account (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='LOS 统一学情画像投影（只读聚合，可事件重放重建）';
 
+CREATE TABLE IF NOT EXISTS los_rule (
+  id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  code             VARCHAR(64) NOT NULL,
+  name             VARCHAR(64) NOT NULL,
+  description      VARCHAR(255) NOT NULL DEFAULT '',
+  target_module    VARCHAR(16) NOT NULL COMMENT 'twin/timer/brain/solve/palace',
+  signal_type      VARCHAR(32) NOT NULL,
+  condition_config JSON NULL,
+  cooldown_hours   INT NOT NULL DEFAULT 24,
+  daily_limit      INT NOT NULL DEFAULT 1,
+  priority         INT NOT NULL DEFAULT 50,
+  enabled          TINYINT(1) NOT NULL DEFAULT 1,
+  created_at       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_los_rule_code (code),
+  KEY idx_los_rule_enabled_priority (enabled, priority)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='LOS 决策规则字典（V1.0 全局内置规则与频控参数）';
+
+CREATE TABLE IF NOT EXISTS los_signal (
+  id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id        BIGINT UNSIGNED NOT NULL,
+  rule_code      VARCHAR(64) NOT NULL,
+  source         VARCHAR(16) NOT NULL DEFAULT 'rule' COMMENT 'rule/ai',
+  target_module  VARCHAR(16) NOT NULL COMMENT 'twin/timer/brain/solve/palace',
+  signal_type    VARCHAR(32) NOT NULL,
+  title          VARCHAR(128) NOT NULL,
+  content        VARCHAR(500) NOT NULL,
+  action_payload JSON NULL,
+  evidence       JSON NULL,
+  priority       INT NOT NULL DEFAULT 50,
+  status         VARCHAR(16) NOT NULL DEFAULT 'pending' COMMENT 'pending/delivered/accepted/dismissed/completed/expired',
+  dedup_key      VARCHAR(64) NOT NULL,
+  expires_at     DATETIME(3) NULL,
+  delivered_at   DATETIME(3) NULL,
+  created_at     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_los_signal_user_dedup (user_id, dedup_key),
+  KEY idx_los_signal_user_status (user_id, status, created_at),
+  KEY idx_los_signal_user_target (user_id, target_module, status),
+  CONSTRAINT fk_los_signal_user FOREIGN KEY (user_id) REFERENCES user_account (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='LOS 决策信号与跨模块反哺记录（V1.0）';
+
+CREATE TABLE IF NOT EXISTS los_signal_feedback (
+  id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id    BIGINT UNSIGNED NOT NULL,
+  signal_id  BIGINT UNSIGNED NOT NULL,
+  action     VARCHAR(16) NOT NULL COMMENT 'accepted/dismissed/completed',
+  note       VARCHAR(200) NOT NULL DEFAULT '',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_los_feedback_user_signal (user_id, signal_id),
+  KEY idx_los_feedback_user_time (user_id, created_at),
+  CONSTRAINT fk_los_feedback_user FOREIGN KEY (user_id) REFERENCES user_account (id),
+  CONSTRAINT fk_los_feedback_signal FOREIGN KEY (signal_id) REFERENCES los_signal (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='LOS 信号采纳闭环反馈（V1.0）';
+
 -- 迁移版本表与基线预置：新库建表即登记已内置的全部迁移版本，后续新增迁移可直接幂等运行 scripts/migrate.py
 CREATE TABLE IF NOT EXISTS schema_migration (
   version    VARCHAR(64) NOT NULL,
@@ -463,4 +521,7 @@ INSERT IGNORE INTO schema_migration (version, applied_at) VALUES
   ('026_brain_flashcard', CURRENT_TIMESTAMP(3)),
   ('027_data_subject_request', CURRENT_TIMESTAMP(3)),
   ('028_los_event', CURRENT_TIMESTAMP(3)),
-  ('029_los_profile', CURRENT_TIMESTAMP(3));
+  ('029_los_profile', CURRENT_TIMESTAMP(3)),
+  ('030_los_rule', CURRENT_TIMESTAMP(3)),
+  ('031_los_signal', CURRENT_TIMESTAMP(3)),
+  ('032_los_signal_feedback', CURRENT_TIMESTAMP(3));

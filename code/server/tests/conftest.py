@@ -14,7 +14,7 @@ from sqlalchemy import text  # noqa: E402
 
 TZ_HEADER = {"X-Client-Timezone": "Asia/Shanghai"}
 
-# 71 端点契约（唯一清单，71 done / 0 todo）：module / method / rule / 功能编号 / 负责人 / Sprint / 规格书章节 / 是否公开 / 状态（todo=未实现，done=已实现）
+# 76 端点契约（唯一清单，71 done / 5 todo）：module / method / rule / 功能编号 / 负责人 / Sprint / 规格书章节 / 是否公开 / 状态（todo=未实现，done=已实现）
 ENDPOINTS = [
     ("account", "POST", "/api/v1/account/otp/send", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
     ("account", "POST", "/api/v1/account/login", "ACC-01", "B", "W1", "§1 ACC-01", True, "done"),
@@ -87,6 +87,11 @@ ENDPOINTS = [
     ("los", "POST", "/api/v1/los/events", "LOS-01", "B", "V0.3", "§7 LOS-01", False, "done"),
     ("los", "GET", "/api/v1/los/profile", "LOS-02", "B", "V0.3", "§7 LOS-02", False, "done"),
     ("los", "POST", "/api/v1/los/profile/rebuild", "LOS-02", "B", "V0.3", "§7 LOS-02", False, "done"),
+    ("los", "GET", "/api/v1/los/rules", "LOS-03", "B", "V1.0", "§7 LOS-03", False, "done"),
+    ("los", "POST", "/api/v1/los/decisions/evaluate", "LOS-04", "B", "V1.0", "§7 LOS-04", False, "done"),
+    ("los", "GET", "/api/v1/los/signals", "LOS-05", "B", "V1.0", "§7 LOS-05", False, "done"),
+    ("los", "POST", "/api/v1/los/signals/<int:signal_id>/feedback", "LOS-06", "B", "V1.0", "§7 LOS-06", False, "done"),
+    ("los", "GET", "/api/v1/los/stats", "LOS-06", "B", "V1.0", "§7 LOS-06", False, "done"),
 ]
 
 
@@ -111,7 +116,7 @@ MYSQL_WIPE_TABLES = (
     "ai_daily_quota",
     "brain_chunk", "brain_diary", "brain_file", "brain_flashcard", "brain_note",
     "data_subject_request",
-    "los_event", "los_profile",
+    "los_signal_feedback", "los_signal", "los_rule", "los_event", "los_profile",
     "palace_item", "palace_reward_log", "palace_room", "palace_skin",
     "solve_ocr_record", "solve_session", "timer_checkin", "timer_session",
     "notification_log", "twin_memory", "twin_message", "twin_profile",
@@ -177,6 +182,8 @@ def other_user(app):
                 "brain_flashcard",
                 "brain_note",
                 "data_subject_request",
+                "los_signal_feedback",
+                "los_signal",
                 "los_event",
                 "los_profile",
                 "palace_item",

@@ -5,6 +5,10 @@ const { request } = require('./request')
 // 页面只从这里取 path，禁止手写 URL
 const PATHS = {
   account: {
+    dataExport: { method: 'POST', path: '/account/data-export', status: '已实现' },
+    dataRequests: { method: 'GET', path: '/account/data-requests', status: '已实现' },
+    deleteRequest: { method: 'POST', path: '/account/delete-request', status: '已实现' },
+    deleteCancel: { method: 'POST', path: '/account/delete-request/cancel', status: '已实现' },
     otpSend: { method: 'POST', path: '/account/otp/send', status: '已实现' },
     login: { method: 'POST', path: '/account/login', status: '已实现' },
     wechatLogin: { method: 'POST', path: '/account/wechat/login', status: '已实现' },
@@ -28,6 +32,8 @@ const PATHS = {
     statsMonth: { method: 'GET', path: '/timer/stats/month', status: '已实现' }
   },
   twin: {
+    memories: { method: 'GET', path: '/twin/memories', status: '已实现' },
+    memoryDelete: { method: 'DELETE', path: '/twin/memories/{id}', status: '已实现' },
     config: { method: 'POST', path: '/twin/config', status: '已实现' },
     profile: { method: 'GET', path: '/twin/profile', status: '已实现' },
     messages: { method: 'GET', path: '/twin/messages', status: '已实现' },
@@ -38,6 +44,10 @@ const PATHS = {
     mood: { method: 'GET', path: '/twin/mood', status: '已实现' }
   },
   brain: {
+    flashcardCreate: { method: 'POST', path: '/brain/flashcards', status: '已实现' },
+    flashcardList: { method: 'GET', path: '/brain/flashcards', status: '已实现' },
+    flashcardReview: { method: 'POST', path: '/brain/flashcards/{id}/review', status: '已实现' },
+    flashcardDelete: { method: 'DELETE', path: '/brain/flashcards/{id}', status: '已实现' },
     fileUpload: { method: 'POST', path: '/brain/files', status: '已实现' },
     fileList: { method: 'GET', path: '/brain/files', status: '已实现' },
     fileDetail: { method: 'GET', path: '/brain/files/{id}', status: '已实现' },
@@ -61,7 +71,17 @@ const PATHS = {
     wrongUpdate: { method: 'PATCH', path: '/solve/wrongs/{id}', status: '已实现' },
     wrongDelete: { method: 'DELETE', path: '/solve/wrongs/{id}', status: '已实现' },
     hints: { method: 'POST', path: '/solve/hints', status: '已实现' },
-    variants: { method: 'POST', path: '/solve/variants', status: '待实现' }
+    variants: { method: 'POST', path: '/solve/variants', status: '已实现' }
+  },
+  los: {
+    events: { method: 'POST', path: '/los/events', status: '已实现' },
+    profile: { method: 'GET', path: '/los/profile', status: '已实现' },
+    rebuild: { method: 'POST', path: '/los/profile/rebuild', status: '已实现' },
+    rules: { method: 'GET', path: '/los/rules', status: '待实现' },
+    evaluate: { method: 'POST', path: '/los/decisions/evaluate', status: '待实现' },
+    signals: { method: 'GET', path: '/los/signals', status: '待实现' },
+    signalFeedback: { method: 'POST', path: '/los/signals/{id}/feedback', status: '待实现' },
+    stats: { method: 'GET', path: '/los/stats', status: '待实现' }
   },
   palace: {
     room: { method: 'GET', path: '/palace/room', status: '已实现' },

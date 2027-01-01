@@ -1,17 +1,20 @@
 const brain = require('../../services/brain')
+const flashcards = require('./flashcards')
 const { subjects, subjectOf } = require('../../utils/subjects')
 const streamText = require('../../utils/streamText')
 const scopes = ['all', 'file', 'note']
 const { localDate } = require('../../utils/format')
 const { selectLink } = require('../../utils/link')
 const types = ['', 'pdf', 'image', 'word', 'txt']
-const sections = [{ key: 'files', label: '资料' }, { key: 'notes', label: '笔记' }, { key: 'diaries', label: '日记' }, { key: 'chat', label: '问答' }]
+const sections = [{ key: 'files', label: '资料' }, { key: 'notes', label: '笔记' }, { key: 'diaries', label: '日记' },
+  { key: 'chat', label: '问答' }, { key: 'flashcards', label: '闪卡' }]
 const extensions = ['pdf', 'png', 'jpg', 'jpeg', 'doc', 'docx', 'txt']
 const parseLabels = { parsing: '解析中', ok: '已解析', failed: '解析失败' }
 const chunkSize = 10
 
 Page({
-  data: { sections, tab: 'files', typeLabels: ['全部类型','PDF','图片','Word','文本'], type: 0,
+  ...flashcards.methods,
+  data: { ...flashcards.data, sections, tab: 'files', typeLabels: ['全部类型','PDF','图片','Word','文本'], type: 0,
     keyword: '', subject: '', files: [], diaries: [], title: '', markdown: '', mood: '', content: '', date: '',
     start_date: '', end_date: '', tags: '', notes: [], noteKeyword: '', tag: '', editing: null, conflict: false,
     subjectLabels: ['全部科目'].concat(subjects), subjectIndex: 0,
@@ -24,7 +27,9 @@ Page({
     this.list()
   },
   onShow() {
+    const refresh = this.hidden && this.data.tab === 'flashcards' && !this.data.cardEditor
     this.hidden = false
+    if (refresh) return this.resumeCards()
     this.schedulePoll()
   },
   onHide() { this.hidden = true; this.stopPoll(); this.stopChat() },
@@ -35,7 +40,7 @@ Page({
   },
   schedulePoll(attempt = 0) {
     this.stopPoll()
-    if (this.hidden || this.closed || this.data.tab !== 'files' || attempt >= 6) return
+    if (this.hidden || this.closed || this.data.cardEditor || this.data.tab !== 'files' || attempt >= 6) return
     const { file, files } = this.data
     const pending = files.filter(f => f.parse_status === 'parsing')
     if (file ? file.parse_status !== 'parsing' : !pending.length) return
@@ -68,14 +73,15 @@ Page({
   },
   input(e) { this.setData({ [e.currentTarget.dataset.key]: e.detail.value }) },
   tab(e) {
-    if (this.data.busy) return
+    if (this.data.busy || this.data.cardEditor) return
     const tab = e.currentTarget.dataset.tab
     if (tab === this.data.tab && this.data.asking) return
     this.stopPoll()
     this.chunks = []
     this.stopChat()
     this.serial = (this.serial || 0) + 1
-    this.setData({ tab, file: null, note: null, fromChat: false, parts: [], listing: false, error: '' })
+    this.setData({ tab, file: null, note: null, fromChat: false, parts: [], listing: false, error: '',
+      activeCard: null, cardNotice: '' })
     if (tab !== 'chat' && !(tab === 'notes' && this.data.editing)) return this.list()
   },
   subjectChange(e) {
@@ -91,6 +97,7 @@ Page({
   typeChange(e) { this.setData({ type: Number(e.detail.value) }); this.list() },
   async list(e) {
     const tab = this.data.tab
+    if (tab === 'flashcards') return this.loadCards()
     const append = !!(e && e.currentTarget.dataset.more)
     if (this.closed || tab === 'chat' || (e && this.data.busy) || (append && (!this.data.more || this.data.listing))) return
     this.stopPoll()

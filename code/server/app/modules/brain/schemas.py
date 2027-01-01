@@ -227,10 +227,10 @@ class ChatSchema(BaseSchema):
 
 
 class FlashcardCreateSchema(BaseSchema):
-    """POST /brain/flashcards（BRN-08，V0.3 骨架）：创建 SM-2 复习闪卡。"""
+    """POST /brain/flashcards（BRN-08，V0.3）：创建 SM-2 复习闪卡。"""
 
     front = fields.String(required=True, validate=validate.Length(min=1, max=500))
-    back = fields.String(required=True, validate=validate.Length(min=1, max=5000))
+    back = fields.String(required=True, validate=validate.Length(min=1, max=2000))
     source_type = fields.String(load_default="manual", validate=validate.OneOf(["manual", "file", "note"]))
     source_id = fields.Integer(load_default=None, allow_none=True, strict=True, validate=validate.Range(min=1, max=MAX_INT64))
     subject_tag = fields.String(load_default="", allow_none=True, validate=validate.Length(max=32))
@@ -292,6 +292,10 @@ class FlashcardListSchema(BaseSchema):
 
 
 class FlashcardReviewSchema(BaseSchema):
-    """POST /brain/flashcards/{id}/review（BRN-08，V0.3 骨架）：SM-2 复习评分（0..5 严格整数）。"""
+    """POST /brain/flashcards/{id}/review（BRN-08，V0.3 / V1.0 条件写加固）：
+    SM-2 复习评分（0..5 严格整数）；可选传 expected_repetitions / expected_last_review_at 防双机并发重复评分。
+    """
 
     quality = fields.Integer(required=True, strict=True, validate=validate.Range(min=0, max=5))
+    expected_repetitions = fields.Integer(strict=True, validate=validate.Range(min=0, max=MAX_INT32))
+    expected_last_review_at = fields.DateTime(allow_none=True)

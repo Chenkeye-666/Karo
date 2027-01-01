@@ -1,0 +1,31 @@
+.fc-hero,.card.fc-face {
+  background:radial-gradient(circle at 95% 7%, #695fba, transparent 48%),linear-gradient(126deg,#252953,#434587);
+  color:#fff;border-radius:36rpx;box-shadow:0 14rpx 36rpx rgba(45,42,112,.14)
+}
+.fc-hero {padding:32rpx 38rpx;min-height:132rpx}
+.fc-kicker {font-size:25rpx;color:#e4e2ff}
+.fc-count {font-size:66rpx;font-weight:650;line-height:1.35;color:#ffe2ad}
+button.fc-action {margin:0;flex-shrink:0;padding:0 26rpx;background:#ffdfac;color:#41324b;
+  line-height:82rpx;font-size:28rpx;font-weight:600;border-radius:50rpx}
+.fc-note,.fc-origin {background:#e8e6fc;color:#49409c;padding:16rpx 24rpx;border-radius:22rpx;
+  font-size:26rpx;margin-bottom:18rpx}
+.fc-origin {margin:12rpx 0 0;padding-top:4rpx;padding-bottom:4rpx}
+.fc-origin .link {flex-shrink:0}
+.row-label {margin:24rpx 0 10rpx;font-weight:550}
+textarea.fc-question {height:162rpx}
+.card.fc-face {padding:36rpx}
+.fc-meta {color:#ffdfa7;font-size:25rpx;font-weight:600}
+.fc-body,.fc-recall {display:block;white-space:pre-wrap}
+.fc-body {min-height:128rpx;font-size:39rpx;font-weight:600;text-align:center;padding:68rpx 0 36rpx}
+.card.fc-answer {background:#fff;color:#282844}
+.fc-answer .fc-meta {color:#6355cc}
+.fc-recall {margin:22rpx 0;padding-bottom:20rpx;font-size:26rpx;color:#676680;border-bottom:1rpx solid #eae8f6}
+.fc-answer .fc-body {padding:12rpx 0 24rpx;font-size:32rpx;font-weight:500;min-height:64rpx;text-align:left}
+.fc-center,.fc-answer .link {text-align:center}
+.fc-grades {display:flex;flex-wrap:wrap;gap:14rpx;margin-top:24rpx}
+button.fc-grade {flex:1 1 28%;padding:14rpx 4rpx;margin:0;border-radius:22rpx;
+  background:#fff2df;color:#905020;font-size:24rpx;line-height:1.45}
+.fc-grade text {display:block;font-size:36rpx;font-weight:650}
+button.fc-knows {background:#eeecff;color:#5446b0}
+.fc-row .muted {max-width:100%;text-align:left;margin-top:6rpx;font-size:24rpx}
+.fc-preview {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}

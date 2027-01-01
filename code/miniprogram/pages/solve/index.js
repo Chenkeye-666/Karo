@@ -1,5 +1,7 @@
 const streamText = require('../../utils/streamText')
 const api = require('../../services/solve')
+const los = require('../../services/los')
+const { practiceData, practiceMethods } = require('./variants')
 const { selectLink } = require('../../utils/link')
 const stringList = value => Array.isArray(value) && value.every(s => typeof s === 'string')
 const { subjects, subjectOf } = require('../../utils/subjects')
@@ -39,14 +41,19 @@ function proofread(text, segments) {
 }
 
 Page({
-  data: { tab: 'solve', proof: [], hints: [], hintTitles: ['审题破冰', '公式搭桥', '关键点拨'],
+  data: { ...practiceData, tab: 'solve', proof: [], hints: [], hintTitles: ['审题破冰', '公式搭桥', '关键点拨'],
     drawer: false, history: [], historySubject: 0, historyMore: false, more: false, subjects, statuses, subjectIndex: 0, subject: subjects[0], filterSubjects: ['全部科目'].concat(subjects),
     filterSubject: 0, filterStatus: 0, question: '', partial: '', source: 'manual', imageUrl: '', uncertain: [],
     result: null, sessionId: null, wrongs: [], busy: false, saved: false, loaded: false, error: '' },
-  onShow() { if (!wx.getStorageSync('token')) wx.reLaunch({ url: '/pages/login/index' }) },
-  onUnload() { this.closed = true; this.serial = this.historySerial = null; this.stop() },
+  ...practiceMethods,
+  onShow() {
+    this.hidden = false
+    if (!wx.getStorageSync('token')) wx.reLaunch({ url: '/pages/login/index' })
+  },
+  onHide() { this.hidden = true },
+  onUnload() { this.closed = true; this.serial = this.historySerial = this.variantRequest = null; this.stop() },
   tab(e) {
-    if (this.data.busy || this.data.drawer) return
+    if (this.data.busy || this.data.drawer || this.data.practice && this.data.practice.open) return
     const tab = e.currentTarget.dataset.tab
     this.serial = (this.serial || 0) + 1
     this.setData({ tab, error: '' })
@@ -210,7 +217,9 @@ Page({
     if (this.data.busy || this.data.saved || !this.data.sessionId || !this.data.result) return
     this.setData({ busy: true, error: '' })
     try {
-      await api.save(this.data.sessionId, (this.data.newReason || '').trim())
+      const track = los.tracker()
+      const result = await api.save(this.data.sessionId, (this.data.newReason || '').trim())
+      if (result.wrong) track('solve.wrong_added', result.wrong)
       if (!this.closed) this.setData({ saved: true })
     }
     catch (e) {
@@ -249,6 +258,7 @@ Page({
     if (this.data.busy || this.data.listing) return
     const { index, action } = e.currentTarget.dataset
     const item = this.data.wrongs[index]
+    if (!item || (action === 'mastered' && item.review_status === 'mastered')) return
     this.setData({ busy: true, error: '' })
     try {
       if (action === 'remove') {
@@ -258,11 +268,14 @@ Page({
         if (!yes || this.closed) return
         await api.remove(item.id)
         if (this.closed) return
+        this.forgetPractice(item.id)
         if (item.session_id && item.session_id === this.data.sessionId) this.setData({ saved: false })
       } else {
         const patch = { wrong_reason: item.wrong_reason || '' }
         if (action === 'mastered' || action === 'reviewed') patch.review_status = action
+        const track = los.tracker()
         const { wrong } = await api.update(item.id, patch)
+        if (action === 'mastered' && wrong && wrong.review_status === 'mastered') track('solve.wrong_mastered', wrong)
         if (this.closed) return
         if (action === 'reason') {
           this.setData({ ['wrongs[' + index + ']']: { ...item, ...wrong } })

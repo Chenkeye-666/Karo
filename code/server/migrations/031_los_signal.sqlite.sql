@@ -1,0 +1,21 @@
+CREATE TABLE IF NOT EXISTS los_signal (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id        INTEGER NOT NULL,
+  rule_code      VARCHAR(64) NOT NULL,
+  source         VARCHAR(16) NOT NULL DEFAULT 'rule',
+  target_module  VARCHAR(16) NOT NULL,
+  signal_type    VARCHAR(32) NOT NULL,
+  title          VARCHAR(128) NOT NULL,
+  content        VARCHAR(500) NOT NULL,
+  action_payload TEXT NULL,
+  evidence       TEXT NULL,
+  priority       INTEGER NOT NULL DEFAULT 50,
+  status         VARCHAR(16) NOT NULL DEFAULT 'pending',
+  dedup_key      VARCHAR(64) NOT NULL,
+  expires_at     DATETIME NULL,
+  delivered_at   DATETIME NULL,
+  created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT uk_los_signal_user_dedup UNIQUE (user_id, dedup_key),
+  FOREIGN KEY (user_id) REFERENCES user_account (id)
+);
