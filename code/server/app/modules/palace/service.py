@@ -1,5 +1,7 @@
 """palace 服务层：PLS-01 房间初始化 / PLS-02 摆放 / PLS-03 链接 / PLS-04 复习 / PLS-05 移动·重命名·删除·列表 / PLS-06 奖励 / PLS-07 主题切换。"""
 
+import logging
+
 from sqlalchemy.exc import IntegrityError
 
 from app.common.errors import ApiError
@@ -18,6 +20,8 @@ from app.modules.palace.models import (
 )
 from app.modules.solve import service as solve_service
 from app.modules.timer import service as timer_service
+
+logger = logging.getLogger(__name__)
 
 _ALLOWED_UNLINK_LINK_TYPES = ("file", "note", "wrong")
 
@@ -248,6 +252,18 @@ def review_item(user_id, item_id):
     db.session.refresh(item)
     review_count = item.review_count
     last_review_at = item.last_review_at
+    from app.modules.los import service as los_service
+    try:
+        los_service.record_event(
+            user_id,
+            event_name="palace.item_reviewed",
+            event_id=f"{item_id}:{review_count}",
+            source_module="palace",
+            payload={},
+            occurred_at=last_review_at,
+        )
+    except Exception:
+        logger.warning("los auto-instrument failed: %s", "palace.item_reviewed", exc_info=True)
     db.session.commit()
 
     return {

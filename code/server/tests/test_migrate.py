@@ -50,7 +50,29 @@ def _create_old_schema(engine):
             "mode VARCHAR(16) NOT NULL DEFAULT 'pomodoro', "
             "subject_tag VARCHAR(32) NOT NULL DEFAULT '未分类', "
             "status VARCHAR(16) NOT NULL DEFAULT 'ongoing', "
-            "end_at DATETIME NULL"
+            "start_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "end_at DATETIME NULL, "
+            "target_end_at DATETIME NULL, "
+            "paused_at DATETIME NULL, "
+            "paused_sec INTEGER NOT NULL DEFAULT 0, "
+            "duration_sec INTEGER NULL, "
+            "interrupted TINYINT(1) NOT NULL DEFAULT 0, "
+            "cutoff_by_max_duration TINYINT(1) NOT NULL DEFAULT 0, "
+            "interrupt_count INTEGER NOT NULL DEFAULT 0, "
+            "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+            ")"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE timer_checkin ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id INTEGER NOT NULL, "
+            "checkin_date DATE NOT NULL, "
+            "streak INTEGER NOT NULL DEFAULT 1, "
+            "total_days INTEGER NOT NULL DEFAULT 1, "
+            "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "UNIQUE (user_id, checkin_date)"
             ")"
         )
         conn.exec_driver_sql(
@@ -285,6 +307,8 @@ def test_migrate_010_unifies_legacy_subject_tags_across_four_tables(tmp_path):
     engine = create_engine(db_url)
     _create_old_schema(engine)
     with engine.begin() as conn:
+        # 先建 user_account(id=1)，避免 033 补 timer_session 外键后 foreign_key_check 报孤儿
+        conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800000010', '科目归一老用户')"))
         conn.execute(
             text(
                 "INSERT INTO timer_session (user_id, mode, subject_tag, status) VALUES "
@@ -808,5 +832,40 @@ def test_migrate_030_032_v10_los_tables(tmp_path):
                         "VALUES (1, 1, 'dismissed')"
                     )
                 )
+    finally:
+        engine.dispose()
+
+
+def test_migrate_033_034_timer_user_fk(tmp_path):
+    """033/034 给 timer_session / timer_checkin 补 user_id 外键（SQLite 走安全表重建钩子），存量数据不变、幂等。"""
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138999', 'FK老用户')"))
+        conn.execute(
+            text("INSERT INTO timer_session (user_id, subject_tag, status, start_at) VALUES (1, '数学', 'completed', '2026-12-01 00:00:00')")
+        )
+        conn.execute(
+            text("INSERT INTO timer_checkin (user_id, checkin_date, streak, total_days) VALUES (1, '2026-12-01', 3, 3)")
+        )
+    engine.dispose()
+
+    run_migrations(db_url)
+    assert run_migrations(db_url)[0] == 0  # 幂等
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            sess_fk = conn.execute(text("PRAGMA foreign_key_list(timer_session)")).fetchall()
+            assert any(r[2] == "user_account" and r[3] == "user_id" and r[4] == "id" for r in sess_fk), sess_fk
+            checkin_fk = conn.execute(text("PRAGMA foreign_key_list(timer_checkin)")).fetchall()
+            assert any(r[2] == "user_account" and r[3] == "user_id" and r[4] == "id" for r in checkin_fk), checkin_fk
+            conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+            assert conn.execute(text("PRAGMA foreign_key_check")).fetchall() == []
+            sess_rows = conn.execute(text("SELECT user_id, subject_tag, status FROM timer_session ORDER BY id")).fetchall()
+            assert sess_rows == [(1, "数学", "completed")], sess_rows
+            checkin_rows = conn.execute(text("SELECT user_id, checkin_date, streak, total_days FROM timer_checkin ORDER BY id")).fetchall()
+            assert checkin_rows == [(1, "2026-12-01", 3, 3)], checkin_rows
     finally:
         engine.dispose()
